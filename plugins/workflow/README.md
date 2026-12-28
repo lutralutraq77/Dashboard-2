@@ -26,6 +26,7 @@ mainlib-workflow schema                   # what a file may contain
 | `src/advice.rs` | Suggestions and loose ends. Fixed rules, not AI |
 | `src/run.rs` | What a run does next, as plain data without a clock or a server |
 | `src/engine.rs` | Starts steps, saves every change first, and looks after schedules and alerts |
+| `src/elsewhere.rs` | Steps that run on a linked server, and those that a linked server asks for |
 | `src/steps.rs` | What each step does on the server |
 | `src/store.rs`, `files.rs` | The database of runs, and the files |
 | `src/requests.rs`, `commands.rs` | What the page and agents can ask |
@@ -73,6 +74,10 @@ cards:
   renders too. The step waits in the state `asks_first` for `{do: "answer", …, "answer": "allow"}`. From another server that
   needs a key with `--allow-once`.
 - From another server, a schedule or alert with such a step cannot be turned on.
+- A step with `server: NAME` runs on that linked server, through the copy of this plugin there. The run stays here. What
+  the step gets and gives passes between them, and the step is a small run of its own there, in `src/elsewhere.rs`.
+  It always waits there for "Allow once" if it changes something, also when a schedule started the run.
+- When that server is away, the step waits, and the page says since when. The same step is never done twice.
 - Runs are deleted after 90 days, unless a card has "Keep a record".
 
 ## Agents
@@ -88,7 +93,7 @@ seconds. Check the file first with `mainlib-workflow check`.
 
 - AI steps need the Agents plugin, and render needs the Blender plugin. Their cards say so if it is not there.
 - AI steps cannot run commands.
-- One workflow with steps on two servers. Each works on the server where it starts.
+- Schedules, alerts, AI steps and approval cards on a linked server. Only steps that work on the server can be there.
 - Chat, webhooks, and searching by meaning (embed).
 - The controls Role-based access, Local network only and Dry run first. A run with one is refused.
 - Steps that need the root helper, such as restarting a system service without rights to it.

@@ -229,6 +229,7 @@ summary { min-height: 28px; cursor: pointer; }
 .said b { font-weight: 400; color: var(--link); }
 .send { display: flex; align-items: flex-end; gap: 8px; }
 .send .input { resize: none; }
+dialog .link { white-space: normal; }
 dialog .rows { margin-top: 8px; }
 dialog textarea { margin-top: 10px; }
 dialog.large textarea { font: var(--code); }

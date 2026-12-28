@@ -48,6 +48,11 @@ fn asks_first(card: &Card) -> bool {
     matches!(card.kind.as_str(), "approve" | "choose")
 }
 
+/// A snapshot is only a way back on the server where it was made.
+fn saves(before: &Card, card: &Card) -> bool {
+    before.kind == "snapshot" && before.server == card.server
+}
+
 fn writes(card: &Card) -> bool {
     matches!(card.kind.as_str(), "code" | "generate")
 }
@@ -122,16 +127,22 @@ pub fn look(workflow: &Workflow) -> Advice {
     }
     for card in &risky {
         let before = order.all_before(&card.id);
-        if !before.iter().any(|card| card.kind == "snapshot") {
+        let there = if card.server.is_empty() {
+            "the server"
+        } else {
+            &card.server
+        };
+        if !before.iter().any(|other| saves(other, card)) {
             suggest(
                 format!("snap:{}", card.id),
                 format!("{} has no restore point", card.title()),
-                "This step changes the server. A snapshot first gives you a way back.".into(),
+                format!("This step changes {there}. A snapshot first gives you a way back."),
                 "Add snapshot",
                 Does::AddBefore(card.id.clone(), "snapshot"),
             );
         }
-        if !before.iter().any(|card| asks_first(card)) {
+        // A linked server asks before each change by itself
+        if card.server.is_empty() && !before.iter().any(|card| asks_first(card)) {
             suggest(
                 format!("appr:{}", card.id),
                 format!("{} runs without asking you", card.title()),
@@ -197,16 +208,21 @@ pub fn look(workflow: &Workflow) -> Advice {
 
     let mut good = Vec::new();
     let mut found = |yes: bool, text: &'static str| good.extend(yes.then_some(text));
-    let always = |test: fn(&Card) -> bool| {
-        let covered = |card: &&Card| order.all_before(&card.id).iter().any(|card| test(card));
+    let always = |test: fn(&Card, &Card) -> bool| {
+        let covered = |card: &&Card| {
+            order
+                .all_before(&card.id)
+                .iter()
+                .any(|other| test(other, card))
+        };
         !risky.is_empty() && risky.iter().all(covered)
     };
     found(
-        always(asks_first),
+        always(|before, card| asks_first(before) || !card.server.is_empty()),
         "A person approves every change to the server",
     );
     found(
-        always(|card| card.kind == "snapshot"),
+        always(saves),
         "A restore point is saved before every change",
     );
     let has_index = |card: &&Card| order.all_before(&card.id).iter().any(|c| c.kind == "index");
@@ -349,6 +365,12 @@ fn add_before(workflow: &mut Workflow, id: &str, kind: &str) -> Vec<String> {
         order.before(id).map(|card| card.id.clone()).collect()
     };
     let [step, data] = add_pair(workflow, id, kind, -60);
+    let server = workflow.card(id).map(|card| card.server.clone());
+    if let (Some(card), Some(server)) = (workflow.card_mut(&step), server)
+        && card.is(Kind::System)
+    {
+        card.server = server;
+    }
     for input in inputs {
         if let Some(card) = workflow.card_mut(&input) {
             card.to.push(step.clone());
@@ -525,6 +547,28 @@ mod tests {
         );
         made.cards.retain(|card| card.id != "h");
         assert!(look(&made).good.is_empty());
+    }
+
+    #[test]
+    fn a_change_on_a_linked_server_wants_its_snapshot_there() {
+        let mut made = flow("s:snapshot>d d:log>u u:update");
+        made.cards[2].runs_on = "web".into();
+        made.cards[2].server = "nas".into();
+        // The snapshot of this server does not help, and nas asks by itself
+        assert_eq!(fixes(&made), ["snap:u"]);
+        let advice = look(&made);
+        assert!(advice.suggestions[0].why.contains("changes nas"));
+        assert!(
+            advice
+                .good
+                .contains(&"A person approves every change to the server")
+        );
+        let saved = "A restore point is saved before every change";
+        assert!(!advice.good.contains(&saved));
+        let added = after_fix(&mut made, "snap:u");
+        assert_eq!(made.card(&added[0]).unwrap().server, "nas");
+        assert_eq!(made.card(&added[1]).unwrap().server, "");
+        assert!(look(&made).good.contains(&saved));
     }
 
     #[test]

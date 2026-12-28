@@ -126,7 +126,7 @@ function runPart(card) {
 
 /** Which server does it, if there is a choice, and what it runs on there. */
 function runsOn(card, text) {
-  const target = text("runs_on", { placeholder: "A container, service or dataset", "aria-label": "Container, service or dataset" });
+  const target = text("runs_on", { placeholder: "Container, service…", title: "A container, service or dataset", "aria-label": "Container, service or dataset" });
   // Only the server that this page comes from has its links here
   const others = app.file.server === HERE ? [...app.sides.values()].filter(({ id }) => id !== HERE).map(({ id }) => id) : [];
   if (!others.length && !card.server) return field("Runs on", target);
