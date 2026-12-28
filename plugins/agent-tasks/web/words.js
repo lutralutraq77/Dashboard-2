@@ -14,8 +14,10 @@ const STATES = {
   failed: ["failed", "Failed", "Stopped with an error"],
 };
 
-export const markOf = (agent) => STATES[agent.status][0];
-export const wordOf = (agent) => STATES[agent.status][1];
+/** Another server may have a newer version, with a state that is not known here. */
+const stateOf = ({ status }) => (Object.hasOwn(STATES, status) ? STATES[status] : ["queued", status, status]);
+export const markOf = (agent) => stateOf(agent)[0];
+export const wordOf = (agent) => stateOf(agent)[1];
 
 export const isBusy = (agent) => agent.live;
 export const isResting = (agent) => !agent.live && ["paused", "ready", "done", "failed"].includes(agent.status);
@@ -38,13 +40,24 @@ export function progressOf(agent) {
 }
 
 /** One line on what it is doing. */
-export function headline(agent, now) {
+export function headline(agent, now, server = "") {
   if (agent.stopping) return "Stopping";
   if (isQuiet(agent, now)) return `No word for ${time(now - Math.max(agent.heard, agent.doing_since))}`;
-  if (agent.status !== "running") return STATES[agent.status][2];
+  if (agent.status !== "running") return stateOf(agent)[2];
   const plan = planOf(agent);
   const at = plan.findIndex((step) => step.status === "running");
-  return at < 0 ? "Working" : `Working on step ${at + 1} of ${plan.length}`;
+  const step = at < 0 ? "" : `step ${at + 1} of ${plan.length}`;
+  if (server) return [`Working on ${server}`, step].filter(Boolean).join(", ");
+  return step ? `Working on ${step}` : "Working";
+}
+
+/** A few words on where an agent is, for a list of all of them. */
+export function placeOf(agent) {
+  if (agent.asks.length) return "Waiting for your answer";
+  if (agent.moving) return agent.moving.arrived ? `Arriving from ${agent.moving.server}` : `Moving to ${agent.moving.server}`;
+  if (agent.status === "done") return `Finished in ${time(agent.worked)}`;
+  if (agent.status === "running") return currentStep(agent)?.title ?? (agent.doing || "Getting ready");
+  return stateOf(agent)[agent.status === "failed" ? 2 : 1];
 }
 
 /** "12s", "4m", "2h 5m", "3d 1h" */

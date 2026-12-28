@@ -2,10 +2,11 @@
 // typed in the box below, and the model is chosen there too.
 
 import { h } from "/dom.js";
-import { dashboard } from "/kit.js";
+import { worksOn } from "./move.js";
 import { optionsOf } from "./pick.js";
+import { pageId } from "./servers.js";
 import { button } from "./side.js";
-import { draw, state, tell } from "./store.js";
+import { draw, here, home, reachable, send, state, tell } from "./store.js";
 import { LEVELS, isLocal, localId, canUse, modelChoices, usable } from "./words.js";
 
 /** After the last key, before the folder is looked at. */
@@ -21,6 +22,8 @@ export function fresh() {
   const about = form.about;
   const many = form.ways > 1;
   const paid = many ? form.tries.slice(0, form.ways).some((one) => !isLocal(one.model)) : !isLocal(form.with?.model ?? "");
+  const sides = reachable();
+  const linked = state.sides.size > 1;
   const role = many ? null : roleOf(form.role);
   return [
     h("h2", { "data-key": "title" }, "New agent"),
@@ -28,12 +31,13 @@ export function fresh() {
     h(
       "div",
       { class: "fields", "data-key": "fields" },
+      sides.length > 1 && worksOn(sides, form.server, "server"),
       h(
         "div",
         { class: "field" },
-        h("label", { for: "folder" }, "Project folder on this server"),
+        h("label", { for: "folder" }, `Project folder on ${linked ? here().name : "this server"}`),
         h("input", { id: "folder", class: "input", list: "folders", autocomplete: "off", spellcheck: "false", placeholder: "~/my-project" }),
-        h("datalist", { id: "folders" }),
+        h("datalist", { id: "folders" }, (form.offers ?? []).map((value) => h("option", { value }))),
         h("p", { class: form.problem ? "bad" : "muted", role: "status" }, form.problem || (about ? describe(about) : "The agent reads and changes files in this folder, as you.")),
       ),
       about?.branch && !many && h("label", { class: "check", "data-key": "copy" }, h("input", { type: "checkbox", id: "own-copy" }), "Work in its own copy, on its own branch"),
@@ -42,23 +46,23 @@ export function fresh() {
         "div",
         { class: "row ways", "data-key": "ways" },
         !many && h("div", { class: "field", "data-key": "role" }, h("label", { for: "role" }, "Role"), h("select", { id: "role" }, roleOptions())),
-        h("div", { class: "field", "data-key": "count" }, h("span", { id: "ways-label", class: "muted" }, "Ways to try it"), h("div", { class: "row", role: "group", "aria-labelledby": "ways-label" }, Array.from({ length: state.ways }, (_, i) => button(String(i + 1), "ways", { "data-n": i + 1, "aria-pressed": String(form.ways === i + 1) })))),
-        h("button", { type: "button", class: "quiet small end", "data-do": "roles" }, "Edit roles"),
+        h("div", { class: "field", "data-key": "count" }, h("span", { id: "ways-label", class: "muted" }, "Ways to try it"), h("div", { class: "row", role: "group", "aria-labelledby": "ways-label" }, Array.from({ length: here().ways }, (_, i) => button(String(i + 1), "ways", { "data-n": i + 1, "aria-pressed": String(form.ways === i + 1) })))),
+        here() === home && h("button", { type: "button", class: "quiet small end", "data-do": "roles" }, "Edit roles"),
       ),
       many && tries(form),
       h(
         "div",
         { class: "row limits", "data-key": "limits" },
-        paid && h("div", { class: "field", "data-key": "limit" }, h("label", { for: "limit" }, many ? "Spending limit in dollars, together" : "Spending limit in dollars"), h("input", { id: "limit", class: "input", inputmode: "decimal", autocomplete: "off", placeholder: String(role?.limit ?? state.limit) })),
-        h("div", { class: "field", "data-key": "minutes" }, h("label", { for: "minutes" }, "Minutes for one message"), h("input", { id: "minutes", class: "input", inputmode: "numeric", autocomplete: "off", placeholder: String(role?.minutes ?? state.minutes) })),
+        paid && h("div", { class: "field", "data-key": "limit" }, h("label", { for: "limit" }, many ? "Spending limit in dollars, together" : "Spending limit in dollars"), h("input", { id: "limit", class: "input", inputmode: "decimal", autocomplete: "off", placeholder: String(role?.limit ?? here().limit) })),
+        h("div", { class: "field", "data-key": "minutes" }, h("label", { for: "minutes" }, "Minutes for one message"), h("input", { id: "minutes", class: "input", inputmode: "numeric", autocomplete: "off", placeholder: String(role?.minutes ?? here().minutes) })),
       ),
       h("p", { class: "muted", "data-key": "asks" }, "It may read and change files in its folder and make a plan. It asks you before it runs programs or reaches the internet."),
     ),
   ];
 }
 
-const roleOf = (name) => state.roles.find((role) => role.name === name);
-const roleOptions = () => optionsOf([["", "No role"], ...state.roles.map((role) => [role.name, role.name])]);
+const roleOf = (name) => here().roles.find((role) => role.name === name);
+const roleOptions = () => optionsOf([["", "No role"], ...here().roles.map((role) => [role.name, role.name])]);
 
 /** One row for each try: its role, model and effort. */
 function tries(form) {
@@ -69,18 +73,27 @@ function tries(form) {
       { class: "row try-row", "data-key": `try-${i}` },
       h("b", {}, `Try ${LETTERS[i]}`),
       pick("role", "Role", roleOptions()),
-      pick("model", "Model", optionsOf(modelChoices(state, one.model))),
-      pick("effort", "Effort", optionsOf(state.efforts.map((level) => [level, LEVELS[level] ?? level])), isLocal(one.model)),
+      pick("model", "Model", optionsOf(modelChoices(here(), one.model))),
+      pick("effort", "Effort", optionsOf(here().efforts.map((level) => [level, LEVELS[level] ?? level])), isLocal(one.model)),
     );
   };
   const noGit = form.about && !form.about.branch;
   return h("div", { "data-key": "tries" }, form.tries.slice(0, form.ways).map(row), h("p", { class: noGit ? "small bad" : "small muted" }, "Each try is its own agent on its own branch, from the same starting point. This needs a project that uses Git. You compare them and keep one."));
 }
 
+/** Another server for the new agent. It has other folders, models and roles. */
+export function workOn(server) {
+  const form = state.fresh;
+  if (form.server === server) return;
+  Object.assign(form, { server, about: null, problem: "", with: null, role: "", ways: 1, tries: [] });
+  draw();
+  look();
+}
+
 /** Another number of ways to try the task. Each new try gets another model. */
 export function tryWays(n) {
   const form = state.fresh;
-  const models = usable(state);
+  const models = usable(here());
   form.ways = n;
   while (n > 1 && form.tries.length < n) {
     const model = models[form.tries.length % models.length] ?? form.with.model;
@@ -89,20 +102,26 @@ export function tryWays(n) {
   draw();
 }
 
-const effortOf = (model) => state.models.find((one) => one.id === model)?.usual ?? "medium";
+const effortOf = (model) => here().models.find((one) => one.id === model)?.usual ?? "medium";
 
 /** A role brings its own model and effort. They can still be changed. Its limits are shown in the
  * empty fields, and the server uses them when nothing is typed. */
 function takeRole(to, name) {
   const role = roleOf(name);
-  if (role && canUse(state, role.model)) to.model = role.model;
+  if (role && canUse(here(), role.model)) to.model = role.model;
   if (role) to.effort = role.effort;
 }
 
 /** What has to be there before any agent can run. */
 function missing() {
-  if (!state.claude) return h("p", { class: "message", "data-key": "missing" }, `Claude's program is not installed for you on this server. ${state.install} tells how. Start this plugin again after that.`);
-  if (state.key || state.locals.length) return null;
+  const { name } = here();
+  if (here() !== home) {
+    if (!here().claude) return h("p", { class: "message", "data-key": "missing" }, `Claude's program is not installed for you on ${name}.`);
+    if (here().key || here().locals.length) return null;
+    return h("p", { class: "message", "data-key": "missing" }, `There is no model for agents on ${name} yet. Add an API key or a local model on its own dashboard.`);
+  }
+  if (!here().claude) return h("p", { class: "message", "data-key": "missing" }, `Claude's program is not installed for you on this server. ${here().install} tells how. Start this plugin again after that.`);
+  if (here().key || here().locals.length) return null;
   return h("div", { class: "message", "data-key": "missing" }, h("p", {}, "An agent needs a model. Add an Anthropic API key for Claude, or a model that runs on your own network."), h("div", { class: "row" }, button("Add an API key", "key"), button("Add a local model", "models")));
 }
 
@@ -116,13 +135,13 @@ function rules({ folder, rules, trusted }) {
     { class: "rules", "data-key": "rules" },
     h("p", {}, trusted ? "You trust this folder. The agent uses what it brings:" : "This folder brings things of its own. They stay off until you trust the folder, because they can run programs as you:"),
     h("ul", {}, rules.map((rule) => h("li", {}, rule))),
-    button(trusted ? "Stop trusting it" : "Trust this folder", "trust", { "data-folder": folder, "data-on": trusted ? "" : "1" }),
+    here() !== home ? !trusted && h("p", { class: "muted" }, `You can trust it on ${here().name} itself.`) : button(trusted ? "Stop trusting it" : "Trust this folder", "trust", { "data-folder": folder, "data-on": trusted ? "" : "1" }),
   );
 }
 
 function usual() {
-  if (state.key || !state.locals.length) return { model: state.models[0].id, effort: state.models[0].usual, thinking: true };
-  return { model: localId(state.locals[0].name), effort: "medium", thinking: true };
+  if (here().key || !here().locals.length) return { model: here().models[0].id, effort: here().models[0].usual, thinking: true };
+  return { model: localId(here().locals[0].name), effort: "medium", thinking: true };
 }
 
 /** Typing in the form. Called for every input in it. */
@@ -152,13 +171,13 @@ export async function look() {
   const form = state.fresh;
   const turn = ++asked;
   const folder = form.folder.trim();
-  const get = (request) => dashboard.ask(request).catch((error) => ({ problem: error.message }));
+  const get = (request) => send(request, form.server).catch((error) => ({ problem: error.message }));
   const [about, offers] = await Promise.all([folder ? get({ get: "folder", folder }) : null, get({ get: "folders", folder })]);
   if (turn !== asked) return;
   form.about = about?.problem ? null : about;
   form.problem = about?.problem ?? "";
+  form.offers = offers.folders;
   draw();
-  document.getElementById("folders")?.replaceChildren(...(offers.folders ?? []).map((value) => h("option", { value })));
 }
 
 /** After drawing: what a person set themselves is not an attribute, so it goes in here. */
@@ -182,6 +201,7 @@ export function fill() {
 /** Starts the agent, or one for each try. Gives their ids if that worked. */
 export async function begin(text) {
   const form = state.fresh;
+  const { server } = form;
   const number = (typed) => (typed.trim() ? Number(typed.trim().replace(",", ".")) : undefined);
   const [limit, minutes] = [number(form.limit), number(form.minutes)];
   if (Number.isNaN(limit) || Number.isNaN(minutes)) {
@@ -190,8 +210,8 @@ export async function begin(text) {
     return null;
   }
   const how = form.ways > 1 ? { own_copy: true, tries: form.tries.slice(0, form.ways) } : { own_copy: Boolean(form.about?.branch) && form.own_copy, role: form.role, ...form.with };
-  const answer = await tell({ do: "start", text, folder: form.folder.trim(), limit, minutes, ...how });
+  const answer = await tell({ do: "start", text, folder: form.folder.trim(), limit, minutes, ...how }, server);
   if (!answer) return null;
   Object.assign(form, { limit: "", minutes: "", role: "", ways: 1, tries: [] });
-  return answer.ids;
+  return answer.ids.map((id) => pageId(server, id));
 }

@@ -2,7 +2,7 @@
 // The text has a line of its own. Everything that goes with it is in the row below.
 
 import { h } from "/dom.js";
-import { act, chosen, draw, loadChat, state, tell } from "./store.js";
+import { act, chosen, draw, here, home, loadChat, onLeave, state, tell } from "./store.js";
 import { optionsOf } from "./pick.js";
 import { LEVELS, firstNeed, isLocal, localName, modelChoices, readsLikeQuestion } from "./words.js";
 
@@ -14,6 +14,8 @@ export function makeBar({ begin, models }) {
   let pinned = null;
   let question = "";
   let sending = false;
+  /** What was typed for agents that disappeared, for when they come back. */
+  const kept = new Map();
 
   const box = h("textarea", { id: "say", rows: "1", autocomplete: "off", oninput: () => (grow(), update()), onkeydown: keys });
   const label = h("label", { for: "say", class: "unseen" });
@@ -84,7 +86,7 @@ export function makeBar({ begin, models }) {
     if (id === "+") {
       update();
       models();
-    } else change({ model: id, ...(isLocal(id) || state.view !== "new" ? {} : { effort: state.models.find((one) => one.id === id)?.usual }) });
+    } else change({ model: id, ...(isLocal(id) || state.view !== "new" ? {} : { effort: here().models.find((one) => one.id === id)?.usual }) });
   }
 
   function chooseHow() {
@@ -100,8 +102,25 @@ export function makeBar({ begin, models }) {
     select.value = value;
   }
 
+  function leave(id) {
+    // The task for a new agent has nothing to do with it
+    if (state.view === "new") return;
+    if (box.value.trim()) {
+      kept.set(id, box.value);
+      box.value = "";
+      grow();
+    }
+    // What someone goes on typing must not land with another agent
+    box.blur();
+  }
+
   function update() {
     const agent = chosen();
+    if (!box.value && state.view !== "new" && kept.has(agent?.id)) {
+      box.value = kept.get(agent.id);
+      kept.delete(agent.id);
+      grow();
+    }
     const now = mode();
     const need = agent && firstNeed(agent);
     const asks = state.view !== "new" && Boolean(need?.question);
@@ -126,15 +145,17 @@ export function makeBar({ begin, models }) {
     model.hidden = how.hidden = now === "answer" || !sentWith || (now === "new" && state.fresh.ways > 1);
     if (sentWith) {
       const local = isLocal(sentWith.model);
-      const mine = state.locals.find((one) => one.name === localName(sentWith.model));
-      const [claude, locals] = modelChoices(state, sentWith.model);
-      locals.list.push(["+", state.locals.length ? "Add or remove…" : "Add a local model…"]);
+      const side = here();
+      const mine = side.locals.find((one) => one.name === localName(sentWith.model));
+      const [claude, locals] = modelChoices(side, sentWith.model);
+      // Models are added on their own server
+      if (side === home) locals.list.push(["+", side.locals.length ? "Add or remove…" : "Add a local model…"]);
       options(model, [claude, locals], sentWith.model);
       how.setAttribute("aria-label", local ? "Thinking" : "Effort");
       if (local) {
         how.hidden ||= !mine?.think;
         options(how, [["on", "Thinking on"], ["off", "Thinking off"]], sentWith.thinking ? "on" : "off");
-      } else options(how, state.efforts.map((level) => [level, `${LEVELS[level] ?? level} effort`]), sentWith.effort);
+      } else options(how, side.efforts.map((level) => [level, `${LEVELS[level] ?? level} effort`]), sentWith.effort);
     }
 
     const text = Boolean(box.value.trim());
@@ -147,6 +168,8 @@ export function makeBar({ begin, models }) {
     queue.hidden = !stops || !text;
     el.hidden = !state.loaded || (state.view !== "new" && !agent);
   }
+
+  onLeave(leave, () => Boolean(box.value.trim()) || document.activeElement === box);
 
   return {
     el,

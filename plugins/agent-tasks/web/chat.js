@@ -1,7 +1,7 @@
 // The conversation, the question or permission that waits for the person, and the queue.
 
 import { h } from "/dom.js";
-import { chosen, state } from "./store.js";
+import { chosen, here, home, state } from "./store.js";
 import { changes, format } from "./text.js";
 import { button, narrow, plusMinus } from "./side.js";
 import { count, firstNeed, sentWith, time } from "./words.js";
@@ -9,19 +9,19 @@ import { count, firstNeed, sentWith, time } from "./words.js";
 /** Finished messages do not change, so each one is built once. */
 const built = new WeakMap();
 
-export function messages(list, agent, live = null) {
+export function messages(list, agent, live = null, side = here()) {
   const steps = agent?.steps.map((step) => step.id) ?? [];
   const one = (message) => {
     const before = built.get(message);
     if (before?.steps === steps.length) return before.el;
-    const el = draw(message, steps, false);
+    const el = draw(message, steps, false, side);
     built.set(message, { el, steps: steps.length });
     return el;
   };
-  return [...list.map(one), live && draw(live, steps, true)];
+  return [...list.map(one), ...(live ? [draw(live, steps, true, side)] : [])];
 }
 
-function draw(message, steps, live) {
+function draw(message, steps, live, side) {
   // A finished element is kept as it is, so it never shares a key with one that still changes
   const key = `${message.id}-${live ? "live" : steps.length}`;
   if (message.from === "person") return h("div", { class: "mine", "data-key": key }, message.parts.map((part) => h("p", {}, part.text)), message.auto && h("small", { class: "muted" }, "Sent by itself, because the job is finished"));
@@ -38,7 +38,7 @@ function draw(message, steps, live) {
     const [part] = list;
     return part.kind === "problem" ? h("p", { class: "message" }, part.text) : format(part.text, steps);
   };
-  const by = message.with && !live && [sentWith(message.with, state.models, state.locals, state.older), message.took > 0 && time(message.took)].filter(Boolean).join(", ");
+  const by = message.with && !live && [sentWith(message.with, side.models, side.locals, side.older), message.took > 0 && time(message.took)].filter(Boolean).join(", ");
   return h("div", { class: "theirs", "data-key": key }, parts.map(show), live && !message.parts.length && h("p", { class: "muted" }, "Starting"), by && h("p", { class: "by" }, by));
 }
 
@@ -80,12 +80,13 @@ export function waiting() {
 }
 
 function queue(agent) {
+  const side = here();
   const held = !agent.live && agent.status !== "running";
   return h(
     "div",
     { class: "queue", "data-key": "queue" },
     h("header", { class: "row" }, h("span", {}, `${held ? "On hold" : "Up next"}, ${count(agent.queue.length, "message")}`), held && button("Continue", "continue"), agent.queue.some((item) => !item.answer) && button("Clear", "clear")),
-    h("ul", {}, agent.queue.map((item) => h("li", { "data-key": item.id }, h("span", {}, item.text), h("small", { class: "muted" }, sentWith(item.with, state.models, state.locals, state.older)), !item.answer && button("Remove", "unqueue", { "data-id": item.id })))),
+    h("ul", {}, agent.queue.map((item) => h("li", { "data-key": item.id }, h("span", {}, item.text), h("small", { class: "muted" }, sentWith(item.with, side.models, side.locals, side.older)), !item.answer && button("Remove", "unqueue", { "data-id": item.id })))),
   );
 }
 
@@ -107,11 +108,16 @@ function question({ ask, question, index }) {
 }
 
 function permission({ ask, permission }) {
+  const side = here();
+  const own = side === home;
+  // Through the link, one command at a time, and only if that server lets it
+  const buttons = [button("Allow once", "allow", { class: "button small main" }), own && button(permission.always, "allow-always"), button("Refuse", "refuse")];
   return h(
     "div",
     { class: "asks", "data-key": ask.id },
     h("p", {}, h("b", {}, permission.title)),
     permission.detail && h("div", { class: "code" }, h("pre", { tabindex: "0" }, h("code", {}, permission.detail))),
-    h("div", { class: "row" }, button("Allow once", "allow", { class: "button small main" }), button(permission.always, "allow-always"), button("Refuse", "refuse")),
+    !own && h("p", { class: "muted" }, side.allow ? `This runs on ${side.name}.` : `Open the dashboard of ${side.name} to allow or refuse this. It does not let others do that.`),
+    side.allow && h("div", { class: "row" }, buttons),
   );
 }

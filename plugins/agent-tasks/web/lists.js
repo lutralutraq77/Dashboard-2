@@ -4,7 +4,7 @@
 import { h, openDialog } from "/dom.js";
 import { patch } from "./patch.js";
 import { optionsOf } from "./pick.js";
-import { act, chosen, draw, state, tellForm } from "./store.js";
+import { chosen, draw, home, tell, tellForm } from "./store.js";
 import { field, input, keep } from "./windows.js";
 import { LEVELS, claudeName, freeName, isLocal, localName, modelChoices } from "./words.js";
 
@@ -14,14 +14,14 @@ const choose = (name, value, groups) => {
   el.value = value;
   return el;
 };
-const nameOf = (model) => (isLocal(model) ? localName(model) : (claudeName(model, state.models, state.older)));
+const nameOf = (model) => (isLocal(model) ? localName(model) : claudeName(model, home.models, home.older));
 
 const ROLES = {
   title: "Roles",
   about: "A role is a set of instructions and limits that a new agent starts with. A change counts for new agents, not for ones that already work.",
   one: "role",
-  list: () => state.roles,
-  problem: () => state.roles_problem,
+  list: () => home.roles,
+  problem: () => home.roles_problem,
   line: (role) => nameOf(role.model),
   form: (role) => [
     field("Name", input("name", { name: "name", maxlength: "40", value: role.name })),
@@ -29,8 +29,8 @@ const ROLES = {
     h(
       "div",
       { class: "halves" },
-      field("Model", choose("model", role.model, modelChoices(state, role.model))),
-      field("Effort", choose("effort", role.effort, state.efforts.map((level) => [level, LEVELS[level] ?? level]))),
+      field("Model", choose("model", role.model, modelChoices(home, role.model))),
+      field("Effort", choose("effort", role.effort, home.efforts.map((level) => [level, LEVELS[level] ?? level]))),
       field("Spending limit in dollars", input("limit", { name: "limit", inputmode: "decimal", maxlength: "7", value: role.limit })),
       field("Minutes for one message", input("minutes", { name: "minutes", inputmode: "numeric", maxlength: "4", value: role.minutes })),
     ),
@@ -41,8 +41,8 @@ const BUTTONS = {
   title: "Your buttons",
   about: "A button sends a message you often need. The buttons are above the text box, for every agent.",
   one: "button",
-  list: () => state.buttons,
-  problem: () => state.buttons_problem,
+  list: () => home.buttons,
+  problem: () => home.buttons_problem,
   line: (one) => (one.auto ? "Also sent by itself" : "Sent when you press it"),
   form: (one) => [
     field("Name on the button", input("name", { name: "name", maxlength: "30", value: one.name })),
@@ -148,7 +148,7 @@ export function note() {
   openDialog("Pinned note", (close) => {
     const save = async (words) => {
       close();
-      if (words !== agent.pin) await act("pin", { text: words });
+      if (words !== agent.pin) await tell({ do: "pin", id: agent.id, text: words });
       draw();
     };
     const plain = (words, onclick) => h("button", { type: "button", class: "button", onclick }, words);

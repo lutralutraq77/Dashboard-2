@@ -2,10 +2,10 @@
 // local models is in models.js, those for roles, buttons and the pinned note are in lists.js.
 
 import { ask, askText, h, openDialog } from "/dom.js";
-import { dashboard } from "/kit.js";
 import { messages } from "./chat.js";
 import { patch } from "./patch.js";
-import { act, chosen, select, state, tell, tellForm } from "./store.js";
+import { forServer, pageId, route } from "./servers.js";
+import { chosen, fetchAgent, home, reachable, select, send, state, tell, tellForm } from "./store.js";
 import { ago, count, dollars, programSays, sentWith } from "./words.js";
 
 /** Redraws an open window when something changes on the server. */
@@ -24,7 +24,7 @@ export const input = (id, more = {}) => h("input", { id, class: "input", autocom
 export async function rename() {
   const agent = chosen();
   const text = await askText("Rename this agent", "Name", agent.title, "Rename");
-  if (text) act("title", { text });
+  if (text) tell({ do: "title", id: agent.id, text });
 }
 
 export function limits() {
@@ -83,10 +83,10 @@ export function key() {
     return h(
       "form",
       { class: "fields", onsubmit: (event) => (event.preventDefault(), typed.value.trim() && save(typed.value)) },
-      h("p", {}, state.key ? "A key is saved. A new one takes its place." : "Claude's models need an API key from the Claude Console at platform.claude.com. What agents use is charged to it."),
+      h("p", {}, home.key ? "A key is saved. A new one takes its place." : "Claude's models need an API key from the Claude Console at platform.claude.com. What agents use is charged to it."),
       field("API key", typed, "It is kept in a file on this server that only you can read. It is never shown again, here or in a log."),
       says,
-      h("footer", {}, state.key && h("button", { type: "button", class: "button danger", onclick: () => save("") }, "Remove the key"), h("button", { type: "button", class: "button", onclick: close }, "Cancel"), h("button", { class: "button main" }, "Save")),
+      h("footer", {}, home.key && h("button", { type: "button", class: "button danger", onclick: () => save("") }, "Remove the key"), h("button", { type: "button", class: "button", onclick: close }, "Cancel"), h("button", { class: "button main" }, "Save")),
     );
   });
 }
@@ -103,7 +103,7 @@ export function program() {
     h("footer", {}, h("button", { type: "button", class: "button", onclick: close }, "Close"), look),
   ]);
   keep(dialog, () => {
-    const its = state.program;
+    const its = home.program;
     const { looked, how } = programSays(its, Date.now());
     look.disabled = its.updating;
     patch(
@@ -111,7 +111,7 @@ export function program() {
       h("p", { "data-key": "version" }, h("b", {}, its.version ? `Version ${its.version}` : "Its version is not known"), ` ${looked}`),
       its.problem && h("p", { class: "message", "data-key": "problem" }, `It could not be updated: ${its.problem}`),
       its.unread && h("p", { class: "message", "data-key": "unread" }, `${its.unread}. The last list stays.`),
-      h("p", { "data-key": "models" }, `Its models: ${state.models.map((one) => one.name).join(", ")}.`),
+      h("p", { "data-key": "models" }, `Its models: ${home.models.map((one) => one.name).join(", ")}.`),
       h("p", { class: "muted", "data-key": "how" }, how),
     );
   });
@@ -125,7 +125,8 @@ export function commands() {
     const command = typed.value.trim();
     if (!command) return;
     typed.value = "";
-    const answer = await dashboard.ask({ command }).catch((error) => error.answer);
+    const { server, command: sent } = forServer(command);
+    const answer = !state.sides.has(server) ? { ok: false, error: `There is no server called ${server}.` } : await send({ command: sent }, server).catch((error) => error.answer);
     const shown = JSON.stringify(answer, null, 1);
     out.append(h("pre", { class: "asked" }, command), h("pre", { class: answer.ok ? "" : "bad" }, shown.length > 20_000 ? `${shown.slice(0, 20_000)}\n…` : shown));
     out.scrollTop = out.scrollHeight;
@@ -145,8 +146,9 @@ export function commands() {
   ).dialog.classList.add("tall");
   tell({ command: "help" }).then((answer) => {
     const write = (command) => {
-      const needs = command.fields.filter((name) => name.endsWith("*")).map((name) => `${name.slice(0, -1)}=${name === "id*" ? state.selected : ""}`);
-      typed.value = [command.name, ...needs].join(" ");
+      const { server, request } = route({ id: state.selected });
+      const needs = command.fields.filter((name) => name.endsWith("*")).map((name) => `${name.slice(0, -1)}=${name === "id*" ? request.id : ""}`);
+      typed.value = [command.fields.includes("id*") && server && `server=${server}`, command.name, ...needs].filter(Boolean).join(" ");
       typed.focus();
     };
     list.append(...(answer?.commands ?? []).map((command) => h("button", { type: "button", class: "quiet", onclick: () => write(command) }, h("code", {}, command.name), h("small", {}, command.about))));
@@ -163,12 +165,21 @@ export function pastChats() {
 
   const search = async () => {
     const now = ++turn;
-    const answer = await tell({ get: "chats", find: find.value.trim() });
-    if (!answer || now !== turn) return;
-    const chats = answer.chats;
-    if (!chats.some((chat) => chat.id === shown)) clear();
+    const sides = reachable();
+    const chats = [];
+    // Each server's chats show as soon as they are there, so a slow one holds up nobody
+    const add = async (side) => {
+      const answer = await tell({ get: "chats", find: find.value.trim() }, side.id);
+      if (now !== turn) return;
+      chats.push(...(answer?.chats ?? []).map((chat) => ({ ...chat, id: pageId(side.id, chat.id), side })));
+      show(chats.sort((a, b) => b.changed - a.changed));
+    };
+    await Promise.all(sides.map(add));
+    if (now === turn && !chats.some((chat) => chat.id === shown)) clear();
+  };
+  const show = (chats) => {
     const row = (chat) =>
-      h("button", { type: "button", class: "quiet", "data-key": chat.id, "aria-pressed": String(chat.id === shown), onclick: () => look(chat) }, h("b", {}, chat.title), h("small", {}, `${count(chat.count, "message")}, ${ago(Date.now() - chat.changed)}${chat.open ? ", open now" : ""}`), h("small", {}, chat.last));
+      h("button", { type: "button", class: "quiet", "data-key": chat.id, "aria-pressed": String(chat.id === shown), onclick: () => look(chat) }, h("b", {}, chat.title), h("small", {}, `${reachable().length > 1 ? `${chat.side.name}, ` : ""}${count(chat.count, "message")}, ${ago(Date.now() - chat.changed)}${chat.open ? ", open now" : ""}`), h("small", {}, chat.last));
     list.replaceChildren(...(chats.length ? chats.map(row) : [h("p", { class: "muted" }, find.value.trim() ? "No chat has these words." : "There are no chats yet.")]));
   };
   const clear = () => {
@@ -182,19 +193,21 @@ export function pastChats() {
     if (!answer) return;
     shown = chat.id;
     dialog.classList.add("one");
-    read.replaceChildren(h("p", { class: "muted" }, [chat.folder, sentWith(chat.with, state.models, state.locals, state.older)].join(", ")), ...messages(answer.messages, null));
+    read.replaceChildren(h("p", { class: "muted" }, [chat.folder, sentWith(chat.with, chat.side.models, chat.side.locals, chat.side.older)].join(", ")), ...messages(answer.messages, null, null, chat.side));
     read.scrollTop = 0;
     const back = h("button", { type: "button", class: "button back", onclick: clear }, "Back");
     const go = h("button", { type: "button", class: "button main", onclick: () => goOn(chat) }, "Continue this chat");
     const away = h("button", { type: "button", class: "button danger", onclick: () => drop(chat) }, "Delete");
-    foot.replaceChildren(...(chat.open ? [back, go] : [back, away, go]));
+    foot.replaceChildren(...(chat.open || chat.side !== home ? [back, go] : [back, away, go]));
     search();
   };
   const goOn = async (chat) => {
     const answer = await tell({ do: "chat-open", chat: chat.id });
     if (!answer) return;
     dialog.close();
-    select(answer.id, "chat");
+    const id = pageId(chat.side.id, answer.id);
+    await fetchAgent(id);
+    select(id, "chat");
   };
   const drop = async (chat) => {
     const yes = await ask("Delete this chat?", `${chat.title} is deleted with everything Claude remembers of it. This cannot be undone.`, [["Cancel", null], ["Delete", true, "danger"]]);
