@@ -6,7 +6,7 @@ use plugin_kit::Via;
 use super::*;
 use crate::{
     record::{Attempt, Grant},
-    settings::{MOST_AGENTS, MOST_ARRIVING, MOVE_PART},
+    settings::{MOST_AGENTS, MOST_ARRIVING, MOST_MOVED, MOVE_PART},
 };
 
 /// A person who asks from the dashboard of the other server.
@@ -497,6 +497,14 @@ fn parts_arrive_in_order_and_only_so_many() {
     let land = json!({ "do": "move-in", "move": "v1", "size": 4, "folder": nas.project, "server": "main" });
     assert!(nas.refused(land).contains("Not all of it"));
 
+    // One byte below the most. The file has a hole, so it takes no space
+    let full = MOST_MOVED as usize;
+    let grown = fs::File::options().write(true).open(&file).unwrap();
+    grown.set_len(MOST_MOVED - 1).unwrap();
+    assert_eq!(part("v1", full - 1, "00")["have"], full);
+    let error = part("v1", full, "00")["error"].clone();
+    assert_eq!(error, "That is too much for one agent.");
+
     // What nobody finished goes after an hour
     let old = std::time::SystemTime::now() - Duration::from_secs(61 * 60);
     let opened = fs::File::options().write(true).open(&file).unwrap();
@@ -739,8 +747,9 @@ fn a_large_record_is_cut_and_what_waits_can_be_taken_back() {
         let agent = &mut pack["agent"];
         agent["task"] = long.clone().into();
         agent["summary"] = long.clone().into();
-        let step = json!({ "id": "s1", "title": wide, "goal": wide, "status": "queued",
-            "by": "agent", "progress": null, "about": wide, "note": wide, "files": [],
+        let file = json!({ "path": "a", "plus": 1, "minus": 0 });
+        let step = json!({ "id": wide, "title": wide, "goal": wide, "status": "queued",
+            "by": "agent", "progress": null, "about": wide, "note": wide, "files": vec![file; 1001],
             "start": null, "end": null });
         agent["steps"] = vec![step; 100].into();
         agent["log"] = vec![json!({ "t": 1, "level": "info", "text": wide }); 300].into();
@@ -753,7 +762,17 @@ fn a_large_record_is_cut_and_what_waits_can_be_taken_back() {
     assert_eq!(agent["task"].as_str().unwrap().len(), 100_000);
     assert_eq!(agent["summary"].as_str().unwrap().len(), 100_000);
     assert_eq!(agent["steps"].as_array().unwrap().len(), 60);
-    assert!(agent["steps"].to_string().len() < 600_000);
+    let step = &agent["steps"][0];
+    for (field, most) in [
+        ("id", 210),
+        ("title", 210),
+        ("goal", 210),
+        ("about", 4000),
+        ("note", 4000),
+    ] {
+        let long = step[field].as_str().unwrap().len();
+        assert!((200..=most).contains(&long), "{field}: {long}");
+    }
     assert_eq!(agent["log"].as_array().unwrap().len(), 200);
     assert!(agent["log"].to_string().len() < 100_000);
     assert_eq!(agent["queue"].as_array().unwrap().len(), 100);
@@ -850,4 +869,89 @@ fn what_is_being_sent_is_not_old() {
     main.carry_to(&id, &nas, &journey);
     main.office.tidy_moves();
     assert!(file.exists());
+}
+
+#[test]
+fn the_whole_record_goes_along() {
+    let (main, nas) = two();
+    let id = main.start("Hello", false);
+    main.is(&id, "done");
+    let landed = main.land_changed(&id, &nas, |pack| {
+        let agent = &mut pack["agent"];
+        agent["role"] = json!({ "name": "Tester", "text": "Test it" });
+        agent["tests"] = "All passed".into();
+        agent["plan_changed"] = true.into();
+        agent["due"] = true.into();
+        let with = json!({ "model": "local:gone", "effort": "low", "thinking": false });
+        agent["queue"] = json!([{ "id": "m1", "text": "Next", "with": with, "auto": true }]);
+        let step = json!({ "id": "s1", "title": "One", "goal": "", "status": "queued",
+            "by": "agent", "progress": null, "about": "", "note": "", "start": null, "end": null,
+            "files": [{ "path": "a", "plus": 1, "minus": 0 }] });
+        agent["steps"] = vec![step; 1].into();
+    });
+    let agent = nas.agent(landed["id"].as_str().unwrap());
+    assert_eq!(
+        agent["role"],
+        json!({ "name": "Tester", "text": "Test it" })
+    );
+    assert_eq!(agent["tests"], "All passed");
+    assert_eq!(
+        (&agent["plan_changed"], &agent["due"]),
+        (&json!(true), &json!(true))
+    );
+    let waits = &agent["queue"][0];
+    assert_eq!(
+        (&waits["text"], &waits["auto"]),
+        (&json!("Next"), &json!(true))
+    );
+    assert_ne!(waits["id"], "m1");
+    assert_eq!(waits["with"], agent["with"]);
+    assert_eq!(agent["steps"][0]["files"][0]["path"], "a");
+}
+
+#[test]
+fn every_chat_of_the_conversation_goes_along_and_no_other() {
+    let (main, nas) = two();
+    let other = main.start("Not this one", false);
+    main.is(&other, "done");
+    let id = main.start("The first chat", false);
+    main.is(&id, "done");
+    main.ok(json!({ "do": "new-chat", "id": id }));
+    main.ok(json!({ "do": "send", "id": id, "text": "The second chat" }));
+    main.until(&id, "done", |_| main.texts(&id).len() == 2);
+    main.is(&id, "done");
+    let new = main.move_to(&id, &nas);
+    assert_eq!(nas.texts(&new), ["The second chat", "Hello there"]);
+    let chats = nas.ok(json!({ "get": "chats" }))["chats"].clone();
+    assert_eq!(chats.as_array().unwrap().len(), 2, "{chats}");
+    nas.ok(json!({ "do": "send", "id": new, "text": "Hi" }));
+    nas.is(&new, "done");
+    let prompt = nas.file("prompts");
+    assert!(prompt.contains("The first chat") && !prompt.contains("Not this one"));
+}
+
+#[test]
+fn a_move_cancelled_while_it_is_packed_leaves_nothing() {
+    let (main, _) = two();
+    let id = main.start("Hello", true);
+    main.is(&id, "done");
+    // Git runs this for each file that it adds, which gives time to cancel
+    let tree = PathBuf::from(main.agent(&id)["branch"]["tree"].as_str().unwrap());
+    git(
+        &main.project,
+        &["config", "filter.slow.clean", "sleep 0.5; cat"],
+    );
+    fs::write(tree.join(".gitattributes"), "slow.txt filter=slow\n").unwrap();
+    fs::write(tree.join("slow.txt"), "x\n").unwrap();
+    let have = crate::git::newest(&main.project);
+    thread::scope(|s| {
+        let pack = json!({ "do": "move-pack", "id": id, "server": "nas", "have": have });
+        let packed = s.spawn(|| main.refused(pack));
+        let agent = main.until(&id, "being packed", |a| a["moving"].is_object());
+        let journey = agent["moving"]["id"].clone();
+        main.ok(json!({ "do": "move-cancel", "id": id, "move": journey }));
+        assert_eq!(packed.join().unwrap(), "The move was cancelled.");
+    });
+    assert_eq!(main.left(), 0);
+    assert_eq!(main.agent(&id)["moving"], json!(null));
 }
