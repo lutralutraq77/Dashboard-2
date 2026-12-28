@@ -81,7 +81,10 @@ pub async fn about(
 
 pub fn offline(name: &str, why: &str) -> ApiError {
     let words = format!("{name} does not answer.");
-    let mut error = ApiError::new(StatusCode::SERVICE_UNAVAILABLE, &words).hint(why);
+    let mut letters = why.chars();
+    let first = letters.next().map(|c| c.to_uppercase().to_string());
+    let why = format!("{}{}", first.unwrap_or_default(), letters.as_str());
+    let mut error = ApiError::new(StatusCode::SERVICE_UNAVAILABLE, &words).hint(&why);
     error.body["code"] = "server_offline".into();
     error.body["server"] = name.into();
     error

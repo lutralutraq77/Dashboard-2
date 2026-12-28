@@ -231,7 +231,7 @@ async fn a_server_that_is_switched_off_is_not_offline_at_once() {
         answer["hint"]
             .as_str()
             .unwrap()
-            .contains("cannot be reached"),
+            .starts_with("It cannot be reached"),
         "{answer}"
     );
 }
