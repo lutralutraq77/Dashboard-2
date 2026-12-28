@@ -28,6 +28,10 @@ case "$prompt" in *"Edit"*)
   echo "$session $RANDOM" >new.txt
   echo '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]}}' ;;
 esac
+case "$prompt" in *"Peek"*)
+  said '{"type":"tool_use","id":"t2","name":"Read","input":{"file_path":"new.txt"}}'
+  echo '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t2","content":"ok"}]}}' ;;
+esac
 case "$prompt" in *word.txt*) text "$(cat word.txt)" ;; *) text "Fine" ;; esac
 end success
 "##;
@@ -380,7 +384,14 @@ fn continuing_or_repeating_what_a_button_sent_is_no_new_job() {
     place.ok(json!({ "do": "stop", "id": id }));
     place.is(&id, "paused");
     place.go();
+    let branch = place.agent(&id)["branch"].clone();
+    let tree = std::path::PathBuf::from(branch["tree"].as_str().unwrap());
     for how in ["continue", "again"] {
+        // The files change each time, or no button would be pressed anyway
+        std::fs::write(tree.join("more.txt"), how).unwrap();
+        git(&tree, &["add", "-A"]);
+        let who = ["-c", "user.name=a", "-c", "user.email=a@b"];
+        git(&tree, &[&who[..], &["commit", "-qm", how]].concat());
         place.ok(json!({ "do": how, "id": id }));
         place.is(&id, "done");
     }
@@ -726,4 +737,16 @@ fn a_note_has_a_longest_length_and_a_button_can_go() {
     place.ok(json!({ "do": "button-remove", "name": "Mine" }));
     assert_eq!(count(), 0);
     place.refused(json!({ "do": "button-remove", "name": "Mine" }));
+}
+
+#[test]
+fn reading_a_file_is_no_change_that_presses_a_button() {
+    let place = place();
+    place.ok(json!({ "do": "button-save", "name": "Test", "text": "Test it", "auto": true }));
+    let id = place.start("Peek", false);
+    place.is(&id, "done");
+    // The next message comes after the buttons were looked at
+    place.send(&id, "Thanks", "claude-opus-5-6");
+    assert_eq!(place.messages(&id).len(), 2);
+    assert!(place.agent(&id)["log"].to_string().contains("new.txt"));
 }

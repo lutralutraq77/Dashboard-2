@@ -308,6 +308,7 @@ pub mod tests {
         for (text, size) in [
             ("32768", 32_768),
             ("32,768", 32_768),
+            ("131,072", 131_072),
             ("1 000 000", 1_000_000),
             (" 32k ", 32_000),
             ("32 K", 32_000),
@@ -381,6 +382,19 @@ pub mod tests {
                 "{place}"
             );
         }
+    }
+
+    #[test]
+    fn an_answer_without_end_is_not_read() {
+        let answer = |megabytes: usize| {
+            let filler = "x".repeat(megabytes * 1024 * 1024);
+            let body = format!(
+                r#"{{"filler":"{filler}","default_generation_settings":{{"n_ctx":4096}}}}"#
+            );
+            ask(&model("Other", server("/props", body.leak())))
+        };
+        assert_eq!(answer(2), Ok(4096));
+        assert!(answer(5).is_err());
     }
 
     #[test]
