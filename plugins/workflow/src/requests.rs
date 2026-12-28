@@ -805,6 +805,30 @@ pub mod tests {
     }
 
     #[test]
+    fn going_on_from_another_server_asks_also_if_nobody_there_was_part_of_it() {
+        let b = bench();
+        let made = b.good(json!({ "do": "create", "text": TEXT }));
+        let (id, version) = (&made["id"], &made["version"]);
+        let run = b.good(json!({ "do": "run", "id": id, "version": version }))["run"]["id"].clone();
+        b.wait(&run, "needs_you");
+        let answer = |what: &str| json!({ "do": "answer", "id": id, "run": run, "card": "p", "answer": what });
+        b.good(answer("decline"));
+        b.wait(&run, "stopped");
+        let retry = json!({ "do": "retry", "id": id, "run": run });
+        assert_eq!(b.ask_afar(true, retry)["ok"], true);
+        b.wait(&run, "needs_you");
+        // Also after a yes to the approval on this server
+        b.good(answer("approve"));
+        for _ in 0..1000 {
+            if b.wait(&run, "needs_you")["steps"]["c"]["state"] == "asks_first" {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("it never asked");
+    }
+
+    #[test]
     fn a_running_workflow_is_not_deleted() {
         let b = bench();
         let made = b.good(json!({ "do": "create", "text": TEXT }));
@@ -814,6 +838,9 @@ pub mod tests {
         let delete = json!({ "do": "delete", "id": id });
         assert_eq!(b.ask(delete.clone())["error"], "This workflow is running.");
         b.good(json!({ "open": { "id": id } }));
+        // Another one is not held up by that
+        let other = b.good(json!({ "do": "create", "text": TEXT }));
+        b.good(json!({ "do": "delete", "id": other["id"] }));
         b.good(json!({ "do": "stop", "id": id, "run": run }));
         b.wait(&run, "stopped");
         b.good(delete);
