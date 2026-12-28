@@ -144,10 +144,11 @@ export async function fetchAgent(id) {
 /** Loads what one server knows. Gives whether that worked. */
 export async function loadSide(id) {
   const side = sides.get(id);
+  side.stale = true;
   try {
     const answer = await send({ get: "everything" }, id);
     if (sides.get(id) !== side || side.down) return false;
-    Object.assign(side, answer, { loaded: true, problem: "", agents: answer.agents.map((agent) => adopt(id, agent)) });
+    Object.assign(side, answer, { loaded: true, stale: false, problem: "", agents: answer.agents.map((agent) => adopt(id, agent)) });
   } catch (error) {
     if (id === HERE) toast(inWords(error));
     else later(side, error);
@@ -165,7 +166,7 @@ export async function loadSide(id) {
 function later(side, error) {
   if (side.down) return;
   if (!isAway(error)) side.problem = inWords(error);
-  setTimeout(() => sides.get(side.id) === side && !side.down && !isUp(side) && loadSide(side.id), AGAIN);
+  setTimeout(() => sides.get(side.id) === side && !side.down && side.stale && loadSide(side.id), AGAIN);
 }
 
 /** The other servers that are being loaded. */
@@ -198,6 +199,10 @@ export function settle() {
     const problem = `${fresh.server} does not answer, so choose again where the agent works.`;
     Object.assign(fresh, { server: HERE, folder: "", about: null, problem, with: null, role: "", ways: 1, tries: [] });
   }
+  // A new agent goes where the person is looking, unless its form is in use
+  const looked = shown(sides, state.show)[0]?.id;
+  if (state.show !== null && state.view !== "new" && !fresh.folder && looked !== undefined && looked !== fresh.server) Object.assign(fresh, { server: looked, about: null, with: null, role: "", ways: 1, tries: [] });
+  if (state.move && !state.move.running && !isUp(sides.get(state.move.to) ?? blank(""))) state.move = null;
   if (away && state.agents.some((agent) => agent.id === away.id)) {
     const untouched = state.selected === away.instead && state.view === away.after && !isTyping();
     state.away = null;
@@ -205,6 +210,8 @@ export function settle() {
   }
   if (chosen()) return;
   const gone = state.selected;
+  // A move that was called off takes away the new copy, and the old one is the same agent
+  if (state.move?.now === gone && state.agents.some((agent) => agent.id === state.move.id)) return show(state.move.id, state.view);
   const side = sides.get(serverOf(gone));
   const next = firstOf(listed());
   const { view } = state;
@@ -225,9 +232,6 @@ export function takeServers(news) {
     leave(state.selected);
     show(first.id, state.view === "new" ? "new" : "now");
   }
-  // A new agent goes where the person is looking, unless its form is in use
-  const { fresh, view } = state;
-  if (changed && view !== "new" && !fresh.folder && names.length === 1) Object.assign(fresh, { server: names[0], with: null, role: "", ways: 1, tries: [] });
   settle();
   draw();
   loading = load.map(loadSide);

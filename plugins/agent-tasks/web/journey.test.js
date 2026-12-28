@@ -25,7 +25,7 @@ function two(trouble = () => {}) {
     "move-cancel": ({ id }) => (id ? (at.here[id] = "rests") : ((there = ""), delete at.nas.b1), (open = Boolean(open && !id)), {}),
     moving: ({ id }) => {
       if (!at.here[id]) throw Object.assign(new Error("There is no such agent."), { answer: { field: "id" } });
-      return {};
+      return { moving: at.here[id] === "leaving" ? { id: "v1", arrived: false } : null };
     },
   };
   const count = {};
@@ -72,6 +72,26 @@ test("every request may lose its answer once", async () => {
     assert.deepEqual(world.at, { here: {}, nas: { b1: "rests" } }, kind);
     assert.equal(world.file(), FILE, kind);
   }
+});
+
+test("a project that takes long to pack is waited for, under one name", async () => {
+  const names = new Set();
+  const slow = new Error("The program took too long.");
+  const world = two((what, _, n) => (what === "move-pack" && n < 5 ? fail(slow) : undefined));
+  const ask = (request, server) => (request.do === "move-pack" && names.add(request.once), world.ask(request, server));
+  assert.equal((await carry(ask, TRIP, undefined, [])).id, "b1");
+  assert.equal(names.size, 1);
+
+  const never = await go(two(on("move-pack", 0, () => fail(slow)))).then(assert.fail, (error) => error);
+  assert.deepEqual([never.message, never.sure], [slow.message, false]);
+});
+
+test("an agent that may not leave stays as it is", async () => {
+  const world = two(on("move-pack", 0, fail(new Error("The agent is working."))));
+  const error = await go(world).then(assert.fail, (error) => error);
+  assert.ok(!(error instanceof Halted));
+  assert.deepEqual(world.seen, ["move-pack", "moving"]);
+  assert.deepEqual(world.at, { here: { a1: "rests" }, nas: {} });
 });
 
 test("a refusal before it left puts everything back", async () => {

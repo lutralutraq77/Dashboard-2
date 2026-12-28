@@ -115,6 +115,37 @@ test("the choice in the menu shortens the list, and an unlisted agent still coun
   await settled();
 });
 
+test("a new agent starts on the server that the menu shows, also when the page opens so", async () => {
+  Object.assign(state, { loaded: false, show: null });
+  link({ servers: [] });
+  link({ show: "nas" });
+  await store.loadAll();
+  assert.equal(state.fresh.server, "nas");
+  Object.assign(state.fresh, { server: "", folder: "~/app" });
+  store.settle();
+  assert.equal(state.fresh.server, "", "a form in use stays");
+  Object.assign(state.fresh, { folder: "" });
+});
+
+test("a move that is called off leads back to the same agent, with what is typed", () => {
+  store.take({ type: "agent", server: "nas", data: agent("b9") });
+  store.select("nas/b9", "chat");
+  state.move = { id: "a2", now: "nas/b9", to: "nas", running: "yes" };
+  store.take({ type: "gone", server: "nas", data: { id: "b9" } });
+  assert.deepEqual([state.selected, state.view, left], ["a2", "chat", []]);
+  state.move = null;
+});
+
+test("the question about a move goes away with its server, a move under way does not", () => {
+  state.move = { id: "a1", to: "nas", running: "" };
+  link({}, true);
+  assert.equal(state.move, null);
+  state.move = { id: "a1", to: "nas", running: "yes" };
+  link({ servers: [] });
+  assert.ok(state.move);
+  state.move = null;
+});
+
 test("news of an agent goes to the server it came from", () => {
   store.take({ type: "agent", server: "nas", data: agent("a1", { status: "done" }) });
   assert.deepEqual(state.agents.map((one) => one.status), ["ready", "ready", "ready", "done"]);
@@ -122,6 +153,26 @@ test("news of an agent goes to the server it came from", () => {
   store.take({ type: "agent", server: "gone", data: agent("a1") });
   store.take({ type: "gone", server: "nas", data: { id: "a1" } });
   assert.deepEqual(state.agents.map((one) => one.id), ["a1", "a2", "nas/b1"]);
+});
+
+test("a server whose news was missed is asked until it answers", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { answer } = globalThis;
+  let away = true;
+  globalThis.answer = async (request, server) => (server && away ? Promise.reject(Object.assign(new Error("Away."), { answer: { code: "server_offline" } })) : answer(request, server));
+  store.take({ type: "again", server: "nas", data: null });
+  for (const pause of [1000, 3000]) {
+    await new Promise(setImmediate);
+    t.mock.timers.tick(pause);
+  }
+  await new Promise(setImmediate);
+  assert.equal(state.agents.length, 4, "the old list stays meanwhile");
+  away = false;
+  programs.nas.push("b3");
+  t.mock.timers.tick(15_000);
+  await new Promise(setImmediate);
+  programs.nas.pop();
+  assert.ok(state.agents.some((one) => one.id === "nas/b3"));
 });
 
 test("a server that answers with a problem does not stop the page, and is asked again", async (t) => {

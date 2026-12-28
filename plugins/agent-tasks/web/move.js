@@ -1,7 +1,7 @@
 // On which server an agent works, and moving it to another one: the buttons, the question before
 // it moves, and what can be done when a move stopped halfway. journey.js does the moving.
 
-import { h, toast } from "/dom.js";
+import { ask as confirm, h, toast } from "/dom.js";
 import { dashboard } from "/kit.js";
 import { Halted, cancel, carry, moveSays, waysOut } from "./journey.js";
 import { optionsOf } from "./pick.js";
@@ -45,9 +45,10 @@ export const isAsked = (agent) => Boolean(agent && state.move?.id === agent.id &
 
 function question(agent, move) {
   const to = state.sides.get(move.to);
-  if (move.running) return h("div", { class: "movebox", "data-key": "move", role: "status" }, h("h3", {}, `Moving it to ${to.name}`), h("p", { class: "muted" }, `${move.running}. Keep this page open.`));
+  if (move.running) return h("div", { class: "movebox", "data-key": "move", role: "status" }, h("h3", {}, `Moving it to ${move.name}`), h("p", { class: "muted" }, `${move.running}. Keep this page open.`));
   const from = sideOf(agent);
   const { fit, about } = move;
+  lookAgain(agent, move);
   const says = moveSays({ agent, from, to, fit, limit: to.limit, minutes: to.minutes });
   const row = (name, ...what) => [h("dt", {}, name), h("dd", {}, what)];
   const stops = about?.stops && !agent.live ? about.stops : null;
@@ -61,7 +62,7 @@ function question(agent, move) {
       "dl",
       {},
       row(says[0][0], says[0][1]),
-      row("Folder", input, h("datalist", { id: "move-folders" }), h("small", { class: move.problem ? "bad" : "muted", role: "status" }, folder)),
+      row("Folder", input, h("datalist", { id: "move-folders" }, move.offers.map((value) => h("option", { value }))), h("small", { class: move.problem ? "bad" : "muted", role: "status" }, folder)),
       says.slice(1).map(([name, words]) => row(name, words)),
       row("Model", ...model(agent, to, move)),
     ),
@@ -87,8 +88,8 @@ function otherSide(agent) {
   return others.find((side) => side.name === agent.moving.server) ?? (others.length === 1 ? others[0] : undefined);
 }
 
-/** The same agent on the other server, while it moves. */
-const twinOf = (agent) => [...state.sides.values()].flatMap((side) => side.agents).find((one) => one.id !== agent.id && one.moving?.id === agent.moving.id);
+/** The same agent on the other server, while it moves and that server answers. */
+const twinOf = (agent) => reachable().flatMap((side) => side.agents).find((one) => one.id !== agent.id && one.moving?.id === agent.moving.id);
 
 function halfway(agent) {
   const { arrived, server } = agent.moving;
@@ -114,6 +115,10 @@ export async function wayOut({ way }) {
   const agent = chosen();
   const move = agent.moving.id;
   if (way === "go") return tell({ do: "move-go", id: agent.id, move, on: false });
+  if (way === "drop") {
+    const words = `No other copy of ${agent.title} was found. If this one is deleted, its plan, its chat and its branch on ${sideOf(agent).name} are gone for good.`;
+    if (!(await confirm("Delete this copy?", words, [["Cancel", null], ["Delete", true, "danger"]]))) return;
+  }
   if (way !== "cancel") return tell({ do: "move-cancel", id: agent.id, move });
   const twin = twinOf(agent);
   const [leaves, to] = agent.moving.arrived ? [twin, agent.server] : [agent, twin?.server ?? otherSide(agent).id];
@@ -128,13 +133,26 @@ export async function assign({ server }) {
   state.move = null;
   draw();
   if (server === agent.server) return;
-  const move = { id: agent.id, to: server, folder: agent.folder.replace(/^\/(home\/[^/]+|root)(?=\/|$)/, "~"), about: null, fit: null, problem: "", model: "", running: "" };
+  const move = { id: agent.id, to: server, folder: agent.folder.replace(/^\/(home\/[^/]+|root)(?=\/|$)/, "~"), about: null, fit: null, problem: "", model: "", running: "", offers: [], name: state.sides.get(server).name, seen: "" };
   state.move = move;
   draw();
+  move.seen = seenOf(agent);
   move.about = await tell({ get: "moving", id: agent.id });
   if (state.move !== move) return;
   if (!move.about) return leaveIt();
   await look(true);
+}
+
+const seenOf = (agent) => [agent.live, agent.status, agent.asks.length].join(" ");
+
+/** Whether it may leave changes when it finishes or gets an answer. */
+async function lookAgain(agent, move) {
+  const seen = seenOf(agent);
+  if (!move.about || move.seen === seen) return;
+  move.seen = seen;
+  const about = await send({ get: "moving", id: agent.id }).catch(() => null);
+  if (about && state.move === move) move.about = about;
+  draw();
 }
 
 export const leaveIt = () => ((state.move = null), draw());
@@ -151,8 +169,8 @@ async function look(guess = false) {
   move.fit = fit?.error ? null : fit;
   move.problem = fit?.error && !guess ? wordsOf(fit.error) : "";
   if (fit?.error && guess) move.folder = "";
+  move.offers = offers.folders ?? [];
   draw();
-  setTimeout(() => document.getElementById("move-folders")?.replaceChildren(...(offers.folders ?? []).map((value) => h("option", { value }))));
 }
 
 let timer;
@@ -181,7 +199,6 @@ export async function go() {
   const agent = chosen();
   const [from, to] = [sideOf(agent), state.sides.get(move.to)];
   const { title } = agent;
-  const { view } = state;
   const on = agent.live;
   const step = (words) => ((move.running = words), draw());
   step(on ? "It stops first" : "Its chat and files are packed and sent");
@@ -193,7 +210,8 @@ export async function go() {
   const landed = async (id) => {
     move.now = pageId(to.id, id);
     await fetchAgent(move.now);
-    if (state.selected === move.id) select(move.now, view);
+    // Not away from the form for a new agent, with a task half typed
+    if (state.selected === move.id) select(move.now, state.view);
   };
   const effort = to.models.find((one) => one.id === move.model)?.usual;
   const trip = { id: bare(agent.id), from: from.id, to: to.id, names: { from: from.name, to: to.name }, have: move.fit.same ? move.fit.have : [], folder: move.folder.trim(), model: move.model || undefined, effort, on };
@@ -204,7 +222,7 @@ export async function go() {
     const sure = !(error instanceof Halted) || error.sure;
     toast(`${wordsOf(error)} ${sure ? `${title} stays on ${from.name}.` : `It is not certain yet whether ${title} moved. Open it to see what you can do.`}`);
     if (sure) {
-      if (state.selected === move.now || !chosen()) select(move.id, view);
+      if (state.selected === move.now || !chosen()) select(move.id, state.view);
       if (on) tell({ do: "continue", id: move.id });
     }
   }

@@ -42,6 +42,8 @@ export const blank = (id, name) => ({
   /** Whether commands on it can be allowed from here. */
   allow: id === HERE,
   loaded: false,
+  /** What is known is old, and loading it again has not worked yet. */
+  stale: false,
   /** Why its agents cannot be shown, although it answers. */
   problem: "",
   /** The answer to `get: everything`, see `everything` in src/office.rs. */
@@ -122,7 +124,12 @@ export function forServer(command) {
   return server ? { server, command: rest } : { server: HERE, command };
 }
 
-export const isAway = (error) => error?.answer?.code === "server_offline";
+/** No answer came, so nobody knows whether something was done: another server is away, or a program
+ * took too long. */
+export const isAway = (error) => ["server_offline", "no_answer"].includes(error?.answer?.code);
+
+/** A name for a request that may be sent more than once. */
+export const newName = () => `p-${crypto.randomUUID()}`;
 
 /** Asks another server, also when an answer gets lost. Nobody knows then whether something was
  * done, so it is sent again with the same name: the other server does it only once. Parts of a
@@ -130,7 +137,7 @@ export const isAway = (error) => error?.answer?.code === "server_offline";
 export async function surely(ask, request, server, pauses = [1000, 3000]) {
   // A text command has no name, so it is not sent twice
   if (request.command) pauses = [];
-  const named = request.do && request.do !== "move-part" ? { ...request, once: `p-${crypto.randomUUID()}` } : request;
+  const named = request.do && request.do !== "move-part" ? { once: newName(), ...request } : request;
   for (const pause of [...pauses, null]) {
     try {
       return await ask(named, server);

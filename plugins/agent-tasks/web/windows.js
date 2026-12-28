@@ -4,7 +4,7 @@
 import { ask, askText, h, openDialog } from "/dom.js";
 import { messages } from "./chat.js";
 import { patch } from "./patch.js";
-import { forServer, pageId } from "./servers.js";
+import { forServer, pageId, route } from "./servers.js";
 import { chosen, fetchAgent, home, reachable, select, send, state, tell, tellForm } from "./store.js";
 import { ago, count, dollars, programSays, sentWith } from "./words.js";
 
@@ -146,8 +146,9 @@ export function commands() {
   ).dialog.classList.add("tall");
   tell({ command: "help" }).then((answer) => {
     const write = (command) => {
-      const needs = command.fields.filter((name) => name.endsWith("*")).map((name) => `${name.slice(0, -1)}=${name === "id*" ? state.selected : ""}`);
-      typed.value = [command.name, ...needs].join(" ");
+      const { server, request } = route({ id: state.selected });
+      const needs = command.fields.filter((name) => name.endsWith("*")).map((name) => `${name.slice(0, -1)}=${name === "id*" ? request.id : ""}`);
+      typed.value = [command.fields.includes("id*") && server && `server=${server}`, command.name, ...needs].filter(Boolean).join(" ");
       typed.focus();
     };
     list.append(...(answer?.commands ?? []).map((command) => h("button", { type: "button", class: "quiet", onclick: () => write(command) }, h("code", {}, command.name), h("small", {}, command.about))));
@@ -165,13 +166,20 @@ export function pastChats() {
   const search = async () => {
     const now = ++turn;
     const sides = reachable();
-    const answers = await Promise.all(sides.map((side) => tell({ get: "chats", find: find.value.trim() }, side.id)));
-    if (now !== turn) return;
-    const chats = answers.flatMap((answer, i) => (answer?.chats ?? []).map((chat) => ({ ...chat, id: pageId(sides[i].id, chat.id), side: sides[i] })));
-    chats.sort((a, b) => b.changed - a.changed);
-    if (!chats.some((chat) => chat.id === shown)) clear();
+    const chats = [];
+    // Each server's chats show as soon as they are there, so a slow one holds up nobody
+    const add = async (side) => {
+      const answer = await tell({ get: "chats", find: find.value.trim() }, side.id);
+      if (now !== turn) return;
+      chats.push(...(answer?.chats ?? []).map((chat) => ({ ...chat, id: pageId(side.id, chat.id), side })));
+      show(chats.sort((a, b) => b.changed - a.changed));
+    };
+    await Promise.all(sides.map(add));
+    if (now === turn && !chats.some((chat) => chat.id === shown)) clear();
+  };
+  const show = (chats) => {
     const row = (chat) =>
-      h("button", { type: "button", class: "quiet", "data-key": chat.id, "aria-pressed": String(chat.id === shown), onclick: () => look(chat) }, h("b", {}, chat.title), h("small", {}, `${sides.length > 1 ? `${chat.side.name}, ` : ""}${count(chat.count, "message")}, ${ago(Date.now() - chat.changed)}${chat.open ? ", open now" : ""}`), h("small", {}, chat.last));
+      h("button", { type: "button", class: "quiet", "data-key": chat.id, "aria-pressed": String(chat.id === shown), onclick: () => look(chat) }, h("b", {}, chat.title), h("small", {}, `${reachable().length > 1 ? `${chat.side.name}, ` : ""}${count(chat.count, "message")}, ${ago(Date.now() - chat.changed)}${chat.open ? ", open now" : ""}`), h("small", {}, chat.last));
     list.replaceChildren(...(chats.length ? chats.map(row) : [h("p", { class: "muted" }, find.value.trim() ? "No chat has these words." : "There are no chats yet.")]));
   };
   const clear = () => {

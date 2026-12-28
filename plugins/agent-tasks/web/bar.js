@@ -103,7 +103,9 @@ export function makeBar({ begin, models }) {
   }
 
   function leave(id) {
-    if (state.view !== "new" && box.value.trim()) {
+    // The task for a new agent has nothing to do with it
+    if (state.view === "new") return;
+    if (box.value.trim()) {
       kept.set(id, box.value);
       box.value = "";
       grow();

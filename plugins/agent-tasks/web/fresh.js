@@ -37,7 +37,7 @@ export function fresh() {
         { class: "field" },
         h("label", { for: "folder" }, `Project folder on ${linked ? here().name : "this server"}`),
         h("input", { id: "folder", class: "input", list: "folders", autocomplete: "off", spellcheck: "false", placeholder: "~/my-project" }),
-        h("datalist", { id: "folders" }),
+        h("datalist", { id: "folders" }, (form.offers ?? []).map((value) => h("option", { value }))),
         h("p", { class: form.problem ? "bad" : "muted", role: "status" }, form.problem || (about ? describe(about) : "The agent reads and changes files in this folder, as you.")),
       ),
       about?.branch && !many && h("label", { class: "check", "data-key": "copy" }, h("input", { type: "checkbox", id: "own-copy" }), "Work in its own copy, on its own branch"),
@@ -176,8 +176,8 @@ export async function look() {
   if (turn !== asked) return;
   form.about = about?.problem ? null : about;
   form.problem = about?.problem ?? "";
+  form.offers = offers.folders;
   draw();
-  document.getElementById("folders")?.replaceChildren(...(offers.folders ?? []).map((value) => h("option", { value })));
 }
 
 /** After drawing: what a person set themselves is not an attribute, so it goes in here. */

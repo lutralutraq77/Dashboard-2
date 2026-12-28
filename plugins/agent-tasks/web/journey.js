@@ -2,10 +2,12 @@
 // what one gives and hands it to the other. The steps are in src/moves.rs. No page elements, so
 // `node --test` can check it.
 
-import { surely } from "./servers.js";
+import { newName, surely } from "./servers.js";
 
 /** So many parts may get lost before the move is given up. */
 const MOST_LOST = 5;
+/** So often a server that is still packing is asked whether it is done. */
+const MOST_WAITS = 15;
 
 /** Something went wrong, and what is true now: nothing moved, or nobody can be sure yet. */
 export class Halted extends Error {
@@ -25,7 +27,7 @@ export class Halted extends Error {
 export async function carry(ask, trip, landed = () => {}, pauses) {
   const { from, to } = trip;
   const act = (request, server) => surely(ask, request, server, pauses);
-  const pack = await act({ do: "move-pack", id: trip.id, server: trip.names.to, have: trip.have }, from);
+  const pack = await packed(ask, act, trip);
   const { move } = pack;
   let there;
   try {
@@ -43,6 +45,21 @@ export async function carry(ask, trip, landed = () => {}, pauses) {
     if (!its.gone) throw new Halted(error, !its.unknown && (await cancel(ask, { move, from, to, id: trip.id }, pauses)));
   }
   return { ...there, asleep: await wake(act, there.id, move, to, trip.on) };
+}
+
+/** Packing a large project takes longer than the dashboard waits for an answer. The agent is marked
+ * as moving then, and the same request again gives the answer once it is there. */
+async function packed(ask, act, { id, from, names, have }) {
+  const request = { do: "move-pack", id, server: names.to, have, once: newName() };
+  for (let left = MOST_WAITS; ; left -= 1) {
+    try {
+      return await act(request, from);
+    } catch (error) {
+      const its = await ask({ get: "moving", id }, from).catch(() => null);
+      if (its && !its.moving) throw error;
+      if (!its || !left) throw new Halted(error, false);
+    }
+  }
 }
 
 /** Hands over every part. The other side says how much it has, so a lost part is sent again. */
