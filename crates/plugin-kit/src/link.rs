@@ -406,7 +406,7 @@ mod tests {
     #[test]
     fn without_a_dashboard_everything_is_refused_at_once() {
         let link = Link::default();
-        assert!(link.servers().is_empty());
+        assert!(link.servers().is_empty() && !link.is_connected());
         let code = |refusal: Refusal| refusal.code.unwrap();
         assert_eq!(
             code(link.ask("nas", json!({})).unwrap_err()),
@@ -495,11 +495,14 @@ mod tests {
         let refusal = asked.join().unwrap().unwrap_err();
         assert_eq!(refusal, offline("nas"));
         until("the empty list", || link.servers().is_empty());
+        assert!(!link.is_connected());
         // The next connection works like the first
         let lines = connect(&link, true);
         let mut desk = Desk { link, lines };
         let asked = desk.asks(json!({}));
+        assert!(desk.link.is_connected());
         let id = desk.hears().id;
+        assert_eq!(id, 2, "a number is never used again");
         let answer = json!({ "ok": true });
         desk.says(&News::Answer { id, answer });
         assert!(asked.join().unwrap().is_ok());
