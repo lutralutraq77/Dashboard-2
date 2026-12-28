@@ -197,6 +197,7 @@ sees a key or an address.
 fn link(&self) -> Option<&Link> { Some(&self.link) }     // in your Program; Link::default() is enough
 
 link.servers()                                 // [{name, up, allow}], empty while no dashboard is connected
+link.is_connected()                            // false while the dashboard starts again
 link.ask("nas", json!({ "get": "all" }))?      // waits for the answer of the program there
 let events = link.events("nas", since)?;       // then events.next(time), until a refusal says that they ended
 ```
@@ -206,7 +207,7 @@ let events = link.events("nas", since)?;       // then events.next(time), until 
 - **It never speaks for the person.** `via.allow` is always false. What needs a person's yes waits until they give it on the
   page, with `dashboard.ask(…, "nas")`.
 - A refusal can have a `code`. After `server_offline` or `no_answer` the request may still have been done, so give it an id
-  of your own and send the same one again.
+  of your own and send the same one again. Without a code it is a no.
 - Events that are taken too slowly end. Open them again with the number of the last one.
 - A server that has not been heard since the dashboard started is in the list as not `up`, because nobody knows yet whether
   its key allows this.

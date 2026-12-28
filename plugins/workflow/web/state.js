@@ -3,7 +3,7 @@
 
 import { dashboard } from "/kit.js";
 import { ask as askPerson, toast } from "/dom.js";
-import { clearMarks, find, inOnePlace, isOver, serversOf } from "./model.js";
+import { clearMarks, find, atHome, isOver, serversOf } from "./model.js";
 import { HERE, blank, filesOf, isSame, isUp, link, newName, shown } from "./servers.js";
 
 const SAVE_AFTER = 500;
@@ -348,8 +348,8 @@ export async function moveTo(server, file) {
   }
   if (isGoing()) return toast("It is running. Stop that first, or wait until it is done.");
   const { id, version, text } = file;
-  // The servers that are linked to this one are not linked to that one
-  const flow = app.flow && serversOf(app.flow).length ? { workflow: inOnePlace(app.flow) } : {};
+  // Its steps there are at home then. Those on a third server keep its name, or they would do their work on the wrong one
+  const flow = app.flow && serversOf(app.flow).includes(to.name) ? { workflow: atHome(app.flow, to.name) } : {};
   // The same try again, if its answer got lost
   if (file.moving?.server !== server) file.moving = { server, once: newName() };
   const made = await tryTo({ do: "create", once: file.moving.once, text, ...flow }, server);
@@ -424,7 +424,7 @@ export async function runDo(what, more = {}) {
 /** Steps on a linked server that were answered, until the run says so too. */
 const answered = new Set();
 const tryOf = (run, card) => `${run.id} ${card.id} ${run.steps[card.id].tries}`;
-export const isAnswered = (run, card) => Boolean(run.steps[card.id].far) && answered.has(tryOf(run, card));
+export const isAnswered = (run, card) => Boolean(run.steps[card.id].far) && run.steps[card.id].state === "asks_first" && answered.has(tryOf(run, card));
 
 /** Answers a step that waits on a linked server. Only that server can take the answer. */
 export async function answerThere(card, answer) {

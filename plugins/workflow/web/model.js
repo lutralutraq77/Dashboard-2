@@ -182,8 +182,8 @@ export const placeOn = (card) => [card.server, card.runs_on].filter(Boolean).joi
 /** The linked servers that a workflow has steps on. */
 export const serversOf = (flow) => [...new Set(flow.cards.map((card) => card.server).filter(Boolean))].sort();
 
-/** The same workflow with every step on the server that it is on. */
-export const inOnePlace = (flow) => ({ ...flow, cards: flow.cards.map(({ server, ...card }) => card) });
+/** The same workflow on `home`: the steps that name this server no longer need to. */
+export const atHome = (flow, home) => ({ ...flow, cards: flow.cards.map(({ server, ...card }) => (server && server !== home ? { ...card, server } : card)) });
 
 /** The server that a run waits for because it is away, as { server, since }, or null if something goes on. */
 export function missedBy(run) {

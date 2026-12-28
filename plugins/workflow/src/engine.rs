@@ -5,6 +5,7 @@ use std::{
     collections::{BTreeMap, HashMap},
     panic::{AssertUnwindSafe, catch_unwind},
     sync::{Arc, Mutex, MutexGuard},
+    time::{Duration, Instant},
 };
 
 use mainlib::now;
@@ -21,6 +22,10 @@ use crate::{
 
 /// Tells the page that something happened: a type and its data.
 pub type Tell = Box<dyn Fn(&str, Value) + Send + Sync>;
+
+/// How long a start by itself waits for the dashboard to say which servers are linked. It tries
+/// a program again after 30 seconds at most.
+const UNTIL_KNOWN: Duration = Duration::from_secs(60);
 
 pub struct Engine {
     store: Store,
@@ -649,7 +654,27 @@ impl Engine {
     }
 
     /// Starts a workflow without a person there, who then has to be told if it cannot start.
-    fn start_alone(self: &Arc<Self>, one: TurnedOn, by: &str) {
+    pub(crate) fn start_alone(self: &Arc<Self>, one: TurnedOn, by: &'static str) {
+        let far = one
+            .workflow
+            .cards
+            .iter()
+            .any(|card| !card.server.is_empty());
+        if !far || self.servers.is_known() {
+            return self.start_now(one, by);
+        }
+        // The dashboard may be starting again, which is no reason to leave out a night
+        let engine = self.clone();
+        std::thread::spawn(move || {
+            let began = Instant::now();
+            while !engine.servers.is_known() && began.elapsed() < UNTIL_KNOWN {
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            engine.start_now(one, by);
+        });
+    }
+
+    fn start_now(self: &Arc<Self>, one: TurnedOn, by: &str) {
         let name = one.workflow.name.clone();
         let why = match self.start(&one.file, one.workflow, by) {
             Ok(_) => return,

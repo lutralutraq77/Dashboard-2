@@ -126,7 +126,12 @@ impl Link {
             .unwrap_or_else(|broken| broken.into_inner())
     }
 
-    /// The linked servers that share their agents with this person.
+    /// Whether a dashboard is connected. Without one nobody knows which servers are linked.
+    pub fn is_connected(&self) -> bool {
+        self.state().line.is_some()
+    }
+
+    /// The linked servers where this person may use this plugin.
     pub fn servers(&self) -> Vec<Server> {
         self.state().servers.clone()
     }
@@ -194,8 +199,19 @@ impl Link {
         line.write_all(text)
     }
 
+    /// Tells the dashboard that nobody wants these events any more.
+    fn end(&self, line: &UnixStream, id: u64) -> io::Result<()> {
+        let what = What::End;
+        self.write(line, &to_line(&Wish { id, what })?)
+    }
+
     /// Listens to the dashboard until it goes away. A new connection takes the place of the old.
-    pub(crate) fn attend(&self, stream: &UnixStream, servers: Vec<Server>) -> io::Result<()> {
+    pub(crate) fn attend(
+        &self,
+        reader: BufReader<&UnixStream>,
+        servers: Vec<Server>,
+    ) -> io::Result<()> {
+        let stream = *reader.get_ref();
         stream.set_read_timeout(Some(SILENCE))?;
         let line = Arc::new(stream.try_clone()?);
         {
@@ -206,7 +222,7 @@ impl Link {
             state.waits.clear();
             state.servers = servers;
         }
-        let ended = self.listen(stream, &line);
+        let ended = self.listen(reader, &line);
         let mut state = self.state();
         if is(&state, &line) {
             let last = state.last;
@@ -218,8 +234,7 @@ impl Link {
         ended
     }
 
-    fn listen(&self, stream: &UnixStream, line: &Arc<UnixStream>) -> io::Result<()> {
-        let mut reader = BufReader::new(stream);
+    fn listen(&self, mut reader: BufReader<&UnixStream>, line: &Arc<UnixStream>) -> io::Result<()> {
         loop {
             let mut text = String::new();
             (&mut reader).take(LONGEST_LINE).read_line(&mut text)?;
@@ -234,7 +249,11 @@ impl Link {
             if !is(&state, line) {
                 return Ok(());
             }
-            take(&mut state, news);
+            let unwanted = take(&mut state, news);
+            drop(state);
+            if let Some(id) = unwanted {
+                self.end(line, id)?;
+            }
         }
     }
 }
@@ -246,7 +265,8 @@ fn is(state: &State, line: &Arc<UnixStream>) -> bool {
         .is_some_and(|now| Arc::ptr_eq(now, line))
 }
 
-fn take(state: &mut State, news: News) {
+/// Gives the number of events that the dashboard should no longer send.
+fn take(state: &mut State, news: News) -> Option<u64> {
     match news {
         News::Servers(servers) => state.servers = servers,
         News::Answer { id, answer } => {
@@ -256,7 +276,7 @@ fn take(state: &mut State, news: News) {
         }
         News::Event { id, event } => {
             let Ok(event) = serde_json::from_value(event) else {
-                return;
+                return None;
             };
             let full = match state.waits.get(&id) {
                 Some(Waits::Events(send)) => send.try_send(Ok(event)).is_err(),
@@ -265,6 +285,7 @@ fn take(state: &mut State, news: News) {
             // Leaving one out would be worse than ending: whoever follows opens them again.
             if full {
                 state.waits.remove(&id);
+                return Some(id);
             }
         }
         News::Ended { id, why } => {
@@ -273,6 +294,7 @@ fn take(state: &mut State, news: News) {
             }
         }
     }
+    None
 }
 
 pub(crate) fn to_line(value: &impl Serialize) -> io::Result<Vec<u8>> {
@@ -307,12 +329,8 @@ impl Drop for Following<'_> {
         let open = state.waits.remove(&self.id).is_some();
         let line = state.line.clone().filter(|_| open);
         drop(state);
-        let end = Wish {
-            id: self.id,
-            what: What::End,
-        };
-        if let (Some(line), Ok(text)) = (line, to_line(&end)) {
-            let _ = self.link.write(&line, &text);
+        if let Some(line) = line {
+            let _ = self.link.end(&line, self.id);
         }
     }
 }
@@ -354,7 +372,7 @@ mod tests {
         let (here, there) = UnixStream::pair().unwrap();
         there.set_read_timeout(Some(SOON)).unwrap();
         let mine = link.clone();
-        thread::spawn(move || mine.attend(&here, nas(up)));
+        thread::spawn(move || mine.attend(BufReader::new(&here), nas(up)));
         until("the connection", || link.servers() == nas(up));
         BufReader::new(there)
     }
@@ -446,8 +464,9 @@ mod tests {
 
     #[test]
     fn events_that_nobody_takes_end() {
-        let desk = Desk::new();
-        let events = desk.link.events("nas", 0).unwrap();
+        let mut desk = Desk::new();
+        let link = desk.link.clone();
+        let events = link.events("nas", 0).unwrap();
         for seq in 0..=WAITING {
             let event = json!({ "seq": seq, "type": "a", "data": 1 });
             let id = events.id;
@@ -458,6 +477,12 @@ mod tests {
             assert_eq!(events.next(SOON).unwrap().unwrap().seq, seq as u64);
         }
         assert!(events.next(SOON).is_err());
+        drop(events);
+        // The dashboard hears it once, and stops sending them
+        desk.hears();
+        assert_eq!((desk.hears().id, desk.link.state().last), (1, 1));
+        drop(desk.link.events("nas", 0).unwrap());
+        assert_eq!(desk.hears().id, 2);
     }
 
     #[test]

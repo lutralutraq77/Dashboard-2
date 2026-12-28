@@ -263,6 +263,10 @@ test("a step that waits on another server is answered there, once", async () => 
   const answers = sent.filter(([, request]) => request.do === "answer");
   assert.equal(answers.length, 2);
   assert.deepEqual(answers[1], ["nas", { do: "answer", id: "@main/k", run: 3, card: "a", answer: "allow" }]);
+  // It was cut off, and now the question is another one
+  app.run.steps.a.state = "unknown";
+  assert.equal(state.isAnswered(app.run, card), false);
+  app.run.steps.a.state = "asks_first";
   // The next try of the step asks anew
   app.run.steps.a.tries = 2;
   assert.equal(state.isAnswered(app.run, card), false);
@@ -271,10 +275,10 @@ test("a step that waits on another server is answered there, once", async () => 
 test("a workflow that moves takes its steps along", async () => {
   await servers();
   await state.open("nightly");
-  app.flow.cards = [{ id: "a", type: "command", server: "nas" }];
+  app.flow.cards = [{ id: "a", type: "command", server: "nas" }, { id: "b", type: "command", server: "tower" }];
   await state.moveTo("nas", app.file);
   const made = sent.find(([, request]) => request.do === "create")[1];
-  assert.deepEqual(made.workflow.cards, [{ id: "a", type: "command" }]);
+  assert.deepEqual(made.workflow.cards, [{ id: "a", type: "command" }, { id: "b", type: "command", server: "tower" }]);
 });
 
 test("a workflow stays open while the server of one of its steps is chosen", async () => {

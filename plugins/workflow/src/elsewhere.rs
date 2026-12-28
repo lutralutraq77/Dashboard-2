@@ -20,6 +20,7 @@ use crate::{
 const LOOK: (Duration, Duration) = (Duration::from_millis(500), Duration::from_secs(3));
 /// How often a server that is away is tried.
 const AWAY: Duration = Duration::from_secs(2);
+const MINUTE: u64 = if cfg!(test) { 100 } else { 60_000 };
 /// A step that waits for a yes ends once nobody asked about it for this long.
 const FORGOTTEN_MS: u64 = 60 * 60 * 1000;
 /// Steps of other servers that may be going on here.
@@ -30,12 +31,19 @@ const TELLS: usize = 60;
 /// The linked servers, or a stand-in for them.
 pub trait Servers: Send + Sync {
     fn list(&self) -> Vec<Server>;
+    /// Whether the list can be believed. Not while the dashboard starts again.
+    fn is_known(&self) -> bool {
+        true
+    }
     fn ask(&self, server: &str, request: Value) -> Answer;
 }
 
 impl Servers for Link {
     fn list(&self) -> Vec<Server> {
         self.servers()
+    }
+    fn is_known(&self) -> bool {
+        self.is_connected()
     }
     fn ask(&self, server: &str, request: Value) -> Answer {
         Link::ask(self, server, request)
@@ -142,6 +150,12 @@ fn alone(card: &Card) -> Card {
     card
 }
 
+fn not_from_here(server: &str) -> String {
+    format!(
+        "this changes {server}, whose key does not let you allow that from here. Make a new one there with --allow-once"
+    )
+}
+
 /// What stands in the way of the steps on linked servers. One that is only away does not: the
 /// step waits for it.
 pub fn obstacles(workflow: &Workflow, servers: &[Server]) -> Vec<Obstacle> {
@@ -154,11 +168,7 @@ pub fn obstacles(workflow: &Workflow, servers: &[Server]) -> Vec<Obstacle> {
             ));
         };
         // Whether it may is not known while the server was never heard
-        (server.up && !server.allow && card.needs_yes()).then(|| {
-            format!(
-                "this changes {name}, whose key does not let you allow that from here. Make a new one there with --allow-once"
-            )
-        })
+        (server.up && !server.allow && card.needs_yes()).then(|| not_from_here(name))
     };
     far.filter_map(|card| {
         Some(Obstacle {
@@ -175,12 +185,17 @@ impl Engine {
         let (id, attempt) = (start.card.id.as_str(), start.attempt);
         let server = start.card.server.as_str();
         let key = key(run, id, attempt);
+        // Only a command reads it, and it may be too long to send for nothing
+        let input = match start.card.kind.as_str() {
+            "command" => start.input.as_str(),
+            _ => "",
+        };
         let give = json!({
             "do": "step", "id": run.workflow.name, "key": key, "card": alone(&start.card),
-            "input": start.input,
+            "input": input,
         });
         let look = json!({ "step": { "key": key } });
-        let limit = start.card.limit(TIME_LIMIT).map(|m| m * 60_000);
+        let limit = start.card.limit(TIME_LIMIT).map(|m| m * MINUTE);
         let mut taken = false;
         let mut away_since = None;
         let mut wait = LOOK.0;
@@ -200,6 +215,8 @@ impl Engine {
                             true => Given::Unknown,
                             false => Given::Failed,
                         };
+                        // When it is back, it must not go on with what is asked about here
+                        self.end_elsewhere(run, id, attempt, server);
                         let why = format!("{server} did not answer within the time limit");
                         return self.over(run.id, id, attempt, is, why);
                     }
@@ -216,7 +233,14 @@ impl Engine {
             }
             let report = match report {
                 Ok(report) => report,
-                Err(why) => return self.over(run.id, id, attempt, Given::Failed, why),
+                // What it already began may have worked, so only a person can say
+                Err(why) => {
+                    let is = match taken && start.card.needs_yes() {
+                        true => Given::Unknown,
+                        false => Given::Failed,
+                    };
+                    return self.over(run.id, id, attempt, is, why);
+                }
             };
             taken = true;
             let far = Far {
@@ -224,6 +248,12 @@ impl Engine {
                 file: report.file,
                 run: report.run,
             };
+            // It was away when the run began, and its key does not let anyone here say yes
+            let may = |one: &Server| one.name != server || !one.up || one.allow;
+            if report.is == Given::Asks && !self.servers.list().iter().all(may) {
+                self.end_elsewhere(run, id, attempt, server);
+                return self.over(run.id, id, attempt, Given::Failed, not_from_here(server));
+            }
             match report.is {
                 Given::Asks | Given::Running => {
                     let asks = report.is == Given::Asks;
@@ -379,22 +409,35 @@ mod tests {
         /// nas does what it is asked, and its answer gets lost.
         deaf: AtomicBool,
         allow: bool,
+        /// The dashboard of main has not said yet which servers there are.
+        starts: AtomicBool,
+        /// nas refuses everything with these words.
+        refuses: Mutex<Option<&'static str>>,
         asked: Mutex<Vec<Value>>,
     }
 
     impl Servers for Wire {
         fn list(&self) -> Vec<Server> {
+            if self.starts.load(Ordering::SeqCst) {
+                return Vec::new();
+            }
             vec![Server {
                 name: "nas".into(),
                 up: !self.away.load(Ordering::SeqCst),
                 allow: self.allow,
             }]
         }
+        fn is_known(&self) -> bool {
+            !self.starts.load(Ordering::SeqCst)
+        }
         fn ask(&self, server: &str, request: Value) -> Answer {
             assert_eq!(server, "nas");
             let offline = Err(plugin_kit::Refusal::new("Away.").code("server_offline"));
             if self.away.load(Ordering::SeqCst) {
                 return offline;
+            }
+            if let Some(words) = *self.refuses.lock().unwrap() {
+                return Err(plugin_kit::Refusal::new(words));
             }
             self.asked.lock().unwrap().push(request.clone());
             let nas = self.nas.lock().unwrap().clone();
@@ -448,6 +491,8 @@ mod tests {
             away: AtomicBool::new(false),
             deaf: AtomicBool::new(false),
             allow,
+            starts: AtomicBool::new(false),
+            refuses: Mutex::default(),
             asked: Mutex::default(),
         });
         let main = plugin(&homes[0], &here, wire.clone());
@@ -520,7 +565,7 @@ mod tests {
         let cards = ["{id: f, type: logs, runs_on: db, to: a}", LOOKS];
         let run = two.start(&cards);
         let run = two.wait(run, RunState::Done);
-        assert_eq!(run.steps["a"].result, "logs web after [logs db after []]");
+        assert_eq!(run.steps["a"].result, "logs web after []");
         assert_eq!(*two.here.done.lock().unwrap(), ["logs db"]);
         assert_eq!(*two.there.done.lock().unwrap(), ["logs web"]);
         assert!(two.log(run.id).contains("started on nas/web"));
@@ -719,6 +764,92 @@ mod tests {
         assert_eq!(found("{type: logs, server: nas, runs_on: web}"), "");
         assert!(found("{type: logs, server: tower, runs_on: web}").contains("not linked"));
         assert_eq!(found("{type: restart, runs_on: web}"), "");
+    }
+
+    #[test]
+    fn what_can_never_be_allowed_ends_once_nas_is_back() {
+        let two = with(false, Hands::default());
+        two.wire.away.store(true, Ordering::SeqCst);
+        let run = two.start(&[CHANGES, THEN]);
+        two.wire.away.store(false, Ordering::SeqCst);
+        let run = two.wait(run, RunState::Failed);
+        assert!(run.steps["a"].problem.contains("--allow-once"));
+        let far = run.steps["a"].far.as_ref();
+        assert!(far.is_none(), "nobody was asked");
+        assert!(two.there.done.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_refusal_in_the_middle_of_a_change_asks_a_person() {
+        let two = two();
+        two.there.held.store(true, Ordering::SeqCst);
+        let run = two.asked();
+        two.answers(run, "allow").unwrap();
+        until("the step", || !two.there.done.lock().unwrap().is_empty());
+        *two.wire.refuses.lock().unwrap() = Some("nas is not linked.");
+        until("the question", || two.state(run, "a") == StepState::Unknown);
+        two.there.held.store(false, Ordering::SeqCst);
+        let engine = &two.main.engine;
+        engine.answer(run, "a", Says::Decline, "alex").unwrap();
+        // Nothing was begun yet, so it just failed
+        let run = two.start(&[CHANGES, THEN]);
+        let run = two.wait(run, RunState::Failed);
+        assert_eq!(run.steps["a"].problem, "nas is not linked.");
+    }
+
+    #[test]
+    fn a_step_that_took_too_long_away_is_called_off_when_nas_is_back() {
+        let two = two();
+        two.there.held.store(true, Ordering::SeqCst);
+        let limited = "{id: a, type: command, server: nas, controls: [Time limit], \
+                       settings: {command: 'true', minutes: 1}}";
+        let run = two.start(&[limited]);
+        two.wait(run, RunState::NeedsYou);
+        two.wire.away.store(true, Ordering::SeqCst);
+        until("the question", || two.state(run, "a") == StepState::Unknown);
+        two.wire.away.store(false, Ordering::SeqCst);
+        until("the end there", || {
+            let asked = two.wire.asked.lock().unwrap();
+            asked.iter().any(|request| request["do"] == "step_stop")
+        });
+    }
+
+    #[test]
+    fn only_a_command_gets_what_came_before() {
+        let two = two();
+        let first = "{id: f, type: logs, runs_on: db, to: a}";
+        for (step, input) in [
+            (LOOKS, ""),
+            (
+                "{id: a, type: command, server: nas, settings: {command: cat}}",
+                "logs db after []",
+            ),
+        ] {
+            two.wire.asked.lock().unwrap().clear();
+            let run = two.start(&[first, step]);
+            until("the step", || !two.wire.asked.lock().unwrap().is_empty());
+            assert_eq!(two.wire.asked.lock().unwrap()[0]["input"], input);
+            let _ = two.main.engine.stop(run, "alex");
+        }
+    }
+
+    #[test]
+    fn a_schedule_waits_until_the_dashboard_knows_the_servers() {
+        let two = two();
+        let text = "name: A\ncards: [{type: alert, settings: {service: x, when: stops}, to: a}, \
+                    {id: a, type: logs, server: nas, runs_on: web}]";
+        let one = |file: &str| crate::store::TurnedOn {
+            file: file.into(),
+            version: "1".into(),
+            workflow: parse(text).unwrap(),
+            last: String::new(),
+        };
+        two.wire.starts.store(true, Ordering::SeqCst);
+        two.main.engine.start_alone(one("w"), "an alert");
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(two.main.engine.going().is_empty());
+        two.wire.starts.store(false, Ordering::SeqCst);
+        until("the step", || !two.there.done.lock().unwrap().is_empty());
     }
 
     #[test]

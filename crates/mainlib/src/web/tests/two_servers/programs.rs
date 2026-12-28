@@ -148,6 +148,17 @@ async fn a_program_follows_itself_until_nas_is_gone() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_server_that_was_never_heard_is_offline() {
+    let (mut two, here, _) = both(" --agents", false).await;
+    until("the link", || here.link.servers() == nas(true)).await;
+    let far = two.main.app.links.find("nas").unwrap();
+    two.switch_off();
+    far.forget();
+    let refusal = ask(&here, json!({})).await.unwrap_err();
+    assert_eq!(refusal.code.as_deref(), Some("server_offline"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn programs_get_only_what_was_allowed() {
     // The program there is not made for it
     let (two, here, _) = both(" --agents", true).await;
@@ -157,6 +168,22 @@ async fn programs_get_only_what_was_allowed() {
         refusal.error,
         "This plugin cannot be used from another server."
     );
+
+    // It stops there, which may be over in a moment
+    let socket = two.nas.app.plugins.places.socket_of("notes", 7);
+    fs::remove_file(socket).unwrap();
+    let refusal = ask(&here, json!({})).await.unwrap_err();
+    assert_eq!(refusal.code.as_deref(), Some("no_answer"));
+
+    // It is turned off there
+    let settings = two.nas.app.plugins.places.settings_of("notes");
+    let text = fs::read_to_string(&settings).unwrap();
+    fs::write(&settings, text.replace("on: true", "on: false")).unwrap();
+    two.nas.app.plugins.refresh();
+    until("nas to be left out", || here.link.servers().is_empty()).await;
+    fs::write(&settings, text).unwrap();
+    two.nas.app.plugins.refresh();
+    until("nas again", || here.link.servers() == nas(true)).await;
 
     // The permission is taken away while it is connected
     let settings = two.main.app.plugins.places.settings_of("notes");

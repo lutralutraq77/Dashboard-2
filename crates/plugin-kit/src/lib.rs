@@ -224,7 +224,9 @@ fn talk(stream: &UnixStream, program: &impl Program) -> io::Result<()> {
     stream.set_read_timeout(Some(TIMEOUT))?;
     stream.set_write_timeout(Some(TIMEOUT))?;
     let mut line = String::new();
-    BufReader::new(stream.take(LONGEST_REQUEST)).read_line(&mut line)?;
+    // The news of a link may come right behind the first line, so the same reader goes on
+    let mut reader = BufReader::new(stream);
+    (&mut reader).take(LONGEST_REQUEST).read_line(&mut line)?;
     let message = serde_json::from_str::<Message>(&line)
         .map_err(|_| Refusal::new("The request could not be read."))
         .and_then(|message| let_in(&message.caller, program).map(|()| message));
@@ -232,7 +234,7 @@ fn talk(stream: &UnixStream, program: &impl Program) -> io::Result<()> {
         && let Some(servers) = &message.link
     {
         return match program.link().filter(|_| message.caller.via.is_none()) {
-            Some(link) => link.attend(stream, servers.clone()),
+            Some(link) => link.attend(reader, servers.clone()),
             None => Ok(()),
         };
     }
@@ -484,5 +486,39 @@ mod tests {
         let event = next();
         assert_eq!(event["type"], "agent");
         assert_eq!(event["data"]["id"], "a");
+    }
+
+    #[derive(Default)]
+    struct Linked(Link);
+
+    impl Program for Linked {
+        fn answer(&self, _: &Caller, _: Value) -> Answer {
+            Ok(json!({}))
+        }
+        fn link(&self) -> Option<&Link> {
+            Some(&self.0)
+        }
+    }
+
+    #[test]
+    fn news_right_behind_the_first_line_of_a_link_is_heard() {
+        let (mut here, there) = UnixStream::pair().unwrap();
+        let program = Arc::new(Linked::default());
+        let mine = program.clone();
+        thread::spawn(move || talk(&there, &*mine));
+        let server = |up: bool| json!({ "name": "nas", "up": up });
+        let first = json!({ "user": "alex", "by": { "kind": "plugin", "name": "x" },
+            "request": {}, "link": [server(false)] });
+        let news = json!({ "servers": [server(true)] });
+        // Both at once, so that they are read at once
+        let lines = format!("{first}\n{news}\n");
+        here.write_all(lines.as_bytes()).unwrap();
+        for _ in 0..1000 {
+            if program.0.servers().first().is_some_and(|nas| nas.up) {
+                return;
+            }
+            thread::sleep(Duration::from_millis(2));
+        }
+        panic!("the news was lost: {:?}", program.0.servers());
     }
 }

@@ -25,14 +25,16 @@ struct Who {
     user: String,
 }
 
-/// The linked servers that this person may use. One that was never heard is among them, because
-/// it did not say no.
-fn servers_of(app: &App, user: &str) -> Vec<Server> {
+/// The linked servers where this person may use this plugin. One that was never heard is among
+/// them, because it did not say no.
+fn servers_of(app: &App, who: &Who) -> Vec<Server> {
     let all = app.links.all().into_iter();
     all.filter_map(|far| {
         let (up, about) = far.look(|copy| (copy.state == LinkState::Up, copy.about.clone()));
         let person = about["agents"]["user"].as_str();
-        let theirs = person.is_some_and(|p| rules::servers::may_use_linked_agents(user, p));
+        let has = |plugins: &Vec<Value>| plugins.iter().any(|id| *id == who.id.as_str());
+        let theirs = person.is_some_and(|p| rules::servers::may_use_linked_agents(&who.user, p))
+            && about["agents"]["plugins"].as_array().is_some_and(has);
         (theirs || about.is_null()).then(|| Server {
             name: far.server.name.clone(),
             up,
@@ -56,7 +58,7 @@ impl App {
     fn linking(&self) -> HashSet<Who> {
         let all = self.plugins.everyone().into_iter();
         all.map(|(id, user)| Who { id, user })
-            .filter(|who| self.may_link(who) && !servers_of(self, &who.user).is_empty())
+            .filter(|who| self.may_link(who) && !servers_of(self, who).is_empty())
             .collect()
     }
 }
@@ -96,7 +98,7 @@ async fn attend(app: &Arc<App>, who: &Who) {
         return;
     };
     let socket = app.plugins.places.socket_of(&who.id, uid);
-    let servers = servers_of(app, &who.user);
+    let servers = servers_of(app, who);
     let Ok((heard, tells)) = client::link(&socket, &who.user, servers.clone()).await else {
         return;
     };
@@ -124,7 +126,7 @@ async fn watch(app: &App, who: &Who, mut last: Vec<Server>, say: mpsc::Sender<Op
             }
             changed = news.changed() => if changed.is_err() { return },
         }
-        let servers = servers_of(app, &who.user);
+        let servers = servers_of(app, who);
         if servers != last {
             last.clone_from(&servers);
             still = Some(Some(News::Servers(servers)));
@@ -202,13 +204,31 @@ async fn hear(
 
 fn too_much() -> ApiError {
     let words = "This plugin asks too much of linked servers at the same time.";
-    ApiError::new(StatusCode::TOO_MANY_REQUESTS, words)
+    for_now(ApiError::new(StatusCode::TOO_MANY_REQUESTS, words))
+}
+
+/// Marks what may be over in a moment, such as a program there that starts again. So whoever asks
+/// can tell it from a no.
+fn for_now(mut error: ApiError) -> ApiError {
+    let busy = [
+        StatusCode::SERVICE_UNAVAILABLE,
+        StatusCode::TOO_MANY_REQUESTS,
+    ];
+    if busy.contains(&error.status) && error.body["code"].is_null() {
+        error.body["code"] = "no_answer".into();
+    }
+    error
 }
 
 fn far_of(app: &App, who: &Who, server: &str) -> Result<Arc<Far>, ApiError> {
     if !app.may_link(who) {
         let words = "This plugin may not ask linked servers.";
         return Err(ApiError::new(StatusCode::FORBIDDEN, words));
+    }
+    // Until it was heard once, nobody knows what it shares
+    let far = servers::find(app, server)?;
+    if far.look(|copy| copy.about.is_null()) {
+        return Err(servers::offline(server, "It was not heard yet."));
     }
     servers::with_agents(app, server, &who.user)
 }
@@ -217,7 +237,8 @@ async fn ask(app: &App, who: &Who, server: &str, request: Value) -> Result<Json<
     let far = far_of(app, who, server)?;
     let path = format!("/api/link/plugins/{}/ask", who.id);
     let body = json!({ "request": request, "program": true });
-    servers::ask_plugin(app, far, path, body).await
+    let answer = servers::ask_plugin(app, far, path, body).await;
+    answer.map_err(for_now)
 }
 
 /// Passes events on. Gives why they ended.
