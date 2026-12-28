@@ -27,6 +27,9 @@ web files and no web libraries.
 | `.../runs.rs`, `runs/` | What runs here: services and timers, web pages, and the list for Your services |
 | `.../runs/images.rs` | Asks the registries whether an image of a container has a newer version |
 | `.../runs/updates.rs`, `updates/` | The updates that wait, one file for each package manager |
+| `.../servers.rs` | Linked servers: the two files, keys, and `mainlib server` |
+| `.../link.rs`, `links.rs` | Asking a linked server and following its events; what is known of each one |
+| `.../web/servers.rs` | What a linked server may ask here, and what a page may ask of one |
 | `.../web/alerts.rs` | The rules, what needs attention for each person, and what happened for the marks on charts |
 | `.../web/live.rs`, `live/kinds.rs` | Live tiles: tokens, updates and answers; what each kind takes |
 | `.../web/updates.rs` | Fetches what changes with a package when someone looks at it |
@@ -56,6 +59,8 @@ web files and no web libraries.
 | `web/dashboards.js` | The page of a signed-in person: tabs, notices, keys |
 | `web/layout.js` | Moving, splitting and sizing tiles, as plain data; tested alone |
 | `web/grid.js` | Shows a layout, and lets tiles be dragged |
+| `web/servers.js` | Whose tile it is, and which tiles are on screen with two servers; tested alone |
+| `web/linked.js` | The button, menu, footer and panel for linked servers |
 | `web/menu.js` | The menu that opens beside a button or the pointer |
 | `web/panel.js` | The panel at the right: one at a time, for style, security, plugins and commands |
 | `web/account.js`, `security.js` | The sign-in form and the account menu; who may sign in, sessions, the connection |
@@ -104,6 +109,8 @@ Building needs PAM's header files: `libpam0g-dev` on Debian and Ubuntu, `pam-dev
   unless `agents.yaml` says otherwise. Buttons, API and commands all go through `perform()`.
 - **A person's files are only touched by their session process**, never by the web service or as
   root. It reads YAML too, so a file that breaks the reader breaks nothing else.
+- **A linked server is only looked at.** What it may ask here is what `App::viewer()` lets in, and what a page may
+  ask of one is the list in `crates/rules/src/servers.rs`.
 - **What a person wrote in a file stays.** Change only the lines that must change, and refuse
   rather than guess. Never save over a version that the page has not seen.
 - **A plugin is a stranger.** Nothing in the dashboard depends on one. Check what its page and program

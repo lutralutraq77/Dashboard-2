@@ -113,7 +113,7 @@ fn owner<'a>(part: &'a Value) -> Option<&'a str> {
 /// Lets the first two parts beside each other that belong to different servers change places.
 /// False if there are none.
 fn swap_sides(layout: &mut Value) -> bool {
-    if let Some(sides) = layout["columns"].as_array_mut() {
+    if let Some(sides) = layout.get_mut("columns").and_then(Value::as_array_mut) {
         let owners: Vec<_> = sides
             .iter()
             .map(|side| owner(side).map(str::to_string))

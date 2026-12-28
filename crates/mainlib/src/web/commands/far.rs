@@ -20,7 +20,7 @@ pub fn servers(app: &App) -> Value {
 /// All things of a kind there, or why they are not known.
 fn things(copy: &Copy, kind: &str) -> Result<Vec<Value>, ApiError> {
     let (source, part) = look::place_of(kind)?;
-    let state = &copy.sources[source];
+    let state = copy.sources.get(source).unwrap_or(&Value::Null);
     match state["state"].as_str() {
         Some("ok") => {
             let list = if part.is_empty() {

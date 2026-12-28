@@ -545,3 +545,292 @@ fn list(here: &Here) -> Result<String, String> {
     }
     Ok(lines.join("\n"))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{config::Config, testing::temp_dir};
+
+    fn key() -> String {
+        format!("mlv_{}{}", "a".repeat(64), "b".repeat(32))
+    }
+
+    #[test]
+    fn a_key_has_two_parts() {
+        let key = key();
+        let read = Key::read(&key).unwrap();
+        assert_eq!(read.certificate, "a".repeat(64));
+        assert_eq!(read.secret, "b".repeat(32));
+        for bad in [
+            "",
+            &key[1..],
+            &key[..99],
+            &format!("{key}b"),
+            &key.replace('a', "A"),
+            &key.replace('b', "g"),
+            &key.replace('b', "é"),
+        ] {
+            assert!(Key::read(bad).is_none(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn addresses_have_a_name_and_a_port() {
+        assert_eq!(split_address("nas:8443"), Some(("nas", 8443)));
+        assert_eq!(split_address("my_nas.lan-1:1"), Some(("my_nas.lan-1", 1)));
+        assert_eq!(split_address("[fd7a::1]:8443"), Some(("fd7a::1", 8443)));
+        for bad in [
+            "nas",
+            "nas:",
+            "nas:0",
+            "nas:70000",
+            ":8443",
+            "fd7a::1:8443",
+            "[nas]:8443",
+            "https://nas:8443",
+            "nas\r\nX: y:8443",
+            "a b:1",
+            &format!("{}:1", "a".repeat(254)),
+        ] {
+            assert_eq!(split_address(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn mistakes_in_the_files_are_named() {
+        let key = key();
+        let good = format!("{{name: nas, address: 'nas:1', key: {key}}}");
+        let linked = |list: &str| parse_linked(&format!("version: 1\nservers: [{list}]\n"));
+        assert_eq!(linked(&good).unwrap()[0].address, "nas:1");
+        assert_eq!(parse_linked("version: 1\nservers:\n"), Ok(vec![]));
+        assert_eq!(parse_linked("version: 1\n"), Ok(vec![]));
+        let nine: Vec<_> = (0..9)
+            .map(|i| good.replace("nas,", &format!("nas{i},")))
+            .collect();
+        assert_eq!(linked(&nine[..8].join(", ")).unwrap().len(), 8);
+        for (list, words) in [
+            (nine.join(", "), "at most 8"),
+            (format!("{good}, {good}"), "two servers"),
+            (good.replace("nas,", "Nas,"), "is not a name"),
+            (good.replace("nas:1", "nas"), "address:"),
+            (good.replace("mlv_", "mainlib_"), "key:"),
+            (good.replace("key", "keys"), "keys"),
+        ] {
+            let mistake = linked(&list).unwrap_err();
+            assert!(mistake.contains(words), "{mistake}");
+        }
+        assert!(
+            parse_linked("servers: []\n")
+                .unwrap_err()
+                .contains("version")
+        );
+        let other = parse_linked("version: 1\nshared: []\n").unwrap_err();
+        assert!(other.contains("shared"), "{other}");
+
+        let hash = "c".repeat(64);
+        let shared = |user: &str, hash: &str| {
+            let one = format!("{{name: box, user: '{user}', hash: {hash}}}");
+            parse_shared(&format!("version: 1\nshared: [{one}]\n"))
+        };
+        assert_eq!(shared("alex", &hash).unwrap()[0].user, "alex");
+        assert!(shared("a b", &hash).unwrap_err().contains("user name"));
+        assert!(shared("alex", "cc").unwrap_err().contains("hash"));
+    }
+
+    #[test]
+    fn changing_a_file_keeps_the_rest_of_it() {
+        let path = temp_dir().join("servers.yaml");
+        let file = File::linked(&path);
+        let key = key();
+        let put = |name: &str, address: &str| {
+            file.put::<Linked>(name, &[("address", &quoted(address)), ("key", &key)])
+        };
+        let names = || -> Vec<_> {
+            let all = file.all::<Linked>().unwrap();
+            all.into_iter().map(|one| one.name).collect()
+        };
+        assert_eq!(file.remove::<Linked>("nas"), Ok(false));
+        assert!(!path.exists());
+        put("nas", "nas:1").unwrap();
+        let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o640);
+        let text = fs::read_to_string(&path).unwrap() + "  # the big one\n";
+        fs::write(&path, text).unwrap();
+        put("tower", "[fd7a::1]:2").unwrap();
+        put("nas", "nas:3").unwrap();
+        assert_eq!(names(), ["tower", "nas"]);
+        assert_eq!(file.all::<Linked>().unwrap()[1].address, "nas:3");
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.starts_with(LINKED_HEAD) && text.contains("# the big one"));
+        assert_eq!(file.remove::<Linked>("nas"), Ok(true));
+        assert_eq!(names(), ["tower"]);
+        assert_eq!(file.remove::<Linked>("tower"), Ok(true));
+        assert!(names().is_empty());
+        fs::write(&path, "version: 1\nservers: []\n").unwrap();
+        put("nas", "nas:1").unwrap();
+        assert_eq!(names(), ["nas"]);
+
+        // Written by hand in another way, it is left alone.
+        let other = format!("version: 1\nservers: [{{name: nas, address: 'nas:1', key: {key}}}]\n");
+        fs::write(&path, &other).unwrap();
+        assert!(put("tower", "tower:1").is_err());
+        let by_hand = file.remove::<Linked>("nas").unwrap_err();
+        assert!(by_hand.contains("yourself"), "{by_hand}");
+        assert_eq!(fs::read_to_string(&path).unwrap(), other);
+    }
+
+    #[test]
+    fn a_vpn_address_comes_first() {
+        let ips =
+            |list: &[&str]| -> Vec<IpAddr> { list.iter().map(|ip| ip.parse().unwrap()).collect() };
+        let here = ips(&[
+            "127.0.0.1",
+            "192.168.1.5",
+            "169.254.3.3",
+            "fe80::1",
+            "::1",
+            "fd7a:115c:a1e0::7",
+            "100.101.2.3",
+        ]);
+        let found = |listen: &[&str]| -> Vec<String> {
+            let listen: Vec<_> = listen.iter().map(|a| a.parse().unwrap()).collect();
+            let all = addresses(&listen, &here);
+            all.iter().map(SocketAddr::to_string).collect()
+        };
+        assert_eq!(
+            found(&["0.0.0.0:8443"]),
+            ["100.101.2.3:8443", "192.168.1.5:8443"]
+        );
+        assert_eq!(
+            found(&["[::]:1", "0.0.0.0:1"]),
+            ["100.101.2.3:1", "[fd7a:115c:a1e0::7]:1", "192.168.1.5:1"]
+        );
+        assert_eq!(found(&["10.0.0.1:8443", "127.0.0.1:1"]), ["10.0.0.1:8443"]);
+        assert!(found(&["127.0.0.1:8443"]).is_empty());
+        for (ip, is) in [
+            ("100.64.0.1", true),
+            ("100.127.0.1", true),
+            ("100.128.0.1", false),
+            ("100.63.0.1", false),
+            ("10.64.0.1", false),
+            ("fd7a:115c:a1e1::1", false),
+        ] {
+            assert_eq!(is_tailscale(&ip.parse().unwrap()), is, "{ip}");
+        }
+        assert!(interfaces().iter().any(IpAddr::is_loopback));
+    }
+
+    #[test]
+    fn a_host_name_becomes_a_name_for_the_other_server() {
+        for (host, name) in [
+            ("nas", "nas"),
+            ("My_NAS.example.org", "my-nas"),
+            ("", "server"),
+            ("-", "server"),
+            ("this", "server"),
+        ] {
+            assert_eq!(own_name(host), name);
+        }
+        assert_eq!(own_name(&"a".repeat(60)).len(), 30);
+    }
+
+    fn here(dir: &Path) -> Here<'_> {
+        let settings = "version: 1\nlisten: ['192.0.2.7:8443']\nallowed_users: [alex]\n";
+        Here {
+            linked: File::linked(dir.join("servers.yaml")),
+            shared: File::shared(dir.join("shared.yaml")),
+            tls: dir,
+            hostname: "nas.example.org".into(),
+            config: Config::parse(settings).unwrap(),
+            user: Some("alex".into()),
+            address: None,
+        }
+    }
+
+    fn run(here: &Here, line: &str) -> Result<String, String> {
+        let words: Vec<_> = line.split(' ').map(str::to_string).collect();
+        tool(here, &words, |user| user != "nobody-here")
+    }
+
+    #[test]
+    fn sharing_prints_the_line_for_the_other_server() {
+        let dir = temp_dir();
+        cert::make(&dir, vec!["nas".into()]).unwrap();
+        let mut here = here(&dir);
+        let said = run(&here, "share box").unwrap();
+        let start = "sudo mainlib server add nas 192.0.2.7:8443 ";
+        let key = said.split_once(start).unwrap().1.lines().next().unwrap();
+        let read = Key::read(key).unwrap();
+        assert_eq!(read.certificate, cert::print(&dir).unwrap());
+        let shared = here.shared.all::<Shared>().unwrap();
+        assert_eq!(shared[0].hash, hash(read.secret));
+        assert_eq!(
+            (&*shared[0].name, &*shared[0].user, shared.len()),
+            ("box", "alex", 1)
+        );
+        let text = fs::read_to_string(dir.join("shared.yaml")).unwrap();
+        assert!(!text.contains(read.secret));
+
+        // A second key replaces the first.
+        run(&here, "share box").unwrap();
+        let again = here.shared.all::<Shared>().unwrap();
+        assert!(again.len() == 1 && again[0].hash != shared[0].hash);
+        let list = run(&here, "list").unwrap();
+        assert!(list.contains("box may see what alex sees here"), "{list}");
+
+        here.address = Some("nas.lan:8443".into());
+        assert!(run(&here, "share box").unwrap_err().contains("names"));
+        here.config.names = vec!["nas.lan".into()];
+        assert!(
+            run(&here, "share box")
+                .unwrap()
+                .contains("nas nas.lan:8443")
+        );
+        here.address = Some("nas.lan".into());
+        assert!(run(&here, "share box").unwrap_err().contains("a port"));
+        here.address = None;
+        here.config.listen = vec!["127.0.0.1:8443".parse().unwrap()];
+        assert!(run(&here, "share box").unwrap_err().contains("listen"));
+        for (user, words) in [
+            (None, "--user"),
+            (Some("nobody-here"), "no Linux user"),
+            (Some("sam"), "may not sign in"),
+        ] {
+            here.user = user.map(str::to_string);
+            let error = run(&here, "share box").unwrap_err();
+            assert!(error.contains(words), "{error}");
+        }
+
+        assert!(run(&here, "unshare box").is_ok());
+        assert!(run(&here, "unshare box").unwrap_err().contains("box"));
+        assert!(here.shared.all::<Shared>().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_server_that_does_not_answer_is_not_added() {
+        let dir = temp_dir();
+        let here = here(&dir);
+        let key = key();
+        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = closed.local_addr().unwrap();
+        drop(closed);
+        let line = format!("add tower {address} {key}");
+        let error = run(&here, &line).unwrap_err();
+        assert!(error.contains("tower was not added"), "{error}");
+        assert!(here.linked.all::<Linked>().unwrap().is_empty());
+        assert!(run(&here, &format!("add tower tower {key}")).is_err());
+        assert!(run(&here, &format!("add T tower:1 {key}")).is_err());
+        assert!(run(&here, "list").unwrap().contains("No other server"));
+
+        let address = quoted(&address.to_string());
+        here.linked
+            .put::<Linked>("tower", &[("address", &address), ("key", &key)])
+            .unwrap();
+        let list = run(&here, "list").unwrap();
+        assert!(list.contains("tower at") && list.contains("cannot be reached"));
+        let said = run(&here, "remove tower").unwrap();
+        assert!(said.contains("sudo mainlib server unshare nas"), "{said}");
+        assert!(run(&here, "remove tower").is_err());
+        assert_eq!(run(&here, "help"), Ok(HELP.into()));
+    }
+}

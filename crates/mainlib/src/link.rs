@@ -361,3 +361,211 @@ impl Events {
         self.line.stream.flush()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::{net::TcpListener, thread};
+
+    use serde_json::json;
+
+    use super::*;
+    use crate::{cert, testing::temp_dir};
+
+    /// A server that reads one request and gives these bytes. The second value is what it reads,
+    /// with everything that comes within a moment after its answer.
+    fn answers_with(bytes: Vec<u8>) -> (Linked, thread::JoinHandle<Vec<u8>>) {
+        let dir = temp_dir();
+        cert::make(&dir, vec!["nas".into()]).unwrap();
+        let key = format!("mlv_{}{}", cert::print(&dir).unwrap(), "5".repeat(32));
+        let config = cert::server_config(&dir).unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let server = Linked {
+            name: "nas".into(),
+            address: listener.local_addr().unwrap().to_string(),
+            key,
+        };
+        let reads = thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_millis(500)))
+                .unwrap();
+            let tls = rustls::ServerConnection::new(config).unwrap();
+            let mut stream = StreamOwned::new(tls, stream);
+            let mut heard = Vec::new();
+            let mut piece = [0; 4096];
+            while !heard.windows(4).any(|end| end == b"\r\n\r\n") {
+                match stream.read(&mut piece) {
+                    Ok(read) if read > 0 => heard.extend_from_slice(&piece[..read]),
+                    _ => return heard,
+                }
+            }
+            let _ = stream.write_all(&bytes);
+            let _ = stream.flush();
+            while let Ok(read @ 1..) = stream.read(&mut piece) {
+                heard.extend_from_slice(&piece[..read]);
+            }
+            heard
+        });
+        (server, reads)
+    }
+
+    fn answer(status: &str, body: &str) -> Vec<u8> {
+        let length = body.len();
+        format!("HTTP/1.1 {status}\r\nContent-Length: {length}\r\n\r\n{body}").into_bytes()
+    }
+
+    const SOON: Duration = Duration::from_secs(5);
+
+    #[test]
+    fn asks_with_the_key_and_reads_the_answer() {
+        let (server, reads) = answers_with(answer("200 OK", r#"{"ok":true}"#));
+        let got = get(&server, "/api/metrics?name=cpu", SOON).unwrap();
+        assert_eq!(got, (200, json!({ "ok": true })));
+        let heard = String::from_utf8(reads.join().unwrap()).unwrap();
+        assert!(
+            heard.starts_with("GET /api/metrics?name=cpu HTTP/1.1\r\n"),
+            "{heard}"
+        );
+        let secret = "5".repeat(32);
+        assert!(heard.contains(&format!("Authorization: Bearer {secret}\r\n")));
+        assert!(heard.contains(&format!("Host: {}\r\n", server.address)));
+    }
+
+    #[test]
+    fn a_stranger_never_sees_the_key() {
+        let (mut server, reads) = answers_with(answer("200 OK", "{}"));
+        server.key = format!("mlv_{}{}", "0".repeat(64), "5".repeat(32));
+        assert_eq!(get(&server, "/api/link", SOON), Err(Problem::Stranger));
+        let heard = reads.join().unwrap();
+        assert!(heard.is_empty(), "{heard:?}");
+        assert!(
+            Problem::Stranger
+                .to_string()
+                .contains("mainlib server share")
+        );
+    }
+
+    #[test]
+    fn answers_that_make_no_sense_are_said_to() {
+        for (bytes, words) in [
+            (answer("200 OK", "<html>"), "makes no sense"),
+            (b"SSH-2.0-OpenSSH\r\n\r\n".to_vec(), "does not speak HTTP"),
+            (vec![b'x'; 40 * 1024], "does not speak HTTP"),
+            (
+                b"HTTP/1.1 200 OK\r\ncontent-length: 9000000\r\n\r\n".to_vec(),
+                "too long",
+            ),
+        ] {
+            let (server, _) = answers_with(bytes);
+            let problem = get(&server, "/api/link", SOON).unwrap_err();
+            assert!(problem.to_string().contains(words), "{problem}");
+        }
+        // An error may be a page of whatever stands before it.
+        let (server, _) = answers_with(answer("502 Bad Gateway", "<html>"));
+        assert_eq!(get(&server, "/api/link", SOON), Ok((502, Value::default())));
+    }
+
+    #[test]
+    fn nobody_waits_longer_than_asked() {
+        let cut = b"HTTP/1.1 200 OK\r\ncontent-length: 10\r\n\r\n{".to_vec();
+        let (server, _) = answers_with(cut);
+        let began = Instant::now();
+        let problem = get(&server, "/api/link", Duration::from_millis(200)).unwrap_err();
+        assert!(began.elapsed() < Duration::from_secs(2));
+        assert_eq!(problem, Problem::Away("it did not answer in time".into()));
+    }
+
+    #[test]
+    fn a_refusal_says_what_to_do() {
+        let body = r#"{"error":"This key does not work.","hint":"Make a new one."}"#;
+        let (server, _) = answers_with(answer("401 Unauthorized", body));
+        assert_eq!(
+            about(&server),
+            Err(Problem::Refused(
+                "This key does not work. Make a new one.".into()
+            ))
+        );
+        // One from before servers could be linked
+        let (server, _) = answers_with(answer("404 Not Found", "{}"));
+        let problem = Events::open(&server, 0).err().unwrap();
+        assert!(problem.to_string().contains("older dashboard"), "{problem}");
+    }
+
+    /// A message as a server sends it.
+    fn frame(first: u8, inside: &[u8]) -> Vec<u8> {
+        let mut frame = vec![first];
+        match inside.len() {
+            short @ ..126 => frame.push(short as u8),
+            long @ ..65536 => {
+                frame.push(126);
+                frame.extend((long as u16).to_be_bytes());
+            }
+            longest => {
+                frame.push(127);
+                frame.extend((longest as u64).to_be_bytes());
+            }
+        }
+        frame.extend(inside);
+        frame
+    }
+
+    fn events(frames: &[Vec<u8>]) -> (Events, thread::JoinHandle<Vec<u8>>) {
+        let mut bytes = b"HTTP/1.1 101 Switching Protocols\r\n\r\n".to_vec();
+        bytes.extend(frames.concat());
+        let (server, reads) = answers_with(bytes);
+        (Events::open(&server, 77).unwrap(), reads)
+    }
+
+    #[test]
+    fn events_of_every_length_arrive() {
+        let long = |length: usize| json!("x".repeat(length));
+        let whole = |value: &Value| frame(0x81, value.to_string().as_bytes());
+        let (mut events, reads) = events(&[
+            whole(&json!({ "a": 1 })),
+            whole(&long(200)),
+            whole(&long(70_000)),
+            // One in three parts, with a ping between them
+            frame(0x01, b"[1,"),
+            frame(0x89, b"still there?"),
+            frame(0x00, b"2,"),
+            frame(0x80, b"3]"),
+            frame(0x88, b""),
+        ]);
+        assert_eq!(events.next(), Ok(json!({ "a": 1 })));
+        assert_eq!(events.next(), Ok(long(200)));
+        assert_eq!(events.next(), Ok(long(70_000)));
+        assert_eq!(events.next(), Ok(json!([1, 2, 3])));
+        let end = events.next().unwrap_err();
+        assert!(end.to_string().contains("ended"), "{end}");
+        drop(events);
+
+        let heard = reads.join().unwrap();
+        let head = heard.windows(4).position(|end| end == b"\r\n\r\n").unwrap() + 4;
+        let (head, pong) = heard.split_at(head);
+        let head = String::from_utf8_lossy(head);
+        assert!(head.starts_with("GET /api/link/events?since=77 "), "{head}");
+        assert_eq!(pong[..2], [0x8a, 0x80 | 12]);
+        let (mask, inside) = pong[2..18].split_at(4);
+        let inside: Vec<u8> = inside
+            .iter()
+            .zip(mask.iter().cycle())
+            .map(|(a, b)| a ^ b)
+            .collect();
+        assert_eq!(inside, b"still there?");
+    }
+
+    #[test]
+    fn events_that_are_wrong_end_the_link() {
+        let mut huge = vec![0x81, 127];
+        huge.extend((defaults::MAX_LINK_EVENT as u64 + 1).to_be_bytes());
+        for (bytes, words) in [
+            (huge, "too much"),
+            (vec![0x81, 0x80 | 2, 0, 0, 0, 0, 1, 1], "the way a server"),
+            (frame(0x81, b"not json"), "makes no sense"),
+        ] {
+            let (mut events, _) = events(&[bytes]);
+            let problem = events.next().unwrap_err();
+            assert!(problem.to_string().contains(words), "{problem}");
+        }
+    }
+}

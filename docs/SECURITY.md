@@ -10,6 +10,7 @@ internet. Use a VPN to reach it from elsewhere.
   sudo, which may ask for your password.
 - Everyone who may sign in sees which containers and services run, and the readings of the server.
 - Whatever interrupts something, such as a stop or a restart, asks first. The Action log keeps who did what.
+- With a second server linked, everyone who may sign in here also sees the readings of that one.
 - An AI agent has a key of its own and never more rights than its person. See [AI agents](GUIDE.md#ai-agents).
 
 ## The parts, and the rights of each
@@ -33,6 +34,19 @@ lets those people without a password.
 - You are signed out after 15 minutes without activity. Security and sessions, under your name, shows where you are
   signed in and can sign you out everywhere.
 - Requests that another website makes in your name are refused.
+
+## A linked server
+
+[Two servers on one page](GUIDE.md#two-servers-on-one-page) need a key, which one of them makes for the other.
+
+- The key only lets the other server look: readings, history and lists of what runs. It cannot start, stop or change
+  anything, read logs or files, or sign in.
+- It stands for one person. When they may no longer sign in, it stops working. `sudo mainlib server unshare NAME`
+  ends it at once.
+- The server that made it keeps only a hash. The other one keeps it in `/etc/mainlib/servers.yaml`, which only root
+  and the web service can read. While you run the line with the key, it is visible in the list of processes and
+  stays in the history of your terminal. Run `share` again if someone else may have seen it: the old key then ends.
+- The key also names the certificate of its server, so nothing in between can pretend to be that server.
 
 ## What it asks the internet
 

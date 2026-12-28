@@ -65,6 +65,7 @@ The same switches are on the page: click your name, then Security and sessions.
 | `config.yaml` | Addresses, who may sign in, and the settings above |
 | `services.yaml` | Names and web pages of [your services](GUIDE.md#your-services) |
 | `agents.yaml` | [Agents](GUIDE.md#ai-agents) that have a key |
+| `servers.yaml`, `shared.yaml` | [Linked servers](GUIDE.md#two-servers-on-one-page): the ones shown here, and the ones that may look here |
 | `plugins/` | Which plugins are on, and for whom |
 
 Comments in the first two files explain each setting. A change works when you save, except for `listen`. After a
@@ -121,5 +122,6 @@ journalctl -u 'mainlib*' -n 50
 | The installer says the program does not run here | Build on a computer with the same type of processor. The server needs glibc 2.31 or newer, and PAM |
 | A tile shows an error | Only that tile is affected, and it says why. It tries again by itself |
 | The page names a mistake in the settings | Correct the line that it names. The last working settings stay in use |
+| A linked server is offline | Run `sudo mainlib server list`. It says why. After a new certificate, make a new key with `share` |
 | No containers are shown | Is Docker running? Try `sudo docker ps` |
 | Logs of a service or container are refused | See [Logs](GUIDE.md#logs) |

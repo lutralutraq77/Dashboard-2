@@ -2,6 +2,15 @@
 
 Update this file when a milestone changes. The plan is in `PLAN.md`.
 
+## Pieces of "two servers on one dashboard"
+
+0 of 3 done. Finished means that you can see two servers on one page, and that agents and workflows run on either
+one or on both.
+
+1. In progress, waits for the merge: the link, both servers on every dashboard, and hiding one that does not answer.
+2. Not started: agents and workflows on either server, from one page.
+3. Not started: one agent or one workflow that works on both.
+
 ## Done
 
 **Milestone 1, sign-in.** Installer, web service without special rights, root helper with two
@@ -73,6 +82,9 @@ with approvals, limits, schedules and alerts. Its README lists what is not there
 top bar, menus, the number, services, system and log tiles, phone preview and wall display. A person who
 never changed one of the seven gets newer versions of it with the program. Who had only the Overview keeps
 it and adds the others with "Put back what came with the program" in the menu behind the plus.
+
+**Two servers, first part.** Another server with this dashboard can be linked with a key and shown beside this one.
+Dashboards show both or either, the part of one that does not answer hides by itself, and it can only be looked at.
 
 ## Next
 
@@ -148,8 +160,12 @@ A comparison with the mock-up, page by page, and a list of what stays different.
 - New models with the real Claude Code: version 2.1.250 named Opus 5, was updated to 2.1.358 from the page, and the
   list then had Opus 5.6. This needed no key and sent no message.
 
+- Two copies of the program with a real browser: both sides, one of them, changing places, the other one stopped and
+  started again, its container details, Admin, edit mode, and phone width.
+
 ## Not checked
 
+- Two linked servers over Tailscale or on two machines. Both copies ran on one computer.
 - Updating Claude Code when it was installed in another way than with npm.
 - Blender on a graphics card, `mainlib-blender get` against the real download site, and any Blender
   other than 5.3.1. The oldest it accepts is 4.2.
@@ -167,6 +183,12 @@ A comparison with the mock-up, page by page, and a list of what stays different.
 
 ## Decisions
 
+- **A linked server can only be looked at**, and its own rights decide what is seen. Its key is made and ended in a
+  terminal with sudo, because it opens a server to another one.
+- **Each server asks for itself.** The page only speaks to the server that you opened, so the other one needs no
+  sign-in and no certificate in your browser.
+- **A server counts as offline after eight seconds of silence**, so that a restart of its dashboard hides nothing.
+- **Alerts of a linked server stay there**, because each person has their own limits on each server.
 - **A script runs only after its person approved exactly this text**, on the page. So a dashboard from someone
   else, or from an agent, cannot run anything.
 - **The registries of images are asked for the newest version and told nothing but the name of the image.**

@@ -352,3 +352,166 @@ impl Links {
         linked.into_iter().chain(shared).collect()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::temp_dir;
+
+    fn far() -> Far {
+        Far {
+            server: Linked {
+                name: "nas".into(),
+                address: "100.64.0.7:8443".into(),
+                key: String::new(),
+            },
+            copy: RwLock::default(),
+            over: AtomicBool::new(false),
+        }
+    }
+
+    fn reading(at: u64, cpu: f64) -> Value {
+        json!({ "topic": "metrics", "type": "reading", "seq": at, "data": { "values": { "cpu": cpu } } })
+    }
+
+    fn state(sources: Value) -> Value {
+        json!({ "topic": "metrics", "type": "state", "data": { "sources": sources } })
+    }
+
+    fn times(copy: &Copy, since: u64) -> Vec<u64> {
+        copy.catch_up(since).0.iter().map(|line| line.at).collect()
+    }
+
+    #[test]
+    fn keeps_readings_in_order_and_only_so_many() {
+        let mut copy = Copy::default();
+        let mut first = true;
+        assert!(copy.newest().is_none());
+        for at in [2_000, 4_000, 4_000, 3_000] {
+            copy.take(reading(at, 5.0), &mut first);
+        }
+        assert_eq!(times(&copy, 0), [2_000, 4_000]);
+        assert_eq!(times(&copy, 2_000), [4_000]);
+        assert!(!copy.catch_up(4_000).1);
+        let newest = copy.newest().unwrap();
+        let cpu = METRICS.iter().position(|name| *name == "cpu").unwrap();
+        assert_eq!((newest.at, newest.values[cpu]), (4_000, Some(5.0)));
+        assert_eq!(newest.values.iter().flatten().count(), 1);
+
+        // Many at once, after a while without a connection. Its clock was set back.
+        let many = json!({ "topic": "metrics", "type": "readings", "data": {
+            "again": true, "at": [1_000, 1_500], "values": { "cpu": [1.0, null] } } });
+        copy.take(many, &mut first);
+        assert_eq!(times(&copy, 0), [1_000, 1_500]);
+        assert_eq!(copy.lines[0].values[cpu], Some(1.0));
+        assert_eq!(copy.lines[1].values[cpu], None);
+        // A page that has later ones starts again.
+        let (all, again) = copy.catch_up(4_000);
+        assert_eq!((all.len(), again), (2, true));
+
+        for at in 0..defaults::READINGS_KEPT as u64 {
+            copy.take(reading(10_000 + at, 1.0), &mut first);
+        }
+        assert_eq!(copy.lines.len(), defaults::READINGS_KEPT);
+        assert_eq!(copy.lines[0].at, 10_000);
+    }
+
+    #[test]
+    fn sources_that_are_gone_after_a_new_start_do_not_stay() {
+        let mut copy = Copy::default();
+        let mut first = true;
+        copy.take(state(json!({ "ups": 1, "vms": 1 })), &mut first);
+        copy.take(state(json!({ "vms": 2 })), &mut first);
+        assert_eq!(json!(copy.sources), json!({ "ups": 1, "vms": 2 }));
+        assert_eq!(copy.version, 2);
+        copy.take(state(json!({ "vms": 3 })), &mut true);
+        assert_eq!(json!(copy.sources), json!({ "vms": 3 }));
+        let about = json!({ "topic": "link", "type": "about", "data": { "user": "alex" } });
+        copy.take(about, &mut first);
+        assert_eq!(copy.about["user"], "alex");
+        copy.take(json!({ "topic": "newer", "type": "thing" }), &mut first);
+        assert_eq!(copy.version, 3);
+    }
+
+    #[test]
+    fn a_server_is_offline_after_a_silence_or_a_refusal() {
+        let far = far();
+        far.copy.write().unwrap().state = State::Up;
+        far.copy.write().unwrap().heard = now();
+        // Its dashboard may only be starting again.
+        assert!(far.failed(Problem::Away("gone".into())));
+        assert_eq!(far.look(|copy| copy.state), State::Up);
+        assert_eq!(far.view()["problem"], Value::Null);
+        assert_eq!(far.view()["heard"], Value::Null);
+        assert!(!far.failed(Problem::Away("gone".into())));
+
+        let long_ago = now() - defaults::LINK_SILENCE.as_millis() as u64;
+        far.copy.write().unwrap().heard = long_ago;
+        assert!(far.failed(Problem::Away("gone".into())));
+        let view = far.view();
+        assert_eq!(
+            (&view["name"], &view["state"]),
+            (&json!("nas"), &json!("down"))
+        );
+        assert_eq!(view["heard"], long_ago);
+        assert_eq!(view["problem"], "it cannot be reached: gone");
+        assert!(!far.failed(Problem::Away("gone".into())));
+
+        far.copy.write().unwrap().state = State::Up;
+        far.copy.write().unwrap().heard = now();
+        assert!(far.failed(Problem::Refused("no".into())));
+        assert_eq!(far.look(|copy| copy.state), State::Down);
+    }
+
+    #[test]
+    fn follows_its_two_files() {
+        let dir = temp_dir();
+        let (linked, shared) = (dir.join("servers.yaml"), dir.join("shared.yaml"));
+        let links = Links::default();
+        links.refresh();
+        links.follow(linked.clone(), shared.clone());
+        assert!(links.all().is_empty() && links.problems().is_empty());
+
+        let key = format!("mlv_{}{}", "a".repeat(64), "b".repeat(32));
+        let entry = |name: &str, port: u16| {
+            format!("  - {{name: {name}, address: '127.0.0.1:{port}', key: {key}}}\n")
+        };
+        let write = |entries: &str| {
+            std::fs::write(&linked, format!("version: 1\nservers:\n{entries}")).unwrap();
+        };
+        let mut news = links.news();
+        write(&(entry("nas", 1) + &entry("tower", 1)));
+        links.refresh();
+        assert!(news.has_changed().unwrap());
+        let nas = links.find("nas").unwrap();
+        let tower = links.find("tower").unwrap();
+        assert!(links.find("box").is_none());
+
+        // One that stays keeps its connection.
+        write(&(entry("nas", 1) + &entry("tower", 2) + "  \n"));
+        links.refresh();
+        assert!(Arc::ptr_eq(&nas, &links.find("nas").unwrap()));
+        assert!(!Arc::ptr_eq(&tower, &links.find("tower").unwrap()));
+        assert!(tower.over.load(Ordering::Relaxed));
+        assert!(!nas.over.load(Ordering::Relaxed));
+
+        // A mistake changes nothing.
+        std::fs::write(&linked, "version: 1\nservers: [{name: nas}]\n").unwrap();
+        news.mark_unchanged();
+        links.refresh();
+        assert_eq!(links.all().len(), 2);
+        assert!(!news.has_changed().unwrap());
+        assert!(links.problems()[0].contains("servers.yaml"));
+        std::fs::remove_file(&linked).unwrap();
+        links.refresh();
+        assert!(links.all().is_empty() && links.problems().is_empty());
+        assert!(nas.over.load(Ordering::Relaxed));
+
+        let hash = crate::agents::hash("secret");
+        let text = format!("version: 1\nshared: [{{name: box, user: alex, hash: {hash}}}]\n");
+        std::fs::write(&shared, text).unwrap();
+        links.refresh();
+        assert_eq!(links.guest("secret").unwrap().name, "box");
+        assert!(links.guest("Secret").is_none() && links.guest(&hash).is_none());
+    }
+}
