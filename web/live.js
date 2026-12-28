@@ -18,9 +18,31 @@ export class Feed {
   live = {};
   /** When the last reading arrived, on this device's own clock. */
   arrived = -Infinity;
+  #servers = [];
+  /** The feed of each linked server, by its name. */
+  linked = new Map();
+
+  /** A feed of a linked server has its name, and the host where its web pages are. */
+  constructor(server = null, address = "") {
+    this.server = server;
+    this.address = address;
+    this.host = server ? address.replace(/:\d+$/, "") : undefined;
+  }
 
   /** Takes one event from the server. */
   take(event, now) {
+    if (event.server) {
+      this.linked.get(event.server)?.take({ ...event, server: undefined }, now);
+      return;
+    }
+    if (event.topic === "servers") {
+      this.#servers = event.data.servers;
+      // One with the same name at another address is another server.
+      this.linked = new Map(this.#servers.map(({ name, address }) => {
+        const old = this.linked.get(name);
+        return [name, old?.address === address ? old : new Feed(name, address)];
+      }));
+    }
     if (event.topic === "desk") this.desk = event.data;
     if (event.topic === "alerts") this.alerts = event.data;
     if (event.topic === "live") {
@@ -77,6 +99,15 @@ export class Feed {
     ]);
   }
 
+  /**
+   * The linked servers, in the order of the file: { name, address, state, heard, problem, user,
+   * system }. One counts as up once it said what it has, so that no tile starts without that.
+   */
+  get servers() {
+    const known = (name) => Object.keys(this.linked.get(name).sources).length > 0;
+    return this.#servers.map((one) => (one.state === "up" && !known(one.name) ? { ...one, state: "starting" } : one));
+  }
+
   /** Server time of the newest reading. */
   get last() {
     return this.at.at(-1) ?? 0;
@@ -122,6 +153,12 @@ export class Feed {
   }
 }
 
+/** What to ask the server for: the readings after the last ones that are here. */
+export function since(feed) {
+  const linked = [...feed.linked].map(([name, one]) => `${name}:${one.last}`).join();
+  return `since=${feed.last}${linked && `&linked=${linked}`}`;
+}
+
 /** Milliseconds to wait before try number `tries`. */
 export function waitBefore(tries) {
   return Math.min(LONGEST_WAIT, 500 * 2 ** tries);
@@ -140,7 +177,7 @@ export function connect(feed, { changed, ended, failed }) {
 
   function open() {
     const opened = performance.now();
-    const mine = new WebSocket(`wss://${location.host}/api/events?since=${feed.last}`);
+    const mine = new WebSocket(`wss://${location.host}/api/events?${since(feed)}`);
     socket = mine;
     mine.onmessage = ({ data }) => {
       if (mine !== socket) return;

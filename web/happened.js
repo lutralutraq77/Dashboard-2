@@ -1,7 +1,7 @@
 // What to mark in charts: alerts that began or ended, and what people did to the server. All
 // charts of a page share one list.
 
-import { api } from "./api.js";
+import { look } from "./api.js";
 
 const ASK_EVERY = 60_000;
 
@@ -22,7 +22,7 @@ export function eventsSince(feed, from) {
 async function load(page, feed, from) {
   Object.assign(page, { asked: performance.now(), from, alerts: feed.alerts });
   try {
-    page.events = (await api("GET", `happened?from=${Math.floor(from)}`)).events;
+    page.events = (await look(feed, `happened?from=${Math.floor(from)}`)).events;
   } catch {
     // The chart is right without its marks. They come with a later look.
   }

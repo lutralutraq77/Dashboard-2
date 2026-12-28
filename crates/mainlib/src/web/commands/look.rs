@@ -19,8 +19,8 @@ const LISTS: [(&str, &str, &str); 12] = [
     ("gpu", "gpus", "cards"),
 ];
 
-/// All things of a kind, or why they are not known.
-fn things(app: &App, kind: &str) -> Result<Vec<Value>, ApiError> {
+/// Where the list of a kind is: its source, and its place in the details.
+pub fn place_of(kind: &str) -> Result<(&'static str, &'static str), ApiError> {
     let single = match kind {
         "process" | "processes" => "process",
         kind => kind.trim_end_matches('s'),
@@ -31,6 +31,12 @@ fn things(app: &App, kind: &str) -> Result<Vec<Value>, ApiError> {
             .field("kind")
             .hint(&format!("Use one of: {kinds}.")));
     };
+    Ok((source, part))
+}
+
+/// All things of a kind, or why they are not known.
+fn things(app: &App, kind: &str) -> Result<Vec<Value>, ApiError> {
+    let (source, part) = place_of(kind)?;
     let mut states = app.hub.states(now());
     let Some(state) = states.remove(source) else {
         return Err(wrong("This server does not have these."));
@@ -48,7 +54,7 @@ fn things(app: &App, kind: &str) -> Result<Vec<Value>, ApiError> {
             let list = if part.is_empty() {
                 &state.details
             } else {
-                &state.details[*part]
+                &state.details[part]
             };
             Ok(list.as_array().cloned().unwrap_or_default())
         }
@@ -62,7 +68,7 @@ pub fn list(app: &App, line: &Line) -> Answer {
 }
 
 /// `films`, or `container:films` in one word.
-fn kind_and_name(line: &Line) -> (&str, &str) {
+pub fn kind_and_name(line: &Line) -> (&str, &str) {
     match line.word(0).split_once(':') {
         Some(both) if line.words.len() == 1 => both,
         _ => (line.word(0), line.word(1)),
@@ -156,11 +162,21 @@ pub async fn logs(app: &App, caller: &Caller, line: &Line) -> Answer {
     Ok(json!({ "lines": lines[from..] }))
 }
 
-pub async fn history(app: &App, line: &Line) -> Answer {
-    const MOST_POINTS: usize = 240;
+/// The times that `history` is about.
+pub fn span(line: &Line) -> Result<(u64, u64), ApiError> {
     let hours = line.number("hours", 1, 30 * 24)?;
     let to = now() + 1;
-    let points = points(app, line.word(0), to - hours * 3_600_000, to).await?;
+    Ok((to - hours * 3_600_000, to))
+}
+
+pub async fn history(app: &App, line: &Line) -> Answer {
+    let (from, to) = span(line)?;
+    let points = points(app, line.word(0), from, to).await?;
+    Ok(fewer(line.word(0), &points))
+}
+
+pub fn fewer(metric: &str, points: &[(u64, Option<f64>)]) -> Value {
+    const MOST_POINTS: usize = 240;
     // Fewer points say the same, and an agent reads them faster.
     let every = points.len().div_ceil(MOST_POINTS).max(1);
     let points: Vec<_> = points
@@ -174,7 +190,7 @@ pub async fn history(app: &App, line: &Line) -> Answer {
             )
         })
         .collect();
-    Ok(json!({ "metric": line.word(0), "points": points }))
+    json!({ "metric": metric, "points": points })
 }
 
 pub async fn audit(app: &App, caller: &Caller, line: &Line) -> Answer {

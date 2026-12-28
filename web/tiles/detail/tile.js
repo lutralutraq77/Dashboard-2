@@ -1,11 +1,11 @@
 // Everything about one thing: what was selected in another tile. No settings.
 
-import { actionBar, offersFor, openers } from "../../doing.js";
+import { actionBar, offersFor, openers, visitButton } from "../../doing.js";
 import { h, setText } from "../../dom.js";
 import { share } from "../../facts.js";
 import { duration, join, memory, moment, storage } from "../../format.js";
 import { spark } from "../../plot.js";
-import { addressOf, dotOf, find, launcherOf, listOf, newerImage, pageLink, split, troubleOf, wayOf, wordOf } from "../../things.js";
+import { dotOf, find, launcherOf, listOf, newerImage, pageLink, pageOf, split, troubleOf, wayOf, wordOf } from "../../things.js";
 import { healthOf } from "../drives/tile.js";
 import { checkWords } from "../pools/tile.js";
 
@@ -109,6 +109,11 @@ export default {
     /** The buttons stay as they are while nothing changes, so that the focus stays too. */
     function drawDoing(kind, thing, trouble) {
       const able = thing && !trouble;
+      if (page.looksOnly) {
+        if (offersOf !== String(able)) doing.replaceChildren(...(able ? [visitButton(page)] : []));
+        offersOf = String(able);
+        return;
+      }
       const offers = able && offersFor(`${kind}:${thing.name}`, wayOf(thing), () => body.isConnected && api.update());
       // The window about one thing shows its log already.
       const more = able ? openers(page, `${kind}:${thing.name}`, thing.state).filter((one) => !fixed || one.icon !== "log") : [];
@@ -142,7 +147,7 @@ export default {
           head.replaceChildren(h("p", { class: "muted" }, gone ? `${name} is no longer on this server.` : "Select a container, service, virtual machine, pool or drive in another tile to see it here."));
           return;
         }
-        const links = pages.map((one) => addressOf(one)).filter(Boolean).map((address) => h("div", {}, pageLink(address, {}, address)));
+        const links = pages.map((one) => pageOf(one, page.feed)).filter(Boolean).map((address) => h("div", {}, pageLink(address, {}, address)));
         const lines = [...FACTS[kind](thing), ["Since", since], ["Web page", links.length ? links : ""]].filter(([, value]) => value);
         head.replaceChildren(
           h("div", { class: "headline" }, dotOf(trouble ? "" : thing.state), h("h3", {}, thing.name), trouble ? h("span", { class: "muted" }, `was ${thing.state}`) : wordOf(thing.state)),

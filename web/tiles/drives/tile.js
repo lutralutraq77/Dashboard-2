@@ -40,7 +40,7 @@ export default {
           class: "does",
           of: (d) => [
             h("button", { class: "tool", "aria-label": `SMART details of ${d.name}`, title: "SMART details", onclick: () => page.follow(`drive:${d.name}`) }, icon("info")),
-            h("button", { class: "tool", "aria-label": `More for ${d.name}`, "aria-haspopup": "menu", title: "More", onclick: (event) => thingMenu(page, `drive:${d.name}`, event.currentTarget) }, icon("more")),
+            !page.looksOnly && h("button", { class: "tool", "aria-label": `More for ${d.name}`, "aria-haspopup": "menu", title: "More", onclick: (event) => thingMenu(page, `drive:${d.name}`, event.currentTarget) }, icon("more")),
           ],
         },
       ],

@@ -4,14 +4,14 @@ import { rowButtons } from "../../doing.js";
 import { join, memory } from "../../format.js";
 import { h } from "../../dom.js";
 import { createTable, emptyWords } from "../../table.js";
-import { addressOf, inOrder, launcherOf, listOf, newerImage, pageLink, wordOf } from "../../things.js";
+import { inOrder, launcherOf, listOf, newerImage, pageLink, pageOf, wordOf } from "../../things.js";
 
 /** The ports, and a link where a page answers behind one while the container runs. */
-function ports({ pages, ports }) {
+function ports({ pages, ports }, feed) {
   const numbers = [...new Set([...pages.map((one) => one.port), ...ports.map((port) => port.outside)])].filter(Boolean);
   return numbers.flatMap((port, i) => {
     const one = pages.find((page) => page.port === port);
-    const address = one && addressOf(one);
+    const address = one && pageOf(one, feed);
     return [i ? ", " : "", address ? pageLink(address, { title: `Open ${address}` }, String(port)) : h("span", { class: "muted" }, String(port))];
   });
 }
@@ -31,7 +31,7 @@ export default {
         { name: "State", class: "third", of: (c) => wordOf(c.state), by: (c) => c.state },
         { name: "CPU", class: "number", falls: true, of: (c) => (c.cpu === null ? "–" : `${c.cpu.toFixed(1)}%`), by: (c) => c.cpu },
         { name: "RAM", class: "number fourth", falls: true, of: (c) => (c.memory === null ? "–" : join(memory(c.memory))), by: (c) => c.memory },
-        { name: "Port", class: "number wide", of: ports },
+        { name: "Port", class: "number wide", of: (c) => ports(c, page.feed) },
         { name: "Update", class: "wide", of: (c) => (c.newer ? "available" : h("span", { class: "muted" }, c.newer === null ? "–" : "current")), by: (c) => Number(c.newer) },
         { name: "", class: "does", of: (c) => rowButtons(page, `container:${c.name}`, c.state) },
       ],

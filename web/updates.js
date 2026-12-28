@@ -1,7 +1,7 @@
 // The updates that wait: a window with one card for each package, in the words of the package
 // itself. It only shows them; a person installs them in the terminal.
 
-import { api } from "./api.js";
+import { look } from "./api.js";
 import { h, openDialog } from "./dom.js";
 import { duration, join, storage } from "./format.js";
 import { pageLink } from "./things.js";
@@ -35,8 +35,8 @@ const GROUPS = {
 /** Notes that were read already, by name and version. They stay the same. */
 const read = new Map();
 
-function changes(one) {
-  const key = `${one.name} ${one.new}`;
+function changes(one, feed) {
+  const key = `${feed.server ?? ""} ${one.name} ${one.new}`;
   const show = h("div", { class: "changes" });
   const box = h("details", { ontoggle: load }, h("summary", {}, "What changes"), show);
 
@@ -45,7 +45,7 @@ function changes(one) {
     if (!read.has(key)) {
       show.replaceChildren(h("p", { class: "muted", role: "status" }, "Fetching the notes of its makers."));
       try {
-        read.set(key, (await api("GET", `updates/notes?name=${encodeURIComponent(one.name)}`, undefined, 60_000)).notes);
+        read.set(key, (await look(feed, `updates/notes?name=${encodeURIComponent(one.name)}`, 65_000)).notes);
       } catch (error) {
         const again = h("button", { class: "button small", onclick: () => (show.replaceChildren(), load()) }, "Try again");
         show.replaceChildren(h("p", { class: "bad" }, `${error.message} ${error.hint}`), again);
@@ -58,7 +58,7 @@ function changes(one) {
   return box;
 }
 
-function card(one) {
+function card(one, feed) {
   const about = one.about && one.about !== one.title ? one.about : "";
   const facts = [
     one.size !== null && `${join(storage(one.size))} to download`,
@@ -72,7 +72,7 @@ function card(one) {
     h("p", { class: "muted" }, one.title ? `${one.name}, ` : "", one.old ? `${one.old} to ` : "", h("b", {}, one.new)),
     h("p", { class: "about" }, about || (one.title ? "" : "This package does not say what it is.")),
     h("p", { class: "muted" }, facts.join(", "), one.homepage && [facts.length ? ". " : "", pageLink(one.homepage, {}, "Its web page")]),
-    changes(one),
+    changes(one, feed),
   );
 }
 
@@ -85,7 +85,7 @@ export function openUpdates(page, name = null) {
   const choice = h("div", { class: "doing", role: "group", "aria-label": "Show" });
   const list = h("ul", { class: "packages" });
   const foot = h("div", {});
-  const { dialog, close } = openDialog("Updates", () => [words, choice, list, foot], { wide: true });
+  const { dialog, close } = openDialog(feed.server ? `Updates of ${feed.server}` : "Updates", () => [words, choice, list, foot], { wide: true });
 
   function draw() {
     const { state, error } = feed.source("updates");
@@ -121,7 +121,7 @@ export function openUpdates(page, name = null) {
       h(
         "p",
         { class: "muted" },
-        "This only shows updates. Install them in the terminal with ",
+        `This only shows updates. Install them in ${feed.server ? `a terminal on ${feed.server}` : "the terminal"} with `,
         h("code", {}, details.install),
         ". ",
         age ? `The server fetched its lists ${age === "less than a minute" ? "just now" : `${age} ago`}. ` : "The server has not fetched its lists yet. ",
@@ -138,7 +138,7 @@ export function openUpdates(page, name = null) {
     list.replaceChildren(
       ...some.map((one) => {
         const text = JSON.stringify(one);
-        const el = old.get(text) ?? card(one);
+        const el = old.get(text) ?? card(one, feed);
         el.dataset.text = text;
         return el;
       }),

@@ -16,9 +16,10 @@ export function openMenu(at, items, { name = "Menu", head = null, wide = false }
       ? h(
           "button",
           { role: item.on === undefined ? "menuitem" : "menuitemradio", "aria-checked": item.on === undefined ? null : String(item.on), class: item.danger ? "danger" : "", disabled: item.disabled, tabindex: "-1", onclick: () => (close(), item.run()) },
-          icon(item.icon),
+          // A choice without a picture of its own has its check mark there.
+          item.icon ? icon(item.icon) : item.on ? icon("check") : h("i", { class: "icon" }),
           h("span", {}, item.name, item.about && h("small", {}, item.about)),
-          item.on && icon("check"),
+          item.on && item.icon && icon("check"),
           item.key && h("kbd", {}, item.key),
         )
       : h("hr"),

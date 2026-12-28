@@ -1,6 +1,6 @@
 // The updates that wait, restarting and shutting down, and facts about the server. No settings.
 
-import { actionButton, offersFor } from "../../doing.js";
+import { actionButton, offersFor, visitButton } from "../../doing.js";
 import { h, setText } from "../../dom.js";
 import { duration, join, memory, metric, moment, outOf } from "../../format.js";
 import { levelOf, listOf } from "../../things.js";
@@ -37,7 +37,7 @@ export default {
         if (!total || used === null) return "";
         return `${outOf(memory((total * used) / 100), memory(total))} used`;
       },
-      Address: () => location.hostname,
+      Address: () => feed.host ?? location.hostname,
       Network: () => {
         if (feed.value("rx") === null) return "";
         const [into, out] = ["rx", "tx"].map((name) => join(metric(name, feed.value(name))));
@@ -59,6 +59,10 @@ export default {
     let shownLook = "";
 
     function drawButtons() {
+      if (page.looksOnly) {
+        if (!buttons.firstChild) buttons.append(visitButton(page));
+        return;
+      }
       const offers = offersFor("server", "", () => body.isConnected && drawButtons());
       const text = JSON.stringify(offers);
       if (text === shownButtons) return;

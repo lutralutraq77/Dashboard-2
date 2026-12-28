@@ -1,6 +1,6 @@
 // When containers, services or virtual machines ran, stopped or failed. Settings: show, history.
 
-import { api } from "../../api.js";
+import { look } from "../../api.js";
 import { cursor } from "../../cursor.js";
 import { h, setText } from "../../dom.js";
 import { clock, moment } from "../../format.js";
@@ -60,7 +60,7 @@ export default {
       asked = performance.now();
       const wanted = length;
       try {
-        const { things } = await api("GET", `states?of=${show}&from=${Math.floor(end() - wanted)}`);
+        const { things } = await look(feed, `states?of=${show}&from=${Math.floor(end() - wanted)}`);
         if (stopped || wanted !== length) return;
         known = new Map(things.map(({ name, changes }) => [name, changes]));
         problem = "";

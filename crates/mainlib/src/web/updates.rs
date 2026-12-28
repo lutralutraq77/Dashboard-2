@@ -71,7 +71,7 @@ pub async fn send_notes(
     headers: HeaderMap,
     Query(wanted): Query<Wanted>,
 ) -> Result<Json<Value>, ApiError> {
-    app.session(&headers, true)?;
+    app.viewer(&headers, true)?;
     let notes = notes(&app, &wanted.name).await?;
     Ok(Json(json!({ "ok": true, "notes": notes })))
 }

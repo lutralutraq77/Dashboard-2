@@ -1,0 +1,363 @@
+//! The connection to another server: HTTPS to exactly the server whose key this is, one answer at
+//! a time or a stream of events. It only blocks the thread that uses it.
+
+use std::{
+    fmt,
+    io::{self, Read, Write},
+    net::{TcpStream, ToSocketAddrs},
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+use rustls::{
+    ClientConfig, ClientConnection, DigitallySignedStruct, Error, SignatureScheme, StreamOwned,
+    client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier},
+    crypto::{CryptoProvider, aws_lc_rs, verify_tls12_signature, verify_tls13_signature},
+    pki_types::{CertificateDer, ServerName, UnixTime},
+};
+use serde_json::Value;
+
+use crate::{
+    defaults,
+    servers::{Key, Linked, split_address},
+};
+
+/// Why another server could not be asked.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Problem {
+    /// It cannot be reached, which may pass.
+    Away(String),
+    /// Something else answers at its address.
+    Stranger,
+    /// It answers, and says no.
+    Refused(String),
+}
+
+impl fmt::Display for Problem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Away(why) => write!(f, "it cannot be reached: {why}"),
+            Self::Stranger => write!(
+                f,
+                "the server at this address has another certificate than the key says. If it is new there, make a new key with: sudo mainlib server share"
+            ),
+            Self::Refused(why) => write!(f, "it refused: {why}"),
+        }
+    }
+}
+
+impl From<io::Error> for Problem {
+    fn from(error: io::Error) -> Self {
+        let stranger = error
+            .get_ref()
+            .and_then(|inner| inner.downcast_ref::<Error>())
+            .is_some_and(|error| *error == STRANGER);
+        if stranger {
+            return Self::Stranger;
+        }
+        // What Linux says for this is "resource temporarily unavailable".
+        let late = matches!(
+            error.kind(),
+            io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+        );
+        Self::Away(if late {
+            "it did not answer in time".into()
+        } else {
+            error.to_string()
+        })
+    }
+}
+
+const STRANGER: Error =
+    Error::InvalidCertificate(rustls::CertificateError::ApplicationVerificationFailure);
+
+/// Accepts one certificate and no other. Its names and dates do not matter, because the key came
+/// from that server itself.
+#[derive(Debug)]
+struct Pinned {
+    certificate: String,
+    provider: Arc<CryptoProvider>,
+}
+
+impl ServerCertVerifier for Pinned {
+    fn verify_server_cert(
+        &self,
+        certificate: &CertificateDer<'_>,
+        _: &[CertificateDer<'_>],
+        _: &ServerName<'_>,
+        _: &[u8],
+        _: UnixTime,
+    ) -> Result<ServerCertVerified, Error> {
+        if crate::cert::print_of(certificate) != self.certificate {
+            return Err(STRANGER);
+        }
+        Ok(ServerCertVerified::assertion())
+    }
+
+    // Anyone can show the certificate. Only its server can sign with it.
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        certificate: &CertificateDer<'_>,
+        signed: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, Error> {
+        let known = &self.provider.signature_verification_algorithms;
+        verify_tls12_signature(message, certificate, signed, known)
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        certificate: &CertificateDer<'_>,
+        signed: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, Error> {
+        let known = &self.provider.signature_verification_algorithms;
+        verify_tls13_signature(message, certificate, signed, known)
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        self.provider
+            .signature_verification_algorithms
+            .supported_schemes()
+    }
+}
+
+fn invalid(words: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, words)
+}
+
+/// An open connection, and what was read from it but not used yet.
+struct Line {
+    stream: StreamOwned<ClientConnection, TcpStream>,
+    waiting: Vec<u8>,
+    /// Everything has to be there by then.
+    until: Option<Instant>,
+}
+
+impl Line {
+    /// `silence` is how long one read may take.
+    fn open(server: &Linked, silence: Duration) -> Result<Self, Problem> {
+        let (host, port) =
+            split_address(&server.address).ok_or(invalid("its address is not right"))?;
+        let key = Key::read(&server.key).ok_or(invalid("its key is not right"))?;
+        let mut last = io::Error::other("this name has no address");
+        let mut open = None;
+        for address in (host, port).to_socket_addrs()?.take(4) {
+            match TcpStream::connect_timeout(&address, defaults::LINK_CONNECT_TIME) {
+                Ok(stream) => {
+                    open = Some(stream);
+                    break;
+                }
+                Err(error) => last = error,
+            }
+        }
+        let stream = open.ok_or(last)?;
+        stream.set_read_timeout(Some(silence))?;
+        stream.set_write_timeout(Some(defaults::LINK_CONNECT_TIME))?;
+        stream.set_nodelay(true)?;
+        let provider = Arc::new(aws_lc_rs::default_provider());
+        let config = ClientConfig::builder_with_provider(provider.clone())
+            .with_safe_default_protocol_versions()
+            .map_err(io::Error::other)?
+            .dangerous()
+            .with_custom_certificate_verifier(Arc::new(Pinned {
+                certificate: key.certificate.into(),
+                provider,
+            }))
+            .with_no_client_auth();
+        let name = ServerName::try_from(host.to_string()).map_err(io::Error::other)?;
+        let tls = ClientConnection::new(Arc::new(config), name).map_err(io::Error::other)?;
+        Ok(Self {
+            stream: StreamOwned::new(tls, stream),
+            waiting: Vec::new(),
+            until: None,
+        })
+    }
+
+    /// Reads some more. False at the end.
+    fn more(&mut self) -> io::Result<bool> {
+        if self.until.is_some_and(|until| Instant::now() > until) {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        let mut piece = [0; 16 * 1024];
+        match self.stream.read(&mut piece) {
+            Ok(read) => {
+                self.waiting.extend_from_slice(&piece[..read]);
+                Ok(read > 0)
+            }
+            // Some close without the proper goodbye.
+            Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Exactly this many bytes.
+    fn take(&mut self, count: usize) -> io::Result<Vec<u8>> {
+        while self.waiting.len() < count {
+            if !self.more()? {
+                return Err(io::Error::other("the connection ended"));
+            }
+        }
+        let rest = self.waiting.split_off(count);
+        Ok(std::mem::replace(&mut self.waiting, rest))
+    }
+
+    /// Asks, and gives the status of the answer and how long it is. The key goes along only now:
+    /// writing starts with the check of the certificate.
+    fn ask(&mut self, server: &Linked, path: &str, more: &str) -> io::Result<(u16, usize)> {
+        let key = Key::read(&server.key).ok_or(invalid("its key is not right"))?;
+        let request = format!(
+            "GET {path} HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer {}\r\n{more}\r\n",
+            server.address, key.secret
+        );
+        self.stream.write_all(request.as_bytes())?;
+        self.stream.flush()?;
+        let end = loop {
+            if let Some(at) = self.waiting.windows(4).position(|end| end == b"\r\n\r\n") {
+                break at + 4;
+            }
+            if self.waiting.len() > 32 * 1024 || !self.more()? {
+                return Err(invalid("it does not speak HTTP"));
+            }
+        };
+        read_head(&self.take(end)?).ok_or(invalid("it does not speak HTTP"))
+    }
+}
+
+/// The status, and the length of what follows.
+fn read_head(head: &[u8]) -> Option<(u16, usize)> {
+    let head = std::str::from_utf8(head).ok()?;
+    let mut lines = head.lines();
+    let first = lines.next()?.strip_prefix("HTTP/1.1 ")?;
+    let status = first.split(' ').next()?.parse().ok()?;
+    let length = lines.find_map(|line| {
+        let (name, value) = line.split_once(':')?;
+        let is = name.eq_ignore_ascii_case("content-length");
+        is.then(|| value.trim().parse().ok()).flatten()
+    });
+    Some((status, length.unwrap_or(0)))
+}
+
+/// What the server says in an answer that is not good.
+fn refused(status: u16, answer: &Value) -> Problem {
+    let part = |name: &str| answer[name].as_str().unwrap_or_default();
+    let words = format!("{} {}", part("error"), part("hint"));
+    let words = words.trim();
+    Problem::Refused(if words.is_empty() {
+        format!("it answered with {status}, so it may have an older dashboard")
+    } else {
+        words.into()
+    })
+}
+
+/// Asks for one thing. `path` starts with a slash. Gives the status and the answer.
+pub fn get(server: &Linked, path: &str, limit: Duration) -> Result<(u16, Value), Problem> {
+    let mut line = Line::open(server, limit)?;
+    line.until = Some(Instant::now() + limit);
+    let (status, length) = line.ask(server, path, "Connection: close\r\n")?;
+    if length > defaults::MAX_LINK_ANSWER {
+        return Err(invalid("its answer is too long").into());
+    }
+    let body = line.take(length)?;
+    let answer = serde_json::from_slice(&body).map_err(|_| invalid("its answer makes no sense"));
+    // Whatever stands before it may answer with a page.
+    Ok((
+        status,
+        if status == 200 {
+            answer?
+        } else {
+            answer.unwrap_or_default()
+        },
+    ))
+}
+
+/// Who the other server is, which also says whether the key works.
+pub fn about(server: &Linked) -> Result<Value, Problem> {
+    match get(server, "/api/link", defaults::LINK_ANSWER_TIME)? {
+        (200, answer) => Ok(answer),
+        (status, answer) => Err(refused(status, &answer)),
+    }
+}
+
+/// "mainlib link 1.0". It only shows that the other side knows what a WebSocket is.
+const SOCKET_KEY: &str = "bWFpbmxpYiBsaW5rIDEuMA==";
+
+/// The events of another server, for as long as the connection lasts.
+pub struct Events {
+    line: Line,
+    /// The parts of a message that has not ended.
+    parts: Vec<u8>,
+}
+
+impl Events {
+    /// `since` is the time of the last reading that is here already.
+    pub fn open(server: &Linked, since: u64) -> Result<Self, Problem> {
+        let mut line = Line::open(server, defaults::LINK_SILENCE)?;
+        let more = format!(
+            "Connection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: {SOCKET_KEY}\r\n"
+        );
+        let (status, length) =
+            line.ask(server, &format!("/api/link/events?since={since}"), &more)?;
+        if status != 101 {
+            let body = line.take(length.min(64 * 1024))?;
+            return Err(refused(
+                status,
+                &serde_json::from_slice(&body).unwrap_or_default(),
+            ));
+        }
+        Ok(Self {
+            line,
+            parts: Vec::new(),
+        })
+    }
+
+    /// Waits for the next event. An error means that the connection is of no more use.
+    pub fn next(&mut self) -> Result<Value, Problem> {
+        loop {
+            let head = self.line.take(2)?;
+            let (last, kind) = (head[0] & 0x80 != 0, head[0] & 0x0f);
+            let mut length = u64::from(head[1] & 0x7f);
+            if head[1] & 0x80 != 0 {
+                return Err(invalid("it does not speak the way a server does").into());
+            }
+            let longer = match length {
+                126 => 2,
+                127 => 8,
+                _ => 0,
+            };
+            if longer > 0 {
+                let digits = self.line.take(longer)?;
+                length = digits.iter().fold(0, |n, d| n << 8 | u64::from(*d));
+            }
+            if length + self.parts.len() as u64 > defaults::MAX_LINK_EVENT as u64 {
+                return Err(invalid("it sends too much at once").into());
+            }
+            let inside = self.line.take(length as usize)?;
+            match kind {
+                0 | 1 => {
+                    self.parts.extend(inside);
+                    if last {
+                        let whole = std::mem::take(&mut self.parts);
+                        return serde_json::from_slice(&whole)
+                            .map_err(|_| invalid("its event makes no sense").into());
+                    }
+                }
+                8 => return Err(io::Error::other("it ended the connection").into()),
+                9 => self.pong(&inside)?,
+                _ => {}
+            }
+        }
+    }
+
+    /// Answers a ping. What a client sends is mixed with four random bytes.
+    fn pong(&mut self, inside: &[u8]) -> io::Result<()> {
+        let mut mask = [0; 4];
+        ::aws_lc_rs::rand::fill(&mut mask).map_err(|_| io::Error::other("no random numbers"))?;
+        let inside = &inside[..inside.len().min(125)];
+        let mut frame = vec![0x8a, 0x80 | inside.len() as u8];
+        frame.extend(mask);
+        frame.extend(inside.iter().zip(mask.iter().cycle()).map(|(a, b)| a ^ b));
+        self.line.stream.write_all(&frame)?;
+        self.line.stream.flush()
+    }
+}

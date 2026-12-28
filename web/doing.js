@@ -4,7 +4,7 @@
 import { api } from "./api.js";
 import { h, icon, openDialog, toast } from "./dom.js";
 import { openMenu } from "./menu.js";
-import { addressOf, find, KIND_NAMES, launcherOf, split } from "./things.js";
+import { find, KIND_NAMES, launcherOf, pageLink, pageOf, split } from "./things.js";
 
 const ICONS = { start: "play", stop: "stop", restart: "restart", pause: "pause", unpause: "play", enable: "check", disable: "close", run: "clock", reboot: "restart", shutdown: "power", kill: "close", scrub: "disk", resume: "play", cancel: "close", short: "check", long: "check", sleep: "moon", wake: "play" };
 export const iconOf = (op) => ICONS[op.split(".")[1]];
@@ -151,8 +151,12 @@ export function quickButton(page, of, op, words) {
 const OFF = ["stopped", "failed", "finished"];
 const MACHINE = { running: [["shutdown", "Shut down"], ["reboot", "Reboot"]], "shut off": [["start", "Start"]], crashed: [["start", "Start"]] };
 
+/** In place of buttons that change a linked server: its own dashboard, where they work. */
+export const visitButton = (page) => pageLink(`https://${page.feed.address}`, { class: "button visit" }, icon("out"), `Open ${page.feed.server} to change this`);
+
 /** The buttons at the end of a row: start or stop, restart, and a menu with the rest. A virtual machine is shut down or rebooted. */
 export function rowButtons(page, of, state) {
+  if (page.looksOnly) return [];
   const [kind, name] = split(of);
   const first = state === "paused" ? ["unpause", "Resume"] : OFF.includes(state) && !(kind === "service" && state === "finished") ? ["start", "Start"] : ["stop", "Stop"];
   const quick = kind === "vm" ? (MACHINE[state] ?? []) : [first, ["restart", "Restart"]];
@@ -165,12 +169,12 @@ export function rowButtons(page, of, state) {
 /** What can be opened about a thing: its web page, a terminal in it, its log. */
 export function openers(page, of, state) {
   const [kind, name] = split(of);
-  const address = launcherOf(page.feed).list.filter((item) => `${item.kind}:${item.of}` === of).flatMap((item) => item.pages).map((one) => addressOf(one)).find(Boolean);
+  const address = launcherOf(page.feed).list.filter((item) => `${item.kind}:${item.of}` === of).flatMap((item) => item.pages).map((one) => pageOf(one, page.feed)).find(Boolean);
   return [
     address && { name: "Open web UI", icon: "out", to: address, run: () => window.open(address, "_blank", "noopener,noreferrer") },
     kind === "container" && page.server.terminal && page.openTerminal && { name: "Console", icon: "terminal", disabled: !["running", "unhealthy"].includes(state), run: () => page.openTerminal(of) },
     kind === "vm" && page.server.terminal && page.openTerminal && { name: "Console", icon: "terminal", disabled: state !== "running", run: () => page.openTerminal(of) },
-    ["container", "service"].includes(kind) && { name: "Logs", icon: "log", run: () => page.openLog(of) },
+    !page.looksOnly && ["container", "service"].includes(kind) && { name: "Logs", icon: "log", run: () => page.openLog(of) },
   ].filter(Boolean);
 }
 
@@ -181,7 +185,7 @@ export async function thingMenu(page, of, at) {
   const box = at instanceof Element ? at.getBoundingClientRect() : null;
   let actions = [];
   try {
-    if (KIND_NAMES[split(of)[0]]) ({ actions } = await api("GET", `actions?of=${encodeURIComponent(of)}`));
+    if (!page.looksOnly && KIND_NAMES[split(of)[0]]) ({ actions } = await api("GET", `actions?of=${encodeURIComponent(of)}`));
   } catch (error) {
     toast(`${error.message} ${error.hint ?? ""}`);
   }
@@ -190,6 +194,7 @@ export async function thingMenu(page, of, at) {
     .filter((offer) => offer.ready !== "later")
     .map((offer) => ({ name: offer.label, icon: iconOf(offer.op), about: offer.ready === "no" ? offer.why : "", disabled: offer.ready === "no", danger: offer.op === "vm.kill", run: () => act({ ...offer, target }) }));
   const more = [...openers(page, of, state), { name: "Details", icon: "info", run: () => page.follow(of) }];
+  if (page.looksOnly) more.push({ name: `Open ${page.feed.server}`, about: "To restart, stop or change things there", icon: "screen", run: () => window.open(`https://${page.feed.address}`, "_blank", "noopener,noreferrer") });
   // Pulling the plug is not beside what is done every day.
   const [usual, harsh] = [false, true].map((is) => doing.filter(({ danger }) => danger === is));
   const groups = [usual, more, harsh].filter((group) => group.length);

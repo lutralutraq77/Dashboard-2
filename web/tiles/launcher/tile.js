@@ -5,7 +5,7 @@ import { h, setText } from "../../dom.js";
 import { duration, join, memory } from "../../format.js";
 import { spark } from "../../plot.js";
 import { emptyWords } from "../../table.js";
-import { addressOf, find, launcherOf, levelOf, newerImage, pageLink } from "../../things.js";
+import { find, launcherOf, levelOf, newerImage, pageLink, pageOf } from "../../things.js";
 
 const FILE = "/etc/mainlib/services.yaml";
 
@@ -26,11 +26,11 @@ export function timeOf({ kind, of, state }, feed, now) {
 export const working = ({ kind, state }) => !kind || !["stopped", "failed", "missing", "paused", ...(kind === "service" ? [] : ["finished"])].includes(state);
 
 /** The page to open: the first one that this browser can reach. */
-const mainPage = (item) => (working(item) ? item.pages.map((page) => ({ ...page, address: addressOf(page) })).find((page) => page.address) : undefined);
+const mainPage = (item, feed) => (working(item) ? item.pages.map((page) => ({ ...page, address: pageOf(page, feed) })).find((page) => page.address) : undefined);
 
 /** The line above the list: how many answer, and how fast. */
-export function sumOf(items) {
-  const times = items.filter((item) => levelOf(item.state) === "ok").flatMap((item) => mainPage(item)?.ms ?? []);
+export function sumOf(items, feed) {
+  const times = items.filter((item) => levelOf(item.state) === "ok").flatMap((item) => mainPage(item, feed)?.ms ?? []);
   const up = items.filter((item) => levelOf(item.state) === "ok").length;
   const mean = times.reduce((sum, ms) => sum + ms, 0) / times.length;
   return [`${up} of ${items.length} answering`, times.length ? `${mean.toFixed(0)} ms on average` : ""];
@@ -52,9 +52,9 @@ export function doingOf({ kind, of, state, why }, feed) {
 function row(item, page) {
   const { name, about, state, kind, of, pages } = item;
   const level = levelOf(state);
-  const main = mainPage(item);
+  const main = mainPage(item, page.feed);
   const thing = kind && `${kind}:${of}`;
-  const more = working(item) ? pages.map((one) => ({ ...one, address: addressOf(one) })).filter((one) => one.address !== main?.address) : [];
+  const more = working(item) ? pages.map((one) => ({ ...one, address: pageOf(one, page.feed) })).filter((one) => one.address !== main?.address) : [];
   const links = more.flatMap(({ address, port, path }) => [address ? pageLink(address, {}, `Port ${port}${path && path !== "/" ? path : ""}`) : `Port ${port} opens on the server itself only`, " "]);
   const doing = h("span", { class: level === "critical" || (thing && !working(item) && state !== "finished") ? "bad" : "" });
   const time = h("small", { class: "muted" });
@@ -68,7 +68,7 @@ function row(item, page) {
 
   function button() {
     const start = !working(item) && { stopped: ["Start", "start"], failed: ["Start", "start"], finished: ["Start", "start"], paused: ["Resume", "unpause"] }[state];
-    if (thing && start && (kind === "container" || start[1] === "start")) return h("button", { class: "button", "aria-label": `${start[0]} ${name}`, onclick: () => page.act(thing, `${kind}.${start[1]}`) }, start[0]);
+    if (thing && start && !page.looksOnly && (kind === "container" || start[1] === "start")) return h("button", { class: "button", "aria-label": `${start[0]} ${name}`, onclick: () => page.act(thing, `${kind}.${start[1]}`) }, start[0]);
     return main ? pageLink(main.address, { class: "button", "aria-label": `Open ${name}`, title: main.address }, "Open") : h("small", { class: "muted" }, "No web page");
   }
 
@@ -88,7 +88,7 @@ function row(item, page) {
       const newer = kind === "container" && newerImage(feed, find(feed, thing) ?? {});
       setText(time, [timeOf(now, feed, at), newer && "update available"].filter(Boolean).join(", "));
       if (!speed) return;
-      const { ms: last, recent } = mainPage(now);
+      const { ms: last, recent } = mainPage(now, feed);
       setText(ms, `${last} ms`);
       spark(line, recent ?? []);
     },
@@ -119,7 +119,7 @@ export default {
         setText(wrong, problem ? `${FILE} has a mistake, so the last good list is shown. ${problem}` : "");
         setText(note, list.length ? "" : emptyWords(page.feed.source("launcher"), `Containers with a web page appear here by themselves. Add others in ${FILE}.`));
         sum.hidden = !list.length;
-        const [first, second] = list.length ? sumOf(list) : ["", ""];
+        const [first, second] = list.length ? sumOf(list, page.feed) : ["", ""];
         setText(up, first);
         setText(speed, second);
         const text = JSON.stringify(list.map(partsOf));

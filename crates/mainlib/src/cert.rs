@@ -51,6 +51,17 @@ fn read_chain(dir: &Path) -> Result<Vec<CertificateDer<'static>>, String> {
     Ok(chain)
 }
 
+/// SHA-256 of a certificate, in small hexadecimal digits.
+pub fn print_of(certificate: &CertificateDer) -> String {
+    let hash = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, certificate);
+    hash.as_ref().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The same for the certificate in `dir`.
+pub fn print(dir: &Path) -> Result<String, String> {
+    Ok(print_of(&read_chain(dir)?[0]))
+}
+
 /// SHA-256 of the certificate, written the way browsers show it.
 pub fn fingerprint(dir: &Path) -> Result<String, String> {
     let chain = read_chain(dir)?;

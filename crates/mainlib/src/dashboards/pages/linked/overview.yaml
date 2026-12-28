@@ -1,0 +1,100 @@
+# The dashboard you start with once another server is linked: this one on the left, that one on the
+# right. The side of a server that is offline is left out until it answers again.
+# Change it here or with Edit on the page: both change this file, and your comments stay.
+# Tiles for things a server does not have are left out. "linked" is the first linked server.
+version: 1
+name: Overview
+
+layout:
+  columns:
+    - size: 50
+      rows:
+        - size: 6
+          type: server-name
+        - size: 18
+          columns:
+            - type: stat
+              title: Processor
+              metric: cpu
+              on_click: zoom
+            - type: stat
+              title: Memory
+              metric: memp
+              on_click: zoom
+            - type: stat
+              title: Storage
+              metric: disk
+              on_click: zoom
+        - size: 27
+          tabs:
+            - type: chart
+              title: Load
+              metrics: [cpu, memp, temp]
+              history: 15 min
+            - type: chart
+              title: Network
+              metrics: [rx, tx]
+              history: 15 min
+        - size: 49
+          columns:
+            - size: 54
+              tabs:
+                - type: launcher
+                - type: containers
+                - type: logs
+                  title: Logs
+                  source: selected
+                - type: terminal
+            - size: 46
+              tabs:
+                - type: system
+                - type: alerts
+
+    - size: 50
+      rows:
+        - size: 6
+          type: server-name
+          server: linked
+        - size: 18
+          columns:
+            - type: stat
+              title: Processor
+              metric: cpu
+              on_click: zoom
+              server: linked
+            - type: stat
+              title: Memory
+              metric: memp
+              on_click: zoom
+              server: linked
+            - type: stat
+              title: Storage
+              metric: disk
+              on_click: zoom
+              server: linked
+        - size: 27
+          tabs:
+            - type: chart
+              title: Load
+              metrics: [cpu, memp, temp]
+              history: 15 min
+              server: linked
+            - type: chart
+              title: Network
+              metrics: [rx, tx]
+              history: 15 min
+              server: linked
+        - size: 49
+          columns:
+            - size: 54
+              tabs:
+                - type: launcher
+                  server: linked
+                - type: containers
+                  server: linked
+            - size: 46
+              tabs:
+                - type: system
+                  server: linked
+                - type: drives
+                  server: linked

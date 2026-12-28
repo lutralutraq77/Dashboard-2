@@ -1,6 +1,6 @@
 // Metrics over time. Settings: metrics, history, min, max.
 
-import { api } from "../../api.js";
+import { look } from "../../api.js";
 import { cursor } from "../../cursor.js";
 import { h, setText } from "../../dom.js";
 import { clock, dayOf, join, metric, moment } from "../../format.js";
@@ -89,7 +89,7 @@ export default {
       try {
         const answers = await Promise.all(
           names.map((name) =>
-            api("GET", `metrics?name=${name}&from=${Math.floor(from)}&to=${Math.ceil(to)}`),
+            look(feed, `metrics?name=${name}&from=${Math.floor(from)}&to=${Math.ceil(to)}`),
           ),
         );
         if (stopped || wanted !== length) return;

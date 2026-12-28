@@ -7,6 +7,7 @@ import { noRoom } from "./grid.js";
 import * as L from "./layout.js";
 import { pluginTiles } from "./plugins.js";
 import { closePanel } from "./panel.js";
+import { serverOf } from "./servers.js";
 import { METRICS } from "./settings.js";
 import { listOf, SHOWN, timersOf } from "./things.js";
 import { titleOf } from "./tiles/frame.js";
@@ -318,13 +319,24 @@ export function startEditor(dashboard, ctx) {
           body.append(box.el);
           me.refresh();
         } else {
-          const form = tileForm({ ...about, feed: ctx.feed, dashboards: ctx.dashboards }, () => L.settingsOf(L.find(now.layout, id)), set);
+          const form = tileForm({ ...about, feed: ctx.feed, own: ctx.host, beside: (server) => beside(id, server), dashboards: ctx.dashboards }, () => L.settingsOf(L.find(now.layout, id)), set);
           me.refresh = form.refresh;
           body.append(form.el);
         }
       }
       draw();
     });
+  }
+
+  /** The same tile again beside it, for another server. `server` is undefined for this one. */
+  function beside(id, server) {
+    const twin = L.copy(L.find(now.layout, id));
+    if (server) twin.server = server;
+    else delete twin.server;
+    const put = (where) => (layout) => L.add(layout, structuredClone(twin), L.placeOf(layout, id).id, where);
+    const side = server ? "right" : "left";
+    const where = grid.fits(L.tidy(put(side)(structuredClone(now.layout)))) ? side : "below";
+    if (change(put(where))) settings(twin.id);
   }
 
   /** Moving, copying and removing, for people without a mouse. */
@@ -390,6 +402,8 @@ export function startEditor(dashboard, ctx) {
       if (type) addTile(type);
     },
     settings: (id) => L.find(now.layout, id) && settings(id),
+    /** Puts a part to the right of everything, half as wide as the page. */
+    beside: (part) => change((layout) => (layout ? { id: L.newId(), columns: [{ ...layout, size: 50 }, { ...L.copy(part), size: 50 }] } : L.copy(part))),
     escape: () => (panel ? (close(true), true) : false),
     /** The file has another version now. */
     changedElsewhere(other) {
@@ -435,10 +449,10 @@ function fresh(type) {
   return tile;
 }
 
-const WORDS = { title: "Title", metric: "Reading", metrics: "Readings", history: "Length of history", unit: "Shown as", min: "Start of the scale", max: "End of the scale", on_click: "A click on it", warning: "Warning from", critical: "Critical from", source: "Log", script: "Script", every: "Run every, in seconds", show: "Show", container: "Inside the container", address: "Tile name, used in its address", style: "Style", updated_by: "Updated by", url: "URL" };
+const WORDS = { title: "Title", metric: "Reading", metrics: "Readings", history: "Length of history", unit: "Shown as", min: "Start of the scale", max: "End of the scale", on_click: "A click on it", warning: "Warning from", critical: "Critical from", source: "Log", server: "Server", script: "Script", every: "Run every, in seconds", show: "Show", container: "Inside the container", address: "Tile name, used in its address", style: "Style", updated_by: "Updated by", url: "URL" };
 
 /** The settings of one tile as a form, made from what the server accepts. */
-function tileForm({ tiles, common, metrics, history: lengths, units, styles, actions, script: usualScript, dashboards, feed }, get, set) {
+function tileForm({ tiles, common, metrics, history: lengths, units, styles, actions, script: usualScript, dashboards, feed, own, beside }, get, set) {
   const el = h("div", { class: "fields" });
   let drawn = "";
 
@@ -579,6 +593,18 @@ function tileForm({ tiles, common, metrics, history: lengths, units, styles, act
       const input = logChoice(feed, value);
       input.addEventListener("change", () => put(name, input.value));
       return field(name, input);
+    },
+    server(name, value) {
+      const { servers } = feed;
+      if (!servers.length && !value) return "";
+      const far = serverOf({ server: value }, servers);
+      const all = [["", `${own}, this server`], ...servers.map((one) => [one.name, `${one.name}, view only`])];
+      if (value === "linked") all.push([value, servers.length ? `The first linked server, ${far}` : "The first linked server"]);
+      else if (value && !servers.some((one) => one.name === value)) all.push([value, `${value}, not linked`]);
+      const input = h("select", {}, all.map(([one, words]) => h("option", { value: one, selected: one === (value ?? "") }, words)));
+      input.addEventListener("change", () => (put(name, input.value || undefined), draw()));
+      const other = value ? undefined : servers[0]?.name;
+      return h("div", {}, field(name, input), (value || other) && h("button", { class: "button", type: "button", onclick: () => beside(other) }, `Add the same tile for ${other ?? own}`));
     },
     container(name, value) {
       const names = listOf(feed, "container").map((one) => one.name);

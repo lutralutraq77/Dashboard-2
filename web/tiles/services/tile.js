@@ -8,6 +8,7 @@ import { inOrder, listOf, wordOf } from "../../things.js";
 /** Whether it starts with the server. The switch moves when the server says that it changed. */
 function bootSwitch(page, { name, boot }) {
   const on = boot.startsWith("enabled");
+  if (page.looksOnly) return h("span", { class: "muted" }, on ? "yes" : "no");
   const able = boot === "enabled" || boot === "disabled";
   const flip = (event) => {
     event.preventDefault();

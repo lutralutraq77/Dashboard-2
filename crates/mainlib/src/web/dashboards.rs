@@ -123,10 +123,16 @@ pub async fn ask(app: &App, uid: u32, request: Request) -> Answer {
     Ok(Json(answer))
 }
 
+/// Asks for the dashboards, those for two servers if there are two.
+pub fn list_request(app: &App) -> Request {
+    let linked = Some(!app.links.all().is_empty());
+    Request::List { linked }
+}
+
 /// Dashboards, themes and choices together, so the page needs one request.
 async fn list(app: Arc<App>, headers: HeaderMap) -> Answer {
     let (_, session) = app.session(&headers, false)?;
-    let answer = ask(&app, session.uid, Request::List {}).await;
+    let answer = ask(&app, session.uid, list_request(&app)).await;
     answer.map_err(|mut error| {
         // Without the files there is still something to show.
         error.body["overview"] = Kind::Dashboards.check(OVERVIEW).unwrap_or_default();

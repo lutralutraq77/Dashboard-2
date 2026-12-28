@@ -9,6 +9,9 @@ pub const HELPER_DATA_DIR: &str = "/var/lib/mainlib-helper";
 pub const SERVICES_FILE: &str = "/etc/mainlib/services.yaml";
 pub const AGENTS_FILE: &str = "/etc/mainlib/agents.yaml";
 pub const AGENT_KEYS: &str = "/etc/mainlib/agent-keys";
+/// The servers that this one shows, with the key of each, and the servers that may look here.
+pub const SERVERS_FILE: &str = "/etc/mainlib/servers.yaml";
+pub const SHARED_FILE: &str = "/etc/mainlib/shared.yaml";
 /// Where the command line tool reaches the web service.
 pub const COMMAND_SOCKET: &str = "/run/mainlib/commands.sock";
 pub const WATCH_SOCKET: &str = "/run/mainlib-watch.sock";
@@ -207,6 +210,21 @@ pub const MOST_EVENTS: usize = 300;
 pub const LOG_KEPT_MS: u64 = 365 * 24 * 3_600_000;
 pub const STORE_TIMEOUT: Duration = Duration::from_secs(5);
 pub const STORE_RETRY_MS: u64 = 30_000;
+
+/// Linked servers: how many there can be, how long one may take to connect and to answer, and how
+/// long it may be silent before it counts as offline. It sends a reading every two seconds.
+pub const MOST_SERVERS: usize = 8;
+pub const LINK_CONNECT_TIME: Duration = Duration::from_secs(5);
+pub const LINK_NOTES_TIME: Duration = Duration::from_secs(60);
+pub const LINK_ANSWER_TIME: Duration = Duration::from_secs(20);
+pub const LINK_SILENCE: Duration = Duration::from_secs(8);
+/// Longest wait between tries to reach a server that is offline.
+pub const LINK_RETRY: Duration = Duration::from_secs(8);
+/// The largest event and the largest answer of a linked server.
+pub const MAX_LINK_EVENT: usize = 16 * 1024 * 1024;
+pub const MAX_LINK_ANSWER: usize = 8 * 1024 * 1024;
+/// Requests of pages to linked servers at the same time.
+pub const LINK_REQUESTS: usize = 16;
 
 /// Settings of each plugin, its files, and the sockets of its program.
 pub const PLUGIN_SETTINGS: &str = "/etc/mainlib/plugins";

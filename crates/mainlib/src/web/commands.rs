@@ -5,6 +5,7 @@
 pub use boards::undo_button;
 
 mod boards;
+mod far;
 mod look;
 mod server;
 
@@ -47,14 +48,15 @@ const fn command(usage: &'static str, about: &'static str, touches: Touches) -> 
 }
 
 #[rustfmt::skip]
-const COMMANDS: [Command; 33] = [
+const COMMANDS: [Command; 36] = [
     command("help [COMMAND]", "What can be said here", Nothing),
-    command("state", "How the server is now: readings, problems, who you are", Nothing),
-    command("list KIND", "All containers, services, timers, pools, drives, filesystems, processes, shares, vms, gpus, updates, or your services with launcher", Nothing),
-    command("get KIND NAME", "Everything about one thing, and what can be done to it", Nothing),
+    command("state [server=NAME]", "How the server is now: readings, problems, who you are", Nothing),
+    command("list KIND [server=NAME]", "All containers, services, timers, pools, drives, filesystems, processes, shares, vms, gpus, updates, or your services with launcher", Nothing),
+    command("get KIND NAME [server=NAME]", "Everything about one thing, and what can be done to it", Nothing),
     command("logs KIND NAME [lines=100]", "The last lines of a log. KIND alone can be all or kernel", Nothing),
-    command("history METRIC [hours=1]", "One reading over time, up to 720 hours", Nothing),
+    command("history METRIC [hours=1] [server=NAME]", "One reading over time, up to 720 hours", Nothing),
     command("actions [KIND NAME]", "What can be done to the server, or to one thing now", Nothing),
+    command("servers", "This server and the linked ones, and whether each answers. Those can only be looked at, with server=NAME", Nothing),
     command("audit [lines=50]", "Who did what, newest first", Nothing),
     command("alerts", "What needs attention now, and the rules for it", Nothing),
     command("live [ADDRESS]", "Live tiles, or what one of them has now, such as the answer to a question", Nothing),
@@ -75,6 +77,8 @@ const COMMANDS: [Command; 33] = [
     command("move-tab DASHBOARD PLACE", "Move a tab. 1 is the first place", Dashboards),
     command("theme [THEME]", "Use one of your themes, or the usual look without a name", Dashboards),
     command("undo ID", "Take back a change that an agent made", Dashboards),
+    command("show DASHBOARD SERVER", "Show only one server on a dashboard: this, or the name of a linked one. all shows every one", Dashboards),
+    command("swap-servers DASHBOARD", "Let two servers that are side by side on a dashboard change places", Dashboards),
     command("push ADDRESS [style=table] [replace=yes]", "Send an update to a live tile, as JSON on the lines after. A style makes one that is not there", Dashboards),
     command("forget ADDRESS", "Throw away what a live tile has, and its token", Dashboards),
     command("acknowledge KEY", "Mark an alert as seen, by its key in alerts. The person is told", Person),
@@ -271,6 +275,10 @@ pub async fn answer(app: &Arc<App>, caller: &Caller, text: &str, look: bool) -> 
     }
     let mut answer = match &*line.name {
         "help" => help(&line),
+        "servers" => Ok(far::servers(app)),
+        "state" | "list" | "get" | "history" if line.setting("server").is_some() => {
+            far::answer(app, &line).await
+        }
         "state" => look::state(app, caller),
         "list" => look::list(app, &line),
         "get" => look::get(app, caller, &line).await,
