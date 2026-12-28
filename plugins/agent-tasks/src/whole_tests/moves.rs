@@ -492,10 +492,10 @@ fn parts_arrive_in_order_and_only_so_many() {
 fn a_folder_says_whether_an_agent_fits_there() {
     let (main, nas) = two();
     let roots = crate::git::roots(&main.project);
-    let fit = |place: &Place, folder: &Path, model: &str| {
+    let asked = |place: &Place, folder: &Path, model: &str| {
         place.ok(json!({ "get": "move-fit", "folder": folder, "roots": roots, "model": model }))
     };
-    let good = fit(&nas, &nas.project, "claude-opus-5-6");
+    let good = asked(&nas, &nas.project, "claude-opus-5-6");
     assert_eq!(
         (&good["same"], &good["base"]),
         (&json!(true), &json!("main"))
@@ -505,7 +505,7 @@ fn a_folder_says_whether_an_agent_fits_there() {
         (&good["model_problem"], &good["full"]),
         (&json!(null), &json!(false))
     );
-    let bad = fit(&nas, &nas.bin, "local:qwen");
+    let bad = asked(&nas, &nas.bin, "local:qwen");
     assert_eq!((&bad["same"], &bad["base"]), (&json!(false), &json!(null)));
     assert_eq!(bad["have"], json!([]));
     assert_eq!(
@@ -523,7 +523,7 @@ fn a_folder_says_whether_an_agent_fits_there() {
         ..one.clone()
     });
     nas.office.settle_in(many.collect());
-    assert_eq!(fit(&nas, &nas.project, "")["full"], true);
+    assert_eq!(asked(&nas, &nas.project, "")["full"], true);
     assert!(
         nas.land(&journey, size)["error"]
             .as_str()
@@ -561,7 +561,7 @@ fn another_server_may_only_do_what_is_on_the_list() {
         let words = "That can only be done on that server itself.";
         assert_eq!(answer["error"], words, "{what}");
     }
-    let command = json!({ "command": "key key=sk-ant-x" });
+    let command = json!({ "command": "key key=x" });
     assert_eq!(here(command)["ok"], false);
 
     // Limits only go down
