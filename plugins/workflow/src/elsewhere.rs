@@ -210,8 +210,7 @@ impl Engine {
                     let since = *away_since.get_or_insert_with(now);
                     self.is_away(run.id, id, attempt, Some(since));
                     if limit.is_some_and(|limit| now() > since + limit) {
-                        let may_have = taken || start.card.needs_yes();
-                        let is = match may_have {
+                        let is = match start.card.needs_yes() {
                             true => Given::Unknown,
                             false => Given::Failed,
                         };
@@ -724,6 +723,10 @@ mod tests {
         });
         assert!(two.answers(run, "allow").is_err());
         assert_eq!(two.there.done.lock().unwrap().len(), 1);
+        // And main no longer asks how it is
+        two.wire.asked.lock().unwrap().clear();
+        std::thread::sleep(4 * LOOK.0);
+        assert_eq!(*two.wire.asked.lock().unwrap(), Vec::<Value>::new());
     }
 
     #[test]
@@ -746,6 +749,10 @@ mod tests {
         let nas = plugin(&two.homes[1], &Arc::default(), Arc::new(Alone));
         *two.wire.nas.lock().unwrap() = Arc::new(nas);
         until("the question", || two.state(run, "a") == StepState::Unknown);
+        until("the end of the question there", || {
+            let asked = two.wire.asked.lock().unwrap();
+            asked.iter().any(|request| request["do"] == "step_stop")
+        });
         two.there.held.store(false, Ordering::SeqCst);
         let engine = &two.main.engine;
         engine.answer(run, "a", Says::ItWorked, "alex").unwrap();
@@ -806,31 +813,49 @@ mod tests {
         let run = two.start(&[limited]);
         two.wait(run, RunState::NeedsYou);
         two.wire.away.store(true, Ordering::SeqCst);
+        until("nas to be missed", || {
+            !two.main.engine.away(&two.run(run)).is_empty()
+        });
+        std::thread::sleep(Duration::from_millis(20));
+        assert_ne!(two.state(run, "a"), StepState::Unknown, "not yet");
         until("the question", || two.state(run, "a") == StepState::Unknown);
         two.wire.away.store(false, Ordering::SeqCst);
         until("the end there", || {
             let asked = two.wire.asked.lock().unwrap();
             asked.iter().any(|request| request["do"] == "step_stop")
         });
+        // One that only looks did no harm, so nobody is asked
+        two.wire.away.store(true, Ordering::SeqCst);
+        let engine = &two.main.engine;
+        engine.answer(run, "a", Says::Decline, "alex").unwrap();
+        let looks = "{id: a, type: logs, server: nas, runs_on: web, controls: [Time limit], \
+                     settings: {minutes: 1}}";
+        let run = two.start(&[looks]);
+        let run = two.wait(run, RunState::Failed);
+        assert!(run.steps["a"].problem.contains("within the time limit"));
     }
 
     #[test]
     fn only_a_command_gets_what_came_before() {
-        let two = two();
         let first = "{id: f, type: logs, runs_on: db, to: a}";
-        for (step, input) in [
-            (LOOKS, ""),
-            (
-                "{id: a, type: command, server: nas, settings: {command: cat}}",
-                "logs db after []",
-            ),
-        ] {
-            two.wire.asked.lock().unwrap().clear();
-            let run = two.start(&[first, step]);
+        let command = "{id: a, type: command, server: nas, settings: {command: cat}}";
+        for (step, input) in [(LOOKS, ""), (command, "logs db after []")] {
+            // Each with servers of its own, or the end of the first would be among the second
+            let two = two();
+            two.start(&[first, step]);
             until("the step", || !two.wire.asked.lock().unwrap().is_empty());
             assert_eq!(two.wire.asked.lock().unwrap()[0]["input"], input);
-            let _ = two.main.engine.stop(run, "alex");
         }
+    }
+
+    #[test]
+    fn a_link_without_a_dashboard_knows_nothing_yet() {
+        let link = Link::default();
+        let servers: &dyn Servers = &link;
+        assert!(!servers.is_known() && Alone.is_known());
+        assert!(servers.list().is_empty());
+        let code = servers.ask("nas", json!({})).unwrap_err().code;
+        assert_eq!(code.as_deref(), Some("server_offline"));
     }
 
     #[test]
@@ -866,5 +891,14 @@ mod tests {
         );
         two.nas().engine.tick().unwrap();
         assert_eq!(two.state(run, "a"), StepState::AsksFirst);
+
+        // main is gone, and an hour goes by
+        two.wire.away.store(true, Ordering::SeqCst);
+        std::thread::sleep(Duration::from_millis(50));
+        let nas = &two.nas().engine;
+        nas.heard.lock().unwrap().insert(far.file.clone(), 0);
+        nas.tick().unwrap();
+        let given = nas.given_run(&far.file).unwrap().unwrap();
+        assert_eq!(given.state, RunState::Stopped);
     }
 }

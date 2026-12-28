@@ -36,7 +36,7 @@ pub struct Engine {
     /// How each container or service was when an alert last looked.
     seen: Mutex<HashMap<String, Health>>,
     /// When another server last asked about a step that it gave this one.
-    heard: Mutex<HashMap<String, u64>>,
+    pub(crate) heard: Mutex<HashMap<String, u64>>,
     /// Since when a linked server is away that a step here waits for, by the key of the step.
     away: Mutex<HashMap<String, u64>>,
     tell: Tell,
