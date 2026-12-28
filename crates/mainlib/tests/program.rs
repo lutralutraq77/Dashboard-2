@@ -262,3 +262,32 @@ fn dashboard_files_can_be_checked_by_hand() {
         assert!(schema.contains(&format!("\"title\": \"{title}\"")));
     }
 }
+
+#[test]
+fn linked_servers_are_listed_by_hand() {
+    let dir = Folder::new("server");
+    dir.settings("127.0.0.1:8443");
+    let shared = dir.0.join("shared.yaml");
+    let hash = "c".repeat(64);
+    fs::write(
+        &shared,
+        format!("version: 1\nshared: [{{name: box, user: alex, hash: {hash}}}]\n"),
+    )
+    .unwrap();
+    let (config, linked) = (dir.0.join("config.yaml"), dir.0.join("servers.yaml"));
+    let files = [&config, &linked, &shared].map(|file| file.to_str().unwrap());
+    let options = [
+        "server",
+        "--config",
+        files[0],
+        "--servers",
+        files[1],
+        "--shared",
+        files[2],
+        "list",
+    ];
+    let out = run(&dir.0, &options);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let said = text(&out.stdout);
+    assert!(said.contains("box may see what alex sees here"), "{said}");
+}

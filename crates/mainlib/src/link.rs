@@ -60,10 +60,10 @@ impl From<io::Error> for Problem {
             error.kind(),
             io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
         );
-        Self::Away(if late {
-            "it did not answer in time".into()
-        } else {
-            error.to_string()
+        Self::Away(match error.kind() {
+            _ if late => "it did not answer in time".into(),
+            io::ErrorKind::ConnectionRefused => "no dashboard is open at this address".into(),
+            _ => error.to_string(),
         })
     }
 }
@@ -375,6 +375,11 @@ mod tests {
     /// A server that reads one request and gives these bytes. The second value is what it reads,
     /// with everything that comes within a moment after its answer.
     fn answers_with(bytes: Vec<u8>) -> (Linked, thread::JoinHandle<Vec<u8>>) {
+        answers_slowly(vec![bytes])
+    }
+
+    /// The same with a tenth of a second after each piece.
+    fn answers_slowly(pieces: Vec<Vec<u8>>) -> (Linked, thread::JoinHandle<Vec<u8>>) {
         let dir = temp_dir();
         cert::make(&dir, vec!["nas".into()]).unwrap();
         let key = format!("mlv_{}{}", cert::print(&dir).unwrap(), "5".repeat(32));
@@ -400,8 +405,13 @@ mod tests {
                     _ => return heard,
                 }
             }
-            let _ = stream.write_all(&bytes);
-            let _ = stream.flush();
+            for (i, piece) in pieces.iter().enumerate() {
+                if i > 0 {
+                    thread::sleep(Duration::from_millis(100));
+                }
+                let _ = stream.write_all(piece);
+                let _ = stream.flush();
+            }
             while let Ok(read @ 1..) = stream.read(&mut piece) {
                 heard.extend_from_slice(&piece[..read]);
             }
@@ -474,6 +484,38 @@ mod tests {
         let problem = get(&server, "/api/link", Duration::from_millis(200)).unwrap_err();
         assert!(began.elapsed() < Duration::from_secs(2));
         assert_eq!(problem, Problem::Away("it did not answer in time".into()));
+
+        // Neither does one that always sends a little more.
+        let mut pieces = vec![b"HTTP/1.1 200 OK\r\ncontent-length: 90\r\n\r\n".to_vec()];
+        pieces.extend(vec![b" ".to_vec(); 30]);
+        let (server, _) = answers_slowly(pieces);
+        let began = Instant::now();
+        let problem = get(&server, "/api/link", Duration::from_millis(400)).unwrap_err();
+        assert!(began.elapsed() < Duration::from_secs(2));
+        assert_eq!(problem, Problem::Away("it did not answer in time".into()));
+    }
+
+    #[test]
+    fn an_answer_can_come_in_pieces_and_end_too_early() {
+        let pieces = ["HTTP/1.1 200 OK\r\nconte", "nt-length: 2\r\n\r\n[", "]"];
+        let (server, _) = answers_slowly(pieces.map(|piece| piece.into()).into());
+        assert_eq!(get(&server, "/api/link", SOON), Ok((200, json!([]))));
+        let (server, _) = answers_with(b"HTTP/1.1 200 OK\r\ncontent-length: 9\r\n\r\n{".into());
+        let problem = get(&server, "/api/link", SOON).unwrap_err();
+        assert_eq!(problem, Problem::Away("the connection ended".into()));
+    }
+
+    #[test]
+    fn a_closed_port_is_said_in_plain_words() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let server = Linked {
+            name: "nas".into(),
+            address: listener.local_addr().unwrap().to_string(),
+            key: format!("mlv_{}{}", "a".repeat(64), "b".repeat(32)),
+        };
+        drop(listener);
+        let words = "no dashboard is open at this address".to_string();
+        assert_eq!(about(&server), Err(Problem::Away(words)));
     }
 
     #[test]
