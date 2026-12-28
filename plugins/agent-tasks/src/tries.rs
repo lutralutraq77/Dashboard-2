@@ -23,7 +23,7 @@ const LETTERS: [char; 3] = ['A', 'B', 'C'];
 /// What a try may spend now: a fair part of what is left. `spent` is what all of them have cost,
 /// `held` what the runs of the others may still spend, and `without` how many others have
 /// nothing set aside now, so that something is left for them.
-fn part(limit: f64, spent: f64, held: f64, without: usize) -> f64 {
+pub fn part(limit: f64, spent: f64, held: f64, without: usize) -> f64 {
     (limit - spent - held) / (without + 1) as f64
 }
 
@@ -166,7 +166,7 @@ impl Office {
     /// aside until its run is over, so that all of them together stay within the limit.
     pub fn budget(&self, desk: &Desk, agent: &Agent) -> f64 {
         let Some(attempt) = &agent.attempt else {
-            return agent.limit - agent.cost;
+            return self.budget_beside_helper(desk);
         };
         // One at a time, or two tries would take the same money
         let _turn = self.till.lock().unwrap_or_else(|e| e.into_inner());
@@ -271,6 +271,9 @@ fn first(new: &New, way: &Way, title: &str, folder: &Path) -> Agent {
         limit: new.limit,
         minutes: new.minutes,
         role: way.role.clone(),
+        helper: new.helper.clone(),
+        leads: new.leads.clone(),
+        helper_news: new.news.clone(),
         queue: vec![Queued {
             id: new_id('m'),
             text: task,
@@ -278,6 +281,10 @@ fn first(new: &New, way: &Way, title: &str, folder: &Path) -> Agent {
             answer: false,
             auto: false,
             same: false,
+            by: new
+                .leads
+                .as_ref()
+                .map_or(String::new(), |l| l.server.clone()),
         }],
         ..blank(new_id('a'), way.with.clone(), now())
     }

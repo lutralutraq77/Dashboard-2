@@ -76,6 +76,9 @@ pub struct Step {
     pub start: Option<String>,
     pub end: Option<String>,
     pub files: Vec<FileChange>,
+    /// The server where the helper does it, see `Helper`.
+    #[serde(default)]
+    pub on: String,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -134,6 +137,9 @@ pub struct Queued {
     /// Goes on with the job before it, or sends that again, so it is no new job of the person.
     #[serde(default)]
     pub same: bool,
+    /// The server that it came from, if another agent sent it and not a person.
+    #[serde(default)]
+    pub by: String,
 }
 
 /// The role an agent started with. A copy, so a change of the role later changes no agent.
@@ -164,6 +170,70 @@ pub struct Moving {
     pub server: String,
     /// This is the copy that arrived, not the one that leaves.
     pub arrived: bool,
+}
+
+/// The agent on another server that works for this one. This one leads: it says what the helper
+/// does, and gets the answer. See `helpers.rs`.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct Helper {
+    /// The random name that both servers know the two of them by.
+    pub key: String,
+    pub server: String,
+    pub folder: String,
+    pub own_copy: bool,
+    pub with: Choice,
+    /// It was started there.
+    pub started: bool,
+    /// What it was asked for, until the answer is here.
+    pub job: Option<Job>,
+    /// How often it was asked since the last message of a person.
+    pub asked: u32,
+    /// What it may spend altogether, and what it has spent.
+    pub limit: f64,
+    pub cost: f64,
+    /// A person took it away, and its server has not heard that yet.
+    pub ending: bool,
+    /// Its server does not answer.
+    pub away: bool,
+    /// How it was there the last time.
+    pub seen: Option<Seen>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct Job {
+    /// The same name again is the same job, so it is never done twice.
+    pub name: String,
+    pub text: String,
+    pub step: Option<String>,
+    /// Its server has it.
+    pub sent: bool,
+}
+
+/// What the page shows of a helper.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(default)]
+pub struct Seen {
+    /// Its id there.
+    pub id: String,
+    pub status: String,
+    pub doing: String,
+    /// It waits for an answer of a person.
+    pub asks: bool,
+    pub branch: String,
+    pub files: Vec<FileChange>,
+}
+
+/// On a helper: the agent that it works for.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct Lead {
+    pub key: String,
+    pub server: String,
+    pub title: String,
+    /// The last thing it was asked for.
+    pub job: String,
+    /// A person took that out of the queue.
+    #[serde(default)]
+    pub dropped: bool,
 }
 
 /// What it may do without asking. Without an input, every use of the tool.
@@ -293,6 +363,16 @@ pub struct Agent {
     /// rules. They stay off until a person trusts the folder again.
     #[serde(default)]
     pub foreign: bool,
+    #[serde(default)]
+    pub helper: Option<Helper>,
+    #[serde(default)]
+    pub leads: Option<Lead>,
+    /// What helpers have cost that it does not have any more.
+    #[serde(default)]
+    pub helped: f64,
+    /// What it hears about its helper, or about its lead, with its next message.
+    #[serde(default)]
+    pub helper_news: String,
 }
 
 /// One line, not too long.
@@ -352,6 +432,7 @@ impl Agent {
             start: None,
             end: None,
             files: Vec::new(),
+            on: String::new(),
         }
     }
 
@@ -362,7 +443,11 @@ impl Agent {
         if new.is_empty() {
             return Err("give at least one step with a title".into());
         }
-        let stays = |s: &Step| s.status != StepStatus::Queued || s.by == From::Person;
+        let job = self.helper.as_ref().and_then(|h| h.job.as_ref());
+        let given = job.and_then(|j| j.step.clone());
+        let stays = |s: &Step| {
+            s.status != StepStatus::Queued || s.by == From::Person || Some(&s.id) == given.as_ref()
+        };
         if self.steps.iter().filter(|s| stays(s)).count() + new.len() > MOST_STEPS {
             return Err(format!("a plan has at most {MOST_STEPS} steps"));
         }
@@ -509,6 +594,9 @@ impl Agent {
         if !self.moved.is_empty() {
             text = format!("{}\n\n{text}", self.moved);
         }
+        if !self.helper_news.is_empty() {
+            text = format!("{}\n\n{text}", self.helper_news);
+        }
         match self.pin_in_words() {
             Some(words) => format!("{text}\n\n{words}"),
             None => text,
@@ -547,12 +635,47 @@ impl Agent {
         let open = |s: &Step| matches!(s.status, StepStatus::Queued | StepStatus::Running);
         self.status = if !self.asks.is_empty() {
             Status::Blocked
-        } else if self.steps.iter().any(open) {
+        } else if self.steps.iter().any(open) || self.waits_for_helper() {
             Status::Ready
         } else {
             Status::Done
         };
         self.doing.clear();
+    }
+
+    /// It hears this with its next message, after what it has not heard yet.
+    pub fn tell(&mut self, news: &str) {
+        if !self.helper_news.is_empty() {
+            self.helper_news.push_str("\n\n");
+        }
+        self.helper_news.push_str(news);
+    }
+
+    /// Takes messages out of the queue. Gives how many.
+    pub fn unqueue(&mut self, which: impl Fn(&Queued) -> bool) -> usize {
+        let before = self.queue.len();
+        if let Some(lead) = &mut self.leads {
+            lead.dropped |= self.queue.iter().any(|m| which(m) && !m.by.is_empty());
+        }
+        self.queue.retain(|m| !which(m));
+        before - self.queue.len()
+    }
+
+    /// Whether something is still to come from its helper.
+    pub fn waits_for_helper(&self) -> bool {
+        self.helper.as_ref().is_some_and(|h| h.job.is_some())
+    }
+
+    /// Whether its helper cannot go on without a person.
+    pub fn helper_needs_you(&self) -> bool {
+        let helper = self.helper.as_ref().filter(|h| !h.away);
+        let seen = helper.and_then(|h| h.seen.as_ref());
+        seen.is_some_and(|s| s.asks || s.status == "paused")
+    }
+
+    /// What it has cost with its helpers.
+    pub fn spent(&self) -> f64 {
+        self.cost + self.helped + self.helper.as_ref().map_or(0.0, |h| h.cost)
     }
 
     /// Whether the agent may do this without asking. A grant for once is used up.
@@ -616,6 +739,7 @@ impl Agent {
                 answer: true,
                 auto: false,
                 same: true,
+                by: String::new(),
             },
         );
         true
@@ -635,6 +759,7 @@ impl Agent {
                 answer: false,
                 auto: false,
                 same: true,
+                by: String::new(),
             });
         }
         self.settle();
@@ -730,6 +855,10 @@ pub mod tests {
             moving: None,
             moved: String::new(),
             foreign: false,
+            helper: None,
+            leads: None,
+            helped: 0.0,
+            helper_news: String::new(),
         }
     }
 
@@ -752,7 +881,44 @@ pub mod tests {
             answer: false,
             auto: false,
             same: false,
+            by: String::new(),
         }
+    }
+
+    #[test]
+    fn news_for_an_agent_are_kept_apart() {
+        let mut agent = agent();
+        agent.tell("One");
+        assert_eq!(agent.helper_news, "One");
+        agent.tell("Two");
+        assert_eq!(agent.helper_news, "One\n\nTwo");
+    }
+
+    #[test]
+    fn only_work_of_the_lead_is_missed_there_when_it_is_taken_out() {
+        let mut agent = agent();
+        agent.leads = Some(Lead {
+            key: "k".into(),
+            server: "main".into(),
+            title: "Big".into(),
+            job: "j1".into(),
+            dropped: false,
+        });
+        for (id, by) in [("m1", ""), ("m2", "main"), ("m3", "")] {
+            agent.queue.push(Queued {
+                id: id.into(),
+                text: "Next".into(),
+                with: agent.with.clone(),
+                answer: false,
+                auto: false,
+                same: false,
+                by: by.into(),
+            });
+        }
+        assert_eq!(agent.unqueue(|m| m.id == "m1"), 1);
+        assert!(!agent.leads.as_ref().unwrap().dropped);
+        assert_eq!(agent.unqueue(|m| m.id != "m1"), 2);
+        assert!(agent.leads.as_ref().unwrap().dropped);
     }
 
     #[test]

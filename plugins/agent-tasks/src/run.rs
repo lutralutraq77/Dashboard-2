@@ -102,9 +102,14 @@ impl Office {
             self.changed(&mut state);
             return Ok(None);
         }
-        state.agent.due |= !next.auto && !next.same;
+        let is_new = !next.auto && !next.same && next.by.is_empty();
+        state.agent.due |= is_new;
+        if let Some(helper) = state.agent.helper.as_mut().filter(|_| is_new) {
+            helper.asked = 0;
+        }
         let mut sent = message(From::Person, &next.text);
         sent.auto = next.auto;
+        sent.by = next.by.clone();
         self.say(&state.agent, &sent);
         let mut answer = message(From::Agent, "");
         answer.parts.clear();
@@ -157,6 +162,11 @@ impl Office {
             &self.files.socket().to_string_lossy(),
             &agent.id,
             &token,
+            agent
+                .helper
+                .as_ref()
+                .filter(|h| !h.ending)
+                .map(|h| h.server.as_str()),
         );
         crate::files::write(&config, &text.to_string()).map_err(|e| e.to_string())?;
         let mut command = self.claude(&next.with, &config)?;
@@ -191,6 +201,10 @@ impl Office {
         }
         state.agent.begun = true;
         state.agent.moved.clear();
+        // What came while it was being started is for the next message
+        if state.agent.helper_news == agent.helper_news {
+            state.agent.helper_news.clear();
+        }
         self.changed(&mut state);
         Ok(Some(child))
     }
@@ -498,17 +512,27 @@ impl Office {
         if !message.parts.is_empty() {
             self.say(agent, message);
         }
-        let leftover = (agent.status == Status::Done)
-            .then(|| agent.branch.clone())
-            .flatten();
-        let title = agent.title.clone();
         self.changed(&mut state);
         drop(state);
         if let Some(name) = next.with.model.strip_prefix(local::PREFIX) {
             let (office, name) = (self.clone(), name.to_string());
             thread::spawn(move || office.learn_memory(&name));
         }
-        if let Some(branch) = leftover {
+        self.complete(desk, next.auto);
+        desk.news.notify_all();
+    }
+
+    /// What is left to do when an agent has come to its end.
+    pub fn complete(&self, desk: &Desk, auto: bool) {
+        let (branch, title) = {
+            let agent = &desk.lock().agent;
+            let is_done = agent.status == Status::Done;
+            (
+                agent.branch.clone().filter(|_| is_done),
+                agent.title.clone(),
+            )
+        };
+        if let Some(branch) = branch {
             // What was changed outside a step belongs to the branch too
             if let Err(error) = git::commit(Path::new(&branch.tree), &title, "") {
                 eprintln!("could not commit: {error}");
@@ -516,8 +540,7 @@ impl Office {
             self.look(desk);
             self.changed(&mut desk.lock());
         }
-        self.press_buttons(desk, next);
-        desk.news.notify_all();
+        self.press_buttons(desk, auto);
     }
 
     /// Answers the tools of the runs, on a socket that only this person can open.
@@ -671,6 +694,7 @@ impl Office {
                 self.changed(&mut state);
                 "Shown.".to_string()
             }
+            "ask_helper" => self.ask_helper(desk, &text("text"), &text("step"))?,
             _ => return Err(format!("there is no tool {tool}")),
         };
         Ok(answer)
@@ -865,6 +889,7 @@ impl Office {
                 answer: true,
                 auto: false,
                 same: true,
+                by: String::new(),
             };
             state.agent.queue.insert(0, next);
             if state.live.is_none() {
@@ -906,6 +931,7 @@ fn retell(messages: &[Message], most: usize) -> String {
         // One that only used tools has no text
         let Some(cut) = cut else { continue };
         let who = match message.from {
+            From::Person if !message.by.is_empty() => "The other agent",
             From::Person => "Person",
             From::Agent => "You",
         };
@@ -944,6 +970,11 @@ fn starts_again(agent: &Agent, fit: &Fit, gone: bool) -> Option<&'static str> {
 
 fn limit_words(agent: &Agent) -> String {
     let limit = agent.limit;
+    if agent.helper.is_some() {
+        return format!(
+            "It has used its part of the ${limit:.2} that it may spend together with its helper. Continue gives it a part of what is left, or raise the limit under More."
+        );
+    }
     if agent.attempt.is_some() {
         return format!(
             "It has used its part of the ${limit:.2} that the tries may spend together. Continue gives it a part of what is left, or raise the limit under More."

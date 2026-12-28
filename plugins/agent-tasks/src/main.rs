@@ -7,6 +7,8 @@ mod claude;
 mod commands;
 mod files;
 mod git;
+mod helpers;
+mod helping;
 mod link;
 mod lists;
 mod local;
@@ -70,5 +72,6 @@ fn serve() -> Result<(), String> {
     office.answer_tools()?;
     office.look_after_program();
     office.revive();
+    office.look_after_helpers();
     plugin_kit::run(Arc::new(api::Api(office)))
 }

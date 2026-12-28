@@ -15,9 +15,9 @@ use crate::{
 };
 
 impl Office {
-    /// After a run. A message goes out once for each job of the person, and only if files
+    /// After a run, `auto` if a button started it. A message goes out once for each job of the person, and only if files
     /// changed since the last time. What it leads to never sends another one.
-    pub fn press_buttons(&self, desk: &Desk, last: &Queued) {
+    pub fn press_buttons(&self, desk: &Desk, auto: bool) {
         let branch = desk.lock().agent.branch.clone();
         let holds = |rev: &str| {
             let tree = branch.as_ref().map(|b| b.tree.clone())?;
@@ -35,7 +35,7 @@ impl Office {
             Some(sign) => agent.signed != *sign,
             None => agent.touched,
         };
-        let job = agent.due && changed && !last.auto;
+        let job = agent.due && changed && !auto;
         if job && !agent.queue.is_empty() {
             // It is not finished: more waits
             return;
@@ -54,7 +54,7 @@ impl Office {
         let with = state.agent.with.clone();
         let free = with.model.starts_with(local::PREFIX);
         for button in buttons.iter().filter(|b| b.auto && !b.text.is_empty()) {
-            if !free && state.agent.cost >= state.agent.limit {
+            if !free && state.agent.spent() >= state.agent.limit {
                 let words = format!("Not sent, the spending limit is reached: {}", button.name);
                 self.log(&mut state.agent, Level::Warn, &words);
                 continue;
@@ -66,6 +66,7 @@ impl Office {
                 answer: false,
                 auto: true,
                 same: false,
+                by: String::new(),
             });
             let words = format!("Sent by itself: {}", button.name);
             self.log(&mut state.agent, Level::Info, &words);

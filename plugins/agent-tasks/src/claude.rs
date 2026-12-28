@@ -129,7 +129,7 @@ pub fn args(run: &Run) -> Vec<String> {
     add("--mcp-config", &run.tools.to_string_lossy());
     add(
         "--allowedTools",
-        &["plan", "progress", "step_done", "finish"]
+        &["plan", "progress", "step_done", "finish", "ask_helper"]
             .map(|t| format!("{TOOLS}{t}"))
             .join(","),
     );

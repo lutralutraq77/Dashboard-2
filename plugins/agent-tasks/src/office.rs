@@ -17,12 +17,15 @@ use crate::{
     claude,
     files::{Chat, Files, Message, Part, PartKind, new_id, new_session, now},
     git::{self, Merged},
+    helpers::Courier,
     lists::{self, Button, Role},
     local::{self, Local},
     memory,
     models::Known,
     once::Answered,
-    record::{Agent, Choice, FileChange, From, Level, Queued, RoleCopy, Status, StepStatus},
+    record::{
+        Agent, Choice, FileChange, From, Helper, Lead, Level, Queued, RoleCopy, Status, StepStatus,
+    },
     settings::{EFFORTS, HIGHEST_LIMIT, MOST_MINUTES, MOST_TRIES, WAITS},
     update,
 };
@@ -119,6 +122,10 @@ pub struct Office {
     pub arriving: Mutex<()>,
     /// Held while several tries of one task divide their money.
     pub till: Mutex<()>,
+    /// The way to other servers, for helpers.
+    pub courier: Courier,
+    /// Held while a request of another server's agent is taken.
+    pub helping: Mutex<()>,
 }
 
 /// What a person fills in for a new agent.
@@ -131,6 +138,11 @@ pub struct New {
     pub ways: Vec<Way>,
     pub limit: f64,
     pub minutes: u32,
+    /// A helper on another server, or the agent there that it helps, and what it is told about
+    /// that.
+    pub helper: Option<Helper>,
+    pub leads: Option<Lead>,
+    pub news: String,
 }
 
 pub struct Way {
@@ -167,7 +179,6 @@ impl Office {
             answered: Answered::open(&files),
             changing: RwLock::default(),
             arriving: Mutex::default(),
-            files,
             events: Events::default(),
             path,
             program,
@@ -176,6 +187,9 @@ impl Office {
             updating: AtomicBool::default(),
             learning: Mutex::default(),
             till: Mutex::default(),
+            courier: Courier::open(&files),
+            files,
+            helping: Mutex::default(),
         })
     }
 
@@ -238,6 +252,7 @@ impl Office {
         view["live"] = state.live.is_some().into();
         view["stopping"] = state.live.as_ref().is_some_and(|l| l.why.is_some()).into();
         view["memory"] = self.memory(&state.agent);
+        view["spent"] = state.agent.spent().into();
         view["trusted"] = self.trusts(&state.agent).into();
         view
     }
@@ -308,6 +323,7 @@ impl Office {
             "key": self.files.key().is_some(),
             "claude": self.program.is_some(),
             "install": claude::INSTALL,
+            "helpers": self.courier.servers(),
             "limit": crate::settings::LIMIT,
             "minutes": crate::settings::MINUTES,
         })
@@ -472,7 +488,7 @@ impl Office {
     /// Sends a message. Someone who writes to a paused agent wants it to work again, so then
     /// it goes first.
     pub fn send(self: &Arc<Self>, id: &str, text: &str, with: Option<Choice>) -> Done {
-        self.send_message(id, text, with, false)
+        self.send_message(id, text, with, false, "")
     }
 
     fn send_message(
@@ -481,6 +497,7 @@ impl Office {
         text: &str,
         with: Option<Choice>,
         same: bool,
+        by: &str,
     ) -> Done {
         if text.trim().is_empty() {
             return Err(no("The message is empty.").field("text"));
@@ -497,6 +514,7 @@ impl Office {
             answer: false,
             auto: false,
             same,
+            by: by.into(),
         };
         if matches!(state.agent.status, Status::Paused | Status::Failed) {
             state.agent.queue.insert(0, message);
@@ -542,11 +560,9 @@ impl Office {
     pub fn again(self: &Arc<Self>, id: &str) -> Done {
         let chat = self.desk(id)?.lock().agent.chat.clone();
         let messages = self.files.messages(&chat);
-        let last = messages.iter().rfind(|m| m.from == From::Person);
-        let text = last
-            .map(text_of)
-            .ok_or_else(|| no("There is no message to send again."))?;
-        self.send_message(id, &text, None, true)
+        let last = messages.iter().rfind(|m| m.from == From::Person && !m.note);
+        let last = last.ok_or_else(|| no("There is no message to send again."))?;
+        self.send_message(id, &text_of(last), None, true, &last.by)
     }
 
     pub fn set(&self, id: &str, change: impl FnOnce(&mut Agent) -> Result<(), String>) -> Done {
@@ -928,6 +944,8 @@ pub fn message(from: From, text: &str) -> Message {
         with: None,
         took: 0,
         auto: false,
+        by: String::new(),
+        note: false,
     }
 }
 
@@ -978,5 +996,9 @@ pub fn blank(id: String, with: Choice, t: u64) -> Agent {
         moving: None,
         moved: String::new(),
         foreign: false,
+        helper: None,
+        leads: None,
+        helped: 0.0,
+        helper_news: String::new(),
     }
 }

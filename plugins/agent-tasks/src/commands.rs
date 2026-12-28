@@ -28,7 +28,7 @@ const fn c(
     }
 }
 
-const COMMANDS: [Command; 42] = [
+const COMMANDS: [Command; 44] = [
     c("help", "get help", "", "List every command"),
     c(
         "state",
@@ -143,6 +143,18 @@ const COMMANDS: [Command; 42] = [
         "do pin",
         "id* text*",
         "Pin a note that the agent keeps hearing. An empty text removes it",
+    ),
+    c(
+        "both",
+        "do both",
+        "id* server* folder* model effort own_copy",
+        "Give an agent a helper on another server, in a folder there. own_copy=false lets it work in the folder itself",
+    ),
+    c(
+        "both-end",
+        "do both-end",
+        "id*",
+        "Take the helper away. It stops, and what it did stays on its server",
     ),
     c(
         "remove",

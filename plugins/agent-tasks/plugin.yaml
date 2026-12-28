@@ -9,7 +9,7 @@ page: index.html
 program: mainlib-agents
 always: true
 network: true
-permissions: [tiles, notify]
+permissions: [tiles, notify, link]
 tiles:
   - type: state
     name: All agents

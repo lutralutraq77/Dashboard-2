@@ -92,6 +92,12 @@ fn stops(state: &State) -> Option<Refusal> {
         Some(no("This is one of several tries.").hint("Keep one first. That one can move."))
     } else if state.agent.moving.as_ref().is_some_and(|m| m.arrived) {
         Some(no("This agent is still arriving."))
+    } else if let Some(helper) = &state.agent.helper {
+        let words = format!("It has a helper on {}.", helper.server);
+        Some(no(words).hint("Let it work on one server first."))
+    } else if let Some(lead) = &state.agent.leads {
+        let words = format!("It is the helper of {} on {}.", lead.title, lead.server);
+        Some(no(words).hint("Take it away from that agent first."))
     } else if state.busy {
         Some(no("The agent is working.").hint("Stop it first."))
     } else if !state.agent.asks.is_empty() {
@@ -104,9 +110,12 @@ fn stops(state: &State) -> Option<Refusal> {
 /// The agent as it is here, from what the other server sent. That could be anything, so only
 /// what is known to be harmless comes in: no permissions, no open questions, no paths.
 fn welcome(sent: Agent, new: &Arrival, folder: &Path, with: Choice) -> Agent {
-    let cost = sent.cost.max(0.0);
+    let (cost, helped) = (sent.cost.max(0.0), sent.helped.max(0.0));
     let (limit, minutes) = match new.linked {
-        true => (sent.limit.min(cost + LIMIT), sent.minutes.min(MINUTES)),
+        true => (
+            sent.limit.min(cost + helped + LIMIT),
+            sent.minutes.min(MINUTES),
+        ),
         false => (sent.limit, sent.minutes),
     };
     let mut agent = Agent {
@@ -134,6 +143,7 @@ fn welcome(sent: Agent, new: &Arrival, folder: &Path, with: Choice) -> Agent {
             .collect(),
         tokens: sent.tokens,
         cost,
+        helped,
         // Its conversation is on the other server, so it gets a new one with the last part
         begun: sent.begun,
         plan_changed: sent.plan_changed,
@@ -161,6 +171,7 @@ fn welcome(sent: Agent, new: &Arrival, folder: &Path, with: Choice) -> Agent {
             with: with.clone(),
             // So that a person here can take it back
             answer: false,
+            by: line(&message.by),
             ..message
         })
         .collect();
@@ -177,6 +188,7 @@ fn plain(step: Step) -> Step {
         id: line(&step.id),
         title: line(&step.title),
         goal: line(&step.goal),
+        on: line(&step.on),
         about: clip(&step.about, LONGEST_ROLE),
         note: clip(&step.note, LONGEST_ROLE),
         files: step.files.into_iter().take(MOST_FILES).collect(),

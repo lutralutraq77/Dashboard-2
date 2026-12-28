@@ -87,6 +87,16 @@ pub const MOST_FILES: usize = 1000;
 pub const MOVE_KEPT: Duration = Duration::from_secs(3600);
 /// How many answers are kept for requests that may come twice.
 pub const ANSWERS_KEPT: usize = 200;
+/// How often the courier looks at a helper on another server that works, and at every how many
+/// of those looks also at one that does not.
+pub const HELPER_EVERY: Duration = Duration::from_secs(3);
+pub const HELPER_REST: u32 = 10;
+/// So many helpers that were given up are remembered until their server has heard it.
+pub const FAREWELLS: usize = 100;
+/// How often an agent may ask its helper before a person writes again.
+pub const MOST_ASKED: u32 = 20;
+/// The most letters of a helper's answer.
+pub const HELPER_ANSWER: usize = 8_000;
 /// Lines of one file's changes that the page gets.
 pub const DIFF_LINES: usize = 3000;
 /// A new local model may take this long for its trial: it has to be loaded first.

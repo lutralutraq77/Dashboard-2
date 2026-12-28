@@ -21,6 +21,7 @@ use crate::{
 };
 
 mod features;
+mod helpers;
 mod models;
 mod moves;
 
