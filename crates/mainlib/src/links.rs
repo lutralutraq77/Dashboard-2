@@ -178,7 +178,7 @@ impl Far {
         let mut events = Events::open(&self.server, self.look(Copy::last))?;
         let mut first = true;
         while !self.over.load(Ordering::Relaxed) {
-            let event = events.next()?;
+            let event = events.read()?;
             {
                 let mut copy = self.copy.write().unwrap();
                 copy.take(event, &mut first);

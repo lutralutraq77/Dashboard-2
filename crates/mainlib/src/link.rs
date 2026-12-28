@@ -312,7 +312,7 @@ impl Events {
     }
 
     /// Waits for the next event. An error means that the connection is of no more use.
-    pub fn next(&mut self) -> Result<Value, Problem> {
+    pub fn read(&mut self) -> Result<Value, Problem> {
         loop {
             let head = self.line.take(2)?;
             let (last, kind) = (head[0] & 0x80 != 0, head[0] & 0x0f);
@@ -531,11 +531,11 @@ mod tests {
             frame(0x80, b"3]"),
             frame(0x88, b""),
         ]);
-        assert_eq!(events.next(), Ok(json!({ "a": 1 })));
-        assert_eq!(events.next(), Ok(long(200)));
-        assert_eq!(events.next(), Ok(long(70_000)));
-        assert_eq!(events.next(), Ok(json!([1, 2, 3])));
-        let end = events.next().unwrap_err();
+        assert_eq!(events.read(), Ok(json!({ "a": 1 })));
+        assert_eq!(events.read(), Ok(long(200)));
+        assert_eq!(events.read(), Ok(long(70_000)));
+        assert_eq!(events.read(), Ok(json!([1, 2, 3])));
+        let end = events.read().unwrap_err();
         assert!(end.to_string().contains("ended"), "{end}");
         drop(events);
 
@@ -564,7 +564,7 @@ mod tests {
             (frame(0x81, b"not json"), "makes no sense"),
         ] {
             let (mut events, _) = events(&[bytes]);
-            let problem = events.next().unwrap_err();
+            let problem = events.read().unwrap_err();
             assert!(problem.to_string().contains(words), "{problem}");
         }
     }
