@@ -651,7 +651,7 @@ pub mod tests {
     }
 
     impl Bench {
-        fn from_afar(&self, allow: bool, request: Value) -> Value {
+        fn ask_afar(&self, allow: bool, request: Value) -> Value {
             to_json(self.plugin.answer(&afar(allow), request))
         }
     }
@@ -663,31 +663,31 @@ pub mod tests {
         let text = "name: Two\ncards:\n  - {id: l, type: logs, runs_on: web, to: a}\n  \
             - {id: a, type: command, settings: {command: ls}, to: b}\n  \
             - {id: b, type: restart, runs_on: web}\n";
-        let made = b.from_afar(false, json!({ "do": "create", "text": text }));
+        let made = b.ask_afar(false, json!({ "do": "create", "text": text }));
         let (id, version) = (&made["id"], &made["version"]);
-        let started = b.from_afar(false, json!({ "do": "run", "id": id, "version": version }));
+        let started = b.ask_afar(false, json!({ "do": "run", "id": id, "version": version }));
         let run = &started["run"]["id"];
         let now = b.wait(run, "needs_you");
         assert_eq!(now["by"], "alex from box");
         assert_eq!(now["steps"]["l"]["state"], "done", "looking needs no yes");
         assert_eq!(now["steps"]["a"]["state"], "asks_first");
-        let status = b.from_afar(
+        let status = b.ask_afar(
             false,
             json!({ "command": { "text": "status", "open": id } }),
         );
         assert_eq!(status["waiting_on"]["asks_first"], true, "{status}");
 
         let yes = |card: &str| json!({ "do": "answer", "id": id, "run": run, "card": card, "answer": "allow" });
-        let refused = b.from_afar(false, yes("a"));
+        let refused = b.ask_afar(false, yes("a"));
         assert_eq!(refused["ok"], false, "{refused}");
         let approve =
             json!({ "do": "answer", "id": id, "run": run, "card": "a", "answer": "approve" });
-        assert_eq!(b.from_afar(true, approve)["ok"], false);
+        assert_eq!(b.ask_afar(true, approve)["ok"], false);
         assert_eq!(
             b.wait(run, "needs_you")["steps"]["a"]["state"],
             "asks_first"
         );
-        assert_eq!(b.from_afar(true, yes("a"))["ok"], true);
+        assert_eq!(b.ask_afar(true, yes("a"))["ok"], true);
         // One yes is for one step.
         for _ in 0..1000 {
             if b.wait(run, "needs_you")["steps"]["b"]["state"] == "asks_first" {
@@ -710,23 +710,23 @@ pub mod tests {
         let answer = |run: &Value, card: &str, what: &str| json!({ "do": "answer", "id": id, "run": run, "card": card, "answer": what });
         let run = start();
         b.wait(&run, "needs_you");
-        assert_eq!(b.from_afar(true, answer(&run, "p", "approve"))["ok"], true);
+        assert_eq!(b.ask_afar(true, answer(&run, "p", "approve"))["ok"], true);
         assert_eq!(
             b.wait(&run, "needs_you")["steps"]["c"]["state"],
             "asks_first"
         );
-        assert_eq!(b.from_afar(false, answer(&run, "c", "decline"))["ok"], true);
+        assert_eq!(b.ask_afar(false, answer(&run, "c", "decline"))["ok"], true);
         b.wait(&run, "stopped");
 
         // Nor does going on with one that ended.
         let retry = json!({ "do": "retry", "id": id, "run": run });
-        assert_eq!(b.from_afar(true, retry)["ok"], true);
+        assert_eq!(b.ask_afar(true, retry)["ok"], true);
         assert_eq!(
             b.wait(&run, "needs_you")["steps"]["c"]["state"],
             "asks_first"
         );
         assert_eq!(
-            b.from_afar(true, json!({ "do": "stop", "id": id, "run": run }))["ok"],
+            b.ask_afar(true, json!({ "do": "stop", "id": id, "run": run }))["ok"],
             true
         );
         assert_eq!(b.wait(&run, "stopped")["steps"]["c"]["state"], "stopped");
@@ -743,14 +743,14 @@ pub mod tests {
         let b = bench();
         let made = b.good(json!({ "do": "create", "text": TEXT }));
         let on = json!({ "do": "turn_on", "id": made["id"], "version": made["version"] });
-        let refused = b.from_afar(true, on.clone());
+        let refused = b.ask_afar(true, on.clone());
         assert!(
             refused["error"].as_str().unwrap().contains("\"Clean up\""),
             "{refused}"
         );
         assert_eq!(b.good(on)["on"], "this");
         let off = json!({ "do": "turn_off", "id": made["id"] });
-        assert_eq!(b.from_afar(false, off)["on"], Value::Null);
+        assert_eq!(b.ask_afar(false, off)["on"], Value::Null);
 
         let looks = TEXT.replace(
             "command, name: Clean up, settings: {command: ls}",
@@ -758,7 +758,7 @@ pub mod tests {
         );
         let made = b.good(json!({ "do": "create", "text": looks }));
         let on = json!({ "do": "turn_on", "id": made["id"], "version": made["version"] });
-        assert_eq!(b.from_afar(false, on)["on"], "this");
+        assert_eq!(b.ask_afar(false, on)["on"], "this");
     }
 
     const TEXT: &str = "\
