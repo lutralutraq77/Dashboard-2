@@ -8,8 +8,8 @@ Update this file when a milestone changes. The plan is in `PLAN.md`.
 one or on both.
 
 1. In progress, waits for the merge: the link, both servers on every dashboard, and hiding one that does not answer.
-2. In progress: agents and workflows on either server, from one page. The program of Agents is ready for it. The link
-   for plugins, the pages and Workflow are left.
+2. In progress, waits for the merge: agents and workflows on either server, from one page. The page of Agents for it is in
+   a pull request of its own.
 3. Not started: one agent or one workflow that works on both.
 
 ## Done
@@ -94,6 +94,9 @@ it and adds the others with "Put back what came with the program" in the menu be
 
 **Two servers, first part.** Another server with this dashboard can be linked with a key and shown beside this one.
 Dashboards show both or either, the part of one that does not answer hides by itself, and it can only be looked at.
+
+**Two servers, second part.** A key can also let one person use their agents and workflows on the linked server. Workflow
+shows those of both servers, starts them on either and moves them. Each change on the linked server waits for "Allow once".
 
 ## Next
 
@@ -192,11 +195,16 @@ A comparison with the mock-up, page by page, and a list of what stays different.
 
 ## Decisions
 
-- **A linked server can only be looked at**, and its own rights decide what is seen. Its key is made and ended in a
+- **A linked server can only be looked at**, apart from plugins, and its own rights decide what is seen. Its key is made and ended in a
   terminal with sudo, because it opens a server to another one.
 - **Each server asks for itself.** The page only speaks to the server that you opened, so the other one needs no
   sign-in and no certificate in your browser.
 - **A server counts as offline after eight seconds of silence**, so that a restart of its dashboard hides nothing.
+- **Plugins work on a linked server through its own copy of the program.** So work goes on when the link is gone, and
+  this server never runs anything there itself.
+- **Only the person named in the key can use plugins there**, under the same Linux name. Not even root can otherwise.
+- **A workflow asks before each change when someone moves it on from another server**, also behind an approval card, because
+  the card says what was planned and not what runs.
 - **Alerts of a linked server stay there**, because each person has their own limits on each server.
 - **A script runs only after its person approved exactly this text**, on the page. So a dashboard from someone
   else, or from an agent, cannot run anything.

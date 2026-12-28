@@ -10,7 +10,8 @@ your network or VPN.
   open a terminal.
 - **Hear about trouble.** The page points out a full disk, a failed service or a sick drive, and shows which updates wait.
 - **Arrange it your way.** Drag tiles around, or edit simple YAML files. Everyone has their own dashboards.
-- **See two servers on one page.** Link another one over your network or VPN, and look at both side by side.
+- **See two servers on one page.** Link another one over your network or VPN, look at both side by side,
+  and use your agents and workflows on either.
 - **Let AI agents help.** They use the same dashboard, and ask you before they change anything on the server.
 
 It is one program on each server, and you sign in with your normal Linux name and password. It shows only real

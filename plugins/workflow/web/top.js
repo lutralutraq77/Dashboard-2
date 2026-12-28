@@ -6,7 +6,8 @@ import { icon, typeIcon } from "./icons.js";
 import { menuBelow } from "./menu.js";
 import { isOver, waitsFor } from "./model.js";
 import { button } from "./parts.js";
-import { app, create, open, redo, removeFile, runDo, save, select, titleOf, undo } from "./state.js";
+import { isSame } from "./servers.js";
+import { app, create, isLinked, open, redo, removeFile, runDo, save, select, titleOf, undo } from "./state.js";
 import { toggleYaml } from "./yaml.js";
 
 const files = h("nav", { class: "files", "aria-label": "Workflows" });
@@ -115,17 +116,17 @@ function menu(event) {
 
 export function drawTop(side, toggleSide) {
   const list = [...app.files];
-  if (app.file && !app.file.id) list.push({ id: null, name: app.flow?.name ?? "New", run: null });
-  const tab = ({ id, name, run }) => {
-    const here = id === app.file?.id;
+  if (app.file && !app.file.id) list.push({ id: null, server: app.file.server, name: app.flow?.name ?? "New", run: null });
+  const tab = ({ id, server, name, run }) => {
+    const here = isSame({ id, server }, app.file);
     const words = here && app.flow ? app.flow.name : name;
     const state = run === "needs_you" ? h("span", { class: "dot needs", title: "Needs you" }) : run ? h("span", { class: "dot", title: "Running" }) : null;
-    return h("button", { "aria-current": here ? "true" : null, onclick: () => here || open(id) }, words, state);
+    return h("button", { "aria-current": here ? "true" : null, onclick: () => here || open(id, { server }) }, isLinked() ? h("span", { class: "on-server" }, app.sides.get(server).name) : null, words, state);
   };
   const focused = [...files.children].indexOf(document.activeElement);
   files.replaceChildren(...list.map(tab), button("", "plus", makeNew, "quiet", "New workflow"));
   if (focused >= 0) files.children[focused]?.focus();
-  const current = `${app.file?.id} ${list.length}`;
+  const current = `${app.file?.server} ${app.file?.id} ${list.length}`;
   if (files.dataset.at !== current) files.querySelector("[aria-current]")?.scrollIntoView({ block: "nearest", inline: "nearest" });
   files.dataset.at = current;
 

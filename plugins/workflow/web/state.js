@@ -4,6 +4,7 @@
 import { dashboard } from "/kit.js";
 import { toast } from "/dom.js";
 import { clearMarks, find, isOver } from "./model.js";
+import { HERE, blank, filesOf, isSame, isUp, link, shown } from "./servers.js";
 
 const SAVE_AFTER = 500;
 const LOOK_AGAIN = 5000;
@@ -11,15 +12,20 @@ const MOST_UNDO = 100;
 const NOTHING = { suggestions: [], loose_ends: [], good: [] };
 
 export const app = {
+  /** What each server's program listed, by the server's name. See `blank` in servers.js. */
+  sides: new Map([[HERE, blank(HERE, "this server")]]),
+  /** The choice in the dashboard's menu: null for all servers, "this", or a name. */
+  show: null,
+  /** These are of the server of the open workflow. */
   user: "",
   types: new Map(),
   controls: [],
   directions: [],
   days: [],
   commands: [],
-  /** Every workflow: { id, name, run }. */
+  /** Every workflow that is listed: { id, name, run, server }. */
   files: [],
-  /** The open one: { id, version, text, runs, on, problem }. No id yet if it is new. */
+  /** The open one: { server, id, version, text, runs, on, problem }. No id yet if it is new. */
   file: null,
   /** Its content, with everything that is not saved yet. Null if the file has a mistake. */
   flow: null,
@@ -43,10 +49,19 @@ export const titleOf = (card) => card.name || (app.types.get(card.type)?.label ?
 export const onChange = (draw) => (drawAll = draw);
 export const redraw = () => drawAll();
 
+export const sideOf = (file) => app.sides.get(file?.server ?? HERE) ?? app.sides.get(HERE);
+/** Whether there is more than one server to tell apart. */
+export const isLinked = () => [...app.sides.values()].filter(isUp).length > 1;
+
+/** Asks the program on a server, without anything else: the one of the open workflow. */
+export const ask = (request, server = app.file?.server) => dashboard.ask(request, server || undefined);
+
+const gather = () => (app.files = filesOf(app.sides, app.show, app.file));
+
 /** Asks, and shows the reason if that did not work. Gives null then. */
-export async function tryTo(request) {
+export async function tryTo(request, server) {
   try {
-    return await dashboard.ask(request);
+    return await ask(request, server);
   } catch (error) {
     toast([error.message, error.hint].filter(Boolean).join(" "));
     return null;
@@ -141,7 +156,7 @@ async function saveNow() {
   const content = typedOnly ? { text: file.text } : { text: file.text, workflow: structuredClone(app.flow) };
   const request = file.id ? { do: "save", id: file.id, version: file.version, ...content } : { do: "create", ...content };
   try {
-    const view = await dashboard.ask(request);
+    const view = await ask(request, file.server);
     if (app.file !== file) return;
     app.unsaved = "";
     take(view, dirty);
@@ -160,7 +175,7 @@ async function saveNow() {
 async function theirs(id) {
   const mine = app.flow;
   dirty = false;
-  await open(id, { again: true });
+  await open(id, { again: true, server: app.file.server });
   if (app.flow) remember(mine, null);
   toast("This workflow was changed elsewhere at the same time. Undo brings back your version.");
   redraw();
@@ -181,9 +196,11 @@ function take(view, keep = false) {
 
 function noteName() {
   const { id, name } = app.file;
-  const known = app.files.find((file) => file.id === id);
+  const { files } = sideOf(app.file);
+  const known = files.find((file) => file.id === id);
   if (known) known.name = name;
-  else app.files.push({ id, name, run: null });
+  else files.push({ id, name, run: null });
+  gather();
 }
 
 /** The person typed YAML. Gives the mistake in it, or null. */
@@ -191,7 +208,7 @@ export async function typed(text) {
   const { file } = app;
   let view;
   try {
-    view = await dashboard.ask({ draft: { text } });
+    view = await ask({ draft: { text } });
   } catch (error) {
     return { line: 0, text: error.message };
   }
@@ -217,28 +234,41 @@ export async function draft(how) {
 
 /* ---- Opening ---- */
 
-export async function loadList() {
-  const list = await dashboard.ask({ list: {} });
-  app.types = new Map(list.types.map((type) => [type.name, type]));
-  const { user, controls, directions, days, files } = list;
-  Object.assign(app, { user, controls, directions, days, files });
+/** Loads what a server lists. */
+export async function loadList(server = HERE) {
+  const { user, controls, directions, days, files, types } = await ask({ list: {} }, server);
+  const side = app.sides.get(server);
+  if (!side) return;
+  Object.assign(side, { user, controls, directions, days, files, loaded: true });
+  side.types = new Map(types.map((type) => [type.name, type]));
+  if (!app.types.size) useSide(server);
+  gather();
+}
+
+/** The card types and names on the page are those of the server that the open workflow is on. */
+function useSide(server) {
+  const { user, types, controls, directions, days } = app.sides.get(server);
+  Object.assign(app, { user, types, controls, directions, days });
 }
 
 /** Shows a workflow. With `again` it is the same one, and undo stays. */
-export async function open(id, { again = false } = {}) {
+export async function open(id, { again = false, server = HERE } = {}) {
   if (!again) await save();
-  const view = await tryTo({ open: { id } });
-  if (!view) return false;
+  const view = await tryTo({ open: { id } }, server);
+  if (!view || !app.sides.has(server)) return false;
   if (!again) {
     [past, future, lastKey] = [[], [], null];
     app.selected.clear();
     app.line = null;
     app.run = null;
-    app.file = null;
+    app.file = { server };
     app.unsaved = "";
+    left = null;
+    useSide(server);
   }
   dirty = false;
   take(view);
+  gather();
   const going = view.runs.find((run) => !isOver(run));
   if (going && app.run?.id !== going.id) await showRun(going.id);
   redraw();
@@ -246,12 +276,15 @@ export async function open(id, { again = false } = {}) {
 }
 
 /** An empty workflow, which gets a file with the first change. */
-export function openNew(name = "Untitled workflow") {
+export function openNew(name = "Untitled workflow", server = shown(app.sides, app.show)[0]?.id ?? HERE) {
   [past, future, lastKey, dirty] = [[], [], null, false];
-  const file = { id: null, version: "", text: "", runs: [], on: null, problem: null };
+  const file = { server, id: null, version: "", text: "", runs: [], on: null, problem: null };
   const flow = { name, description: "", cards: [] };
   Object.assign(app, { file, flow, advice: NOTHING, obstacles: [], order: [], run: null, line: null, unsaved: "" });
   app.selected.clear();
+  left = null;
+  useSide(server);
+  gather();
   redraw();
 }
 
@@ -264,18 +297,46 @@ export async function create(name) {
 
 export async function removeFile() {
   const { id } = app.file;
+  const side = sideOf(app.file);
   dirty = false;
   if (id && !(await tryTo({ do: "delete", id }))) return;
-  app.files = app.files.filter((file) => file.id !== id);
+  side.files = side.files.filter((file) => file.id !== id);
   app.file = null;
+  gather();
   await openFirst();
-  if (id) toast("Deleted. The file is kept in ~/.local/state/mainlib/deleted/workflows.");
+  if (id) toast(`Deleted. The file is kept in ~/.local/state/mainlib/deleted/workflows${side.id ? ` on ${side.name}` : ""}.`);
+}
+
+/** Puts the open workflow on another server. The one that was there is deleted, which keeps its
+ * file, once the other server has it. */
+export async function moveTo(server) {
+  await save();
+  const { file } = app;
+  if (app.unsaved || app.file !== file) return;
+  // One without a file is nowhere yet
+  if (!file.id) {
+    file.server = server;
+    useSide(server);
+    gather();
+    return redraw();
+  }
+  const [from, to] = [sideOf(file), app.sides.get(server)];
+  const made = await tryTo({ do: "create", text: file.text }, server);
+  if (!made) return redraw();
+  to.files.push({ id: made.id, name: made.name, run: null });
+  // The new one first: the page would load the open one again when it goes
+  dirty = false;
+  const isOpen = await open(made.id, { server });
+  if (isOpen && (await tryTo({ do: "delete", id: file.id }, file.server))) from.files = from.files.filter(({ id }) => id !== file.id);
+  else toast(`It is on ${to.name} now, and still on ${from.name} too.`);
+  gather();
+  redraw();
 }
 
 /** Opens what is running, or the first one, or an empty canvas. */
 export async function openFirst() {
   const first = app.files.find((file) => file.run) ?? app.files[0];
-  if (!first || !(await open(first.id))) openNew();
+  if (!first || !(await open(first.id, { server: first.server }))) openNew();
 }
 
 export async function turn(on) {
@@ -317,17 +378,20 @@ async function lookAgain() {
   const seen = () => JSON.stringify([app.files, app.file, app.obstacles, app.lost]);
   const old = seen();
   try {
-    const { files } = await dashboard.ask({ list: {} });
-    app.files = files;
-    const { id } = app.file;
-    if (id && !dirty) {
-      if (!files.some((file) => file.id === id)) {
+    // One that does not answer holds up only its own list
+    const up = [...app.sides.values()].filter((side) => side.id === HERE || isUp(side));
+    await Promise.allSettled(up.map(async (side) => (side.files = (await ask({ list: {} }, side.id)).files)));
+    gather();
+    const { id, server } = app.file;
+    const side = app.sides.get(server);
+    if (id && !dirty && (server === HERE || isUp(side))) {
+      if (!side.files.some((file) => file.id === id)) {
         app.file = null;
         toast("This workflow was deleted.");
         return await openFirst();
       }
-      const view = await dashboard.ask({ open: { id } });
-      if (app.file?.id === id && !dirty && !saving) takeNews(view);
+      const view = await ask({ open: { id } }, server);
+      if (isSame(app.file, { id, server }) && !dirty && !saving) takeNews(view);
     }
   } catch {
     // The dashboard says so when the connection is gone, and this looks again soon
@@ -347,18 +411,51 @@ function takeNews(view) {
   if (old) remember(old, null);
 }
 
+/** The workflow that was open when its server went away. It comes back with it. */
+let left = null;
+
+/** Takes in what the dashboard says about the linked servers, now and after a change. */
+export async function takeServers(news) {
+  const chosen = app.show !== news.show;
+  app.show = news.show;
+  const load = link(app.sides, news);
+  await Promise.allSettled(load.map((id) => loadList(id)));
+  gather();
+  if (!app.file) return;
+  const { file } = app;
+  const side = app.sides.get(file.server);
+  const busy = dirty || saving || app.unsaved || (app.run && !isOver(app.run) && isUp(side));
+  if (!isUp(side)) {
+    // Nothing that is not saved yet gets lost. It is saved once the server is back
+    if (busy) return redraw();
+    app.file = null;
+    gather();
+    await openFirst();
+    left = { id: file.id, server: file.server };
+  } else if (dirty && load.includes(file.server)) await save();
+  else if (left && load.includes(left.server) && !busy) await open(left.id, { server: left.server });
+  else if (chosen && !busy && !shown(app.sides, app.show).includes(side)) {
+    app.file = null;
+    gather();
+    await openFirst();
+  }
+  redraw();
+}
+
 /**
  * `show(what)` runs when someone wants to see a workflow or a card. `inView()` says whether the
  * person is looking at this page.
  */
 export function listen(show, inView) {
-  dashboard.events(async ({ type, data }) => {
+  dashboard.events(async ({ type, data, server = HERE }) => {
+    // The dashboard says by itself when another server is away
+    if (type === "lost" && server !== HERE) return;
     if (type === "lost") {
       app.lost = true;
       return redraw();
     }
     if (type === "again") {
-      if (app.lost) {
+      if (app.lost && server === HERE) {
         app.lost = false;
         redraw();
       }
@@ -367,15 +464,16 @@ export function listen(show, inView) {
     }
     if (type === "notify") {
       // The bar over the canvas already says what the open workflow waits for
-      const seen = data.level === "warning" && data.file === app.file?.id && inView();
-      return seen ? undefined : dashboard.notify(data.text);
+      const seen = data.level === "warning" && isSame(app.file, { id: data.file, server }) && inView();
+      return seen ? undefined : dashboard.notify(server ? `${server}: ${data.text}` : data.text);
     }
-    if (type === "show") return show(data);
-    if (type === "file" && !(data.id === app.file?.id && data.version === app.file.version)) return lookAgain();
+    if (type === "show") return show({ ...data, server });
+    if (type === "file" && !(isSame(app.file, { id: data.id, server }) && data.version === app.file.version)) return lookAgain();
     if (type === "run") {
-      const known = app.files.find((file) => file.id === data.file);
+      const known = app.sides.get(server)?.files.find((file) => file.id === data.file);
       if (known) known.run = isOver(data) ? null : data.state;
-      if (data.file === app.file?.id && (!app.run || app.run.id === data.id || isOver(app.run))) await showRun(data.id);
+      gather();
+      if (isSame(app.file, { id: data.file, server }) && (!app.run || app.run.id === data.id || isOver(app.run))) await showRun(data.id);
       else redraw();
       if (isOver(data)) lookAgain();
     }

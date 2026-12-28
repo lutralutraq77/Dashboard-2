@@ -109,8 +109,10 @@ Building needs PAM's header files: `libpam0g-dev` on Debian and Ubuntu, `pam-dev
   unless `agents.yaml` says otherwise. Buttons, API and commands all go through `perform()`.
 - **A person's files are only touched by their session process**, never by the web service or as
   root. It reads YAML too, so a file that breaks the reader breaks nothing else.
-- **A linked server is only looked at.** What it may ask here is what `App::viewer()` lets in, and what a page may
-  ask of one is the list in `crates/rules/src/servers.rs`.
+- **A linked server is only looked at**, except for plugins. What it may ask here is what `App::viewer()` lets in, and
+  what a page may ask of one is the list in `crates/rules/src/servers.rs`.
+- **Who may use plugins on a linked server is in its key**, never in a request. The server that made the key decides
+  it, writes its own action log, and tells the program with `via` that the person sits elsewhere.
 - **What a person wrote in a file stays.** Change only the lines that must change, and refuse
   rather than guess. Never save over a version that the page has not seen.
 - **A plugin is a stranger.** Nothing in the dashboard depends on one. Check what its page and program

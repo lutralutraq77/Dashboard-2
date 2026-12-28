@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as L from "./layout.js";
-import { choicesOf, forPlugin, isHeaded, pluginChoices, serverOf, sidesOf, spacing, tilesOn } from "./servers.js";
+import { choicesOf, forPlugin, isHeaded, pluginChoices, rightsOn, serverOf, sidesOf, spacing, tilesOn } from "./servers.js";
 
 const nas = { name: "nas", state: "up" };
 const off = { name: "nas", state: "down" };
@@ -121,4 +121,11 @@ test("a plugin hears of the servers that share it with this person", () => {
 
   assert.deepEqual(pluginChoices(of("nas")), { choices: [{ show: null, on: false }, { show: "this", on: false }, { show: "nas", on: true }], swap: false });
   assert.equal(pluginChoices(of(null, all.slice(1))), null);
+});
+
+test("the panel says what a linked server lets people do", () => {
+  assert.equal(rightsOn(null), "look, not change");
+  assert.equal(rightsOn(undefined), "look, not change");
+  assert.equal(rightsOn({ user: "alex", allow: false }), "look. alex can also use agents and workflows");
+  assert.equal(rightsOn({ user: "alex", allow: true }), "look. alex can also use agents and workflows, and allow what they ask");
 });

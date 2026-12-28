@@ -11,7 +11,7 @@ const [SMALLEST, LARGEST] = [0.15, 2];
 /** How far the pointer moves before a press becomes a drag. */
 const DRAG_FROM = 4;
 const STATES = {
-  running: "Running", needs_you: "Needs you", done: "Done", failed: "Failed", declined: "Declined",
+  running: "Running", needs_you: "Needs you", asks_first: "Needs a yes", done: "Done", failed: "Failed", declined: "Declined",
   unknown: "Not known", stopped: "Stopped", not_run: "Not run", waiting: "Waiting",
 };
 export const stateName = (state) => STATES[state] ?? state;

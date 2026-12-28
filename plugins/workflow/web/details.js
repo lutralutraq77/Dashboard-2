@@ -1,11 +1,12 @@
 // The upper tile at the side: the workflow as a whole, or what is chosen on the canvas.
 
-import { h, toast } from "/dom.js";
+import { ask, h, toast } from "/dom.js";
 import { duplicate, group, remove, showCard, stateName } from "./canvas.js";
 import { icon, typeIcon } from "./icons.js";
-import { after, before, connect, disconnect, find, inputs, isArea, lines, put, sentence, when } from "./model.js";
-import { app, change, select, titleOf, turn } from "./state.js";
+import { after, before, connect, disconnect, find, inputs, isArea, isOver, lines, put, sentence, when } from "./model.js";
+import { app, change, moveTo, select, sideOf, titleOf, turn } from "./state.js";
 import { button, tabs } from "./parts.js";
+import { isUp } from "./servers.js";
 
 const TABS = [["summary", "Summary"], ["content", "Content"], ["assets", "Assets"]];
 let tab = "summary";
@@ -118,8 +119,8 @@ function runPart(card) {
     h("h3", {}, "In this run"),
     h("p", {}, stateName(step.state), step.ended ? h("span", { class: "muted" }, `, ${when(step.ended)}`) : null, step.tries > 1 ? h("span", { class: "muted" }, `, try ${step.tries}`) : null),
     step.problem ? h("p", { class: "bad" }, step.problem) : null,
-    step.result && step.state !== "needs_you" ? block("What it gave", step.result, true) : null,
-    given.map(({ name, text }) => block(`From ${name}`, text, step.state === "needs_you")),
+    step.result && !["needs_you", "asks_first"].includes(step.state) ? block("What it gave", step.result, true) : null,
+    given.map(({ name, text }) => block(`From ${name}`, text, ["needs_you", "asks_first"].includes(step.state))),
   );
 }
 
@@ -164,6 +165,23 @@ function linePane({ from, to }) {
 
 /* ---- The whole workflow ---- */
 
+/** Which server it is on. Only there if there is a choice. */
+function startsOn() {
+  const { server, id } = app.file;
+  const up = [...app.sides.values()].filter(isUp);
+  if (up.length < 2 || !isUp(sideOf(app.file))) return null;
+  const going = app.run && !isOver(app.run);
+  const pick = h("select", { class: "input", "data-key": "server", disabled: going, title: going ? "It is running" : null }, up.map((side) => h("option", { value: side.id, selected: side.id === server }, side.name)));
+  pick.addEventListener("change", async () => {
+    const [to, from] = [app.sides.get(pick.value), sideOf(app.file)];
+    const words = `Its steps then work on ${to.name}, so check what they run on. The list of its past runs stays behind on ${from.name}, and it no longer starts by itself until you turn that on again.`;
+    const sure = !id || (await ask(`Move ${app.flow.name} to ${to.name}?`, words, [["Keep it here", false], [`Move it to ${to.name}`, true, "main"]]));
+    if (sure) await moveTo(to.id);
+    else pick.value = server;
+  });
+  return h("label", { class: "field" }, h("span", { class: "muted" }, "Starts on"), pick);
+}
+
 function startsItself() {
   const starts = app.flow.cards.filter((card) => ["sched", "alert"].includes(card.type));
   if (!starts.length || !app.file.id) return null;
@@ -188,6 +206,7 @@ function summaryPane() {
     textBox(flow.name, (flow, value) => (flow.name = value || "Untitled workflow"), { key: "name", class: "input title", "aria-label": "Name of the workflow", maxlength: 80 }),
     textBox(flow.description, (flow, value) => (flow.description = value), { key: "description", rows: 3, "aria-label": "Description", placeholder: "What is this workflow for?" }),
     flow.cards.some((card) => !isArea(card)) ? [h("dl", { class: "figures" }, figures.map(([name, n]) => h("div", {}, h("dt", {}, name), h("dd", {}, String(n))))), h("p", { class: "muted" }, sentence(flow, app.types))] : h("p", { class: "muted" }, "The canvas is empty."),
+    startsOn(),
     startsItself(),
   ];
 }
@@ -230,7 +249,7 @@ export function drawDetails() {
   };
   tabs(head, [...TABS, ...(some ? [["selected", "Selected"]] : [])], some ? "selected" : tab, pick);
   // What someone is typing in stays as it is
-  const key = JSON.stringify([app.file?.id, some ? [[...app.selected], line] : tab]);
+  const key = JSON.stringify([app.file?.server, app.file?.id, some ? [[...app.selected], line] : tab]);
   const typing = pane.contains(document.activeElement) && document.activeElement.matches("input:not([type=checkbox]), textarea");
   if (key === shown && typing) return;
   const top = key === shown ? pane.scrollTop : 0;

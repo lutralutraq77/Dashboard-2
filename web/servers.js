@@ -120,6 +120,12 @@ export function forPlugin(plugin, user, own, linked, saved) {
   return { own, servers, show: there ? saved : null };
 }
 
+/** What a linked server lets people here do, in words. `agents` comes from its key. */
+export function rightsOn(agents) {
+  if (!agents) return "look, not change";
+  return `look. ${agents.user} can also use agents and workflows${agents.allow ? ", and allow what they ask" : ""}`;
+}
+
 /** The same as `choicesOf` for a plugin. */
 export function pluginChoices({ servers, show }) {
   const up = servers.filter(({ down }) => !down);

@@ -6,7 +6,7 @@ import { h, icon, toast } from "./dom.js";
 import { duration, moment } from "./format.js";
 import { openMenu } from "./menu.js";
 import { openPanel } from "./panel.js";
-import { choicesOf, pluginChoices, serverOf, THIS } from "./servers.js";
+import { choicesOf, pluginChoices, rightsOn, serverOf, THIS } from "./servers.js";
 import { dotOf, listOf, pageLink, split } from "./things.js";
 import { openUpdates } from "./updates.js";
 
@@ -199,7 +199,7 @@ export function createLinked(page, ctx) {
           {},
           heading({ up: "running", down: "failed" }[one.state] ?? "starting", one.name, { up: "connected", down: "no answer" }[one.state] ?? "connecting", down),
           one.problem && h("p", { class: "bad" }, one.problem),
-          facts([["Address", one.address], ["System", one.system?.os], ["Last reading", ageOf(one)], ["You can", "look, not change"]]),
+          facts([["Address", one.address], ["System", one.system?.os], ["Last reading", ageOf(one)], ["You can", rightsOn(one.agents)]]),
           h("div", { class: "doing" }, one.state === "up" && ctx.board() && h("button", { class: "button", onclick: () => ctx.addSide(one.name) }, "View all servers"), visit(one.name, `Open ${one.name}`)),
           h("details", {}, h("summary", {}, "Remove"), h("p", { class: "muted" }, `Type this in a terminal on ${own}:`), copyRow(`sudo mainlib server remove ${one.name}`)),
         );
@@ -213,7 +213,9 @@ export function createLinked(page, ctx) {
         copyRow(`sudo mainlib server share ${name}`),
         h("p", {}, `2. It prints one line. Type that line in a terminal on ${own}.`),
         ctx.openTerminal && h("button", { class: "button", onclick: () => ctx.openTerminal() }, icon("terminal"), "Open a terminal"),
-        h("p", { class: "muted" }, "From here you can then look at that server, not change it."),
+        h("p", { class: "muted" }, "From here you can then look at that server, not change it. To also use your agents and workflows there, add this to the first line, with your name on both servers:"),
+        copyRow("--agents NAME --allow-once"),
+        h("p", { class: "muted" }, "Without --allow-once, what they ask can only be allowed on that server."),
       ),
     ];
   }

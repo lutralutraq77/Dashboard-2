@@ -8,7 +8,8 @@ import { details, drawDetails } from "./details.js";
 import { icon, kindIcon, typeIcon } from "./icons.js";
 import { inputs, isOver, put, find, waitsFor } from "./model.js";
 import { button } from "./parts.js";
-import { app, canRedo, canUndo, change, closeRun, draft, listen, loadList, onChange, open, openFirst, redo, redraw, runDo, select, titleOf, undo } from "./state.js";
+import { HERE, isSame, placeOf } from "./servers.js";
+import { app, ask, canRedo, canUndo, change, closeRun, draft, listen, loadList, onChange, open, openFirst, redo, redraw, runDo, select, sideOf, takeServers, titleOf, undo } from "./state.js";
 import { drawTop, run, showKeys, startSearch, top } from "./top.js";
 import { drawYaml, toggleYaml, yaml } from "./yaml.js";
 
@@ -142,7 +143,14 @@ function drawRunBar() {
     const more = others.length ? ` (${others.length} more after this)` : "";
     const see = button(titleOf(card), null, () => (select([card.id]), showCard(card.id), !side && toggleSide()), "link-like");
     if (step.state === "unknown") content = [h("span", {}, "The server stopped during ", see, ". Did it work?"), reply("It worked", "it_worked"), reply("Run it again", "again"), reply("Give up", "decline", "danger")];
-    else {
+    else if (step.state === "asks_first") {
+      const { name, allow } = sideOf(app.file);
+      // What really runs comes before what someone wrote about it
+      const about = card.settings?.command || card.runs_on || card.description;
+      const what = [see, about ? `: ${about}` : ""];
+      content = allow ? [h("span", {}, `Allow this on ${name}? `, ...what, more), reply("Allow once", "allow", "main")] : [h("span", {}, ...what, `. This changes ${name}, and can only be allowed there.${more}`)];
+      content.push(reply("Decline", "decline"));
+    } else {
       const options = card.settings?.options ?? [];
       const answers = card.type === "approve" ? [reply("Approve", "approve", "main")] : card.type === "choose" ? options.map((text) => reply(text, { text })) : [button("Answer", "pen", () => answerText(card, step), "main")];
       content = [h("span", {}, `Waiting for ${card.who || "you"}: `, see, more), ...answers, reply("Decline", "decline")];
@@ -173,7 +181,13 @@ function toggleSide() {
 }
 
 let shownFile = null;
+let shownTypes = null;
 function draw() {
+  // Another server may have other programs, so some cards work there and not here
+  if (shownTypes !== app.types) {
+    shownTypes = app.types;
+    showList(null);
+  }
   frame.classList.toggle("without-side", !side);
   drawTop(side, toggleSide);
   drawCanvas();
@@ -234,8 +248,8 @@ addEventListener("keydown", (event) => {
   act();
 });
 
-async function show({ file, card }) {
-  if (file && file !== app.file?.id && !(await open(file))) return;
+async function show({ file, card, server = HERE }) {
+  if (file && !isSame(app.file, { id: file, server }) && !(await open(file, { server }))) return;
   if (card && app.flow && find(app.flow, card)) {
     select([card]);
     showCard(card);
@@ -246,14 +260,15 @@ async function begin() {
   await dashboard.start;
   try {
     await loadList();
-    const help = await dashboard.ask({ command: { text: "help" } });
+    const help = await ask({ command: { text: "help" } }, HERE);
     app.commands = help.commands;
     document.getElementById("page").replaceChildren(frame);
     drawPalette();
     onChange(draw);
     await openFirst();
     listen(show, () => canvas.clientWidth > 0);
-    dashboard.opened((what) => show({ file: String(what) }));
+    dashboard.servers(takeServers);
+    dashboard.opened((what) => show(placeOf(String(what))));
     NARROW.addEventListener("change", () => ((side = !NARROW.matches), redraw()));
   } catch (error) {
     document.getElementById("page").replaceChildren(h("div", { class: "no-page", role: "alert" }, h("p", {}, `Workflow cannot be shown. ${error.message}`), error.hint ? h("p", { class: "muted" }, error.hint) : null, h("button", { class: "button", onclick: begin }, "Try again")));

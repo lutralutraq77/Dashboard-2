@@ -10,7 +10,8 @@ internet. Use a VPN to reach it from elsewhere.
   sudo, which may ask for your password.
 - Everyone who may sign in sees which containers and services run, and the readings of the server.
 - Whatever interrupts something, such as a stop or a restart, asks first. The Action log keeps who did what.
-- With a second server linked, everyone who may sign in here also sees the readings of that one.
+- With a second server linked, everyone who may sign in here also sees the readings of that one. Only the person named in
+  its key can use agents and workflows there.
 - An AI agent has a key of its own and never more rights than its person. See [AI agents](GUIDE.md#ai-agents).
 
 ## The parts, and the rights of each
@@ -39,9 +40,16 @@ lets those people without a password.
 
 [Two servers on one page](GUIDE.md#two-servers-on-one-page) need a key, which one of them makes for the other.
 
-- The key only lets the other server look: readings, history, lists of what runs, and the Action log as its person
+- Without `--agents`, the key only lets the other server look: readings, history, lists of what runs, and the Action log as its person
   sees it. A key for root therefore shows what everyone did, so choose another person. It cannot start, stop or
   change anything, read other logs or files, or sign in.
+- With `--agents alex`, the other server can also use the plugins of `alex` here that are open to this: it reads, makes and
+  edits their agents and workflows, and starts them. Steps that only read run at once, so it can read what `alex` can read.
+- With `--allow-once` it can also say yes to each change they ask for. **That is nearly everything that `alex` can do here without
+  sudo.** Whoever takes over the other server gets it too. Leave it out if you trust that server less than this one.
+- A workflow that was changed from the other server runs without those questions when you start it here yourself. Look at it
+  first if you did not change it.
+- The Action log of this server says who asked for something, and from which server.
 - It stands for one person. When they may no longer sign in, it stops working. `sudo mainlib server unshare NAME`
   ends it at once.
 - The server that made it keeps only a hash. The other one keeps it in `/etc/mainlib/servers.yaml`, which only root

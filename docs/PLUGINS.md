@@ -97,8 +97,10 @@ is one request, one line of JSON, and gets one line back.
 - `user` and `by` come from the dashboard, never from the page. `by.kind` is `person` or `agent`.
   Check it where only a person may do something.
 - `via` is there only when a person asks from the dashboard of another server that is linked to this
-  one. The kit refuses it unless the program returns true from `is_open_to_other_servers`: `{"server": "main", "allow": false}`. That dashboard is another computer, so decide what it may
-  do here with a list of what is allowed. `allow` says whether a person here lets it answer what an agent asks.
+  one: `{"server": "main", "allow": false}`. The kit refuses such a request unless the program returns true from
+  `is_open_to_other_servers`. That dashboard is another computer, so decide what it may do here with a list of what
+  is allowed. `allow` says whether a person here lets it say yes to a change. See
+  [Two servers](#two-servers).
 - **A request that changes something has `do`.** The dashboard writes it to the action log before
   passing it on, with `id` as what it was about, and writes the result after. A request that only
   reads has no `do`.
@@ -160,6 +162,30 @@ dashboard.notify("Saved");                  // needs the permission notify
 `/style.css` brings the colours of the person's theme, in light and dark, and the look of buttons and
 inputs. `h()` builds elements and keeps text as text. The rules in `AGENTS.md` hold here too. The page
 has no bar at the top, because the dashboard already has one.
+
+## Two servers
+
+With [another server linked](GUIDE.md#agents-and-workflows-on-either-server), the same page can use the program of the
+same plugin there. The page speaks to the dashboard it is in, which passes the request on unchanged. The program there answers as if its own
+page asked, with `via`.
+
+```js
+dashboard.servers(({ own, servers, show }) => {});       // now, and after each change
+await dashboard.ask({ do: "add", id: "n1" }, "nas");     // without a name: this server
+dashboard.events(({ type, data, server }) => {});        // server is missing for this one
+dashboard.opened((what) => {});                          // "nas/n1" for a tile of nas
+```
+
+- `own` is the name of this server. `servers` lists the others that let this person use this plugin there, as
+  `{id, down, allow}`. It is empty without a linked server.
+- `show` is what the person chose in the menu at the top: `null` for all, `"this"`, or a name. The dashboard keeps it. Hide
+  what belongs to a server that is `down`.
+- `server_offline` as the `code` of a `Refused` means that the other server did not get the request or nobody knows
+  whether it did. `no_answer` means that a program took too long, so it may still have done it. Give a request an id of your
+  own if it must not happen twice.
+- `again` and `lost` come for each server on its own.
+- The Action log is written on the server where something is done, as alex by way of `server main`. A request with `do: "move-part"` is not
+  logged, for sending something large in pieces.
 
 ## Permissions
 

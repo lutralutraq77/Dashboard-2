@@ -1,12 +1,11 @@
 // The lower tile at the side: suggestions, loose ends, the log of a run, and commands.
 
-import { dashboard } from "/kit.js";
 import { h } from "/dom.js";
 import { showCard } from "./canvas.js";
 import { icon } from "./icons.js";
 import { find, isOver, when } from "./model.js";
 import { button, tabs } from "./parts.js";
-import { app, draft, save, select, showRun } from "./state.js";
+import { app, ask, draft, save, select, showRun } from "./state.js";
 
 const RUN_STATES = { queued: "waiting its turn", running: "running", needs_you: "needs you", done: "done", failed: "failed", stopped: "stopped" };
 let tab = "insights";
@@ -16,8 +15,8 @@ export const activity = h("section", { class: "wf-box", "aria-label": "Activity"
 /** Suggestions and loose ends that were put aside, until the page is loaded again. */
 const aside = new Set();
 
-const kept = (name) => !aside.has(`${app.file?.id} ${name}`);
-const putAside = (name) => (aside.add(`${app.file?.id} ${name}`), drawActivity());
+const kept = (name) => !aside.has(`${app.file?.server} ${app.file?.id} ${name}`);
+const putAside = (name) => (aside.add(`${app.file?.server} ${app.file?.id} ${name}`), drawActivity());
 
 export function showTab(name) {
   tab = name;
@@ -101,7 +100,7 @@ async function send() {
   const request = changes ? { do: "command", id: name, text, open } : { command: { text, open } };
   let answer;
   try {
-    answer = await dashboard.ask(request);
+    answer = await ask(request);
   } catch (error) {
     ({ answer } = error);
   }
