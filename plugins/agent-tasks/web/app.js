@@ -53,7 +53,7 @@ const split = h("div", { class: "between", role: "separator", "aria-orientation"
 const page = h("div", { class: "agents-page" }, h("section", { class: "left", "aria-label": "Plan and progress" }, parts.list, parts.head, parts.plan, addStep, parts.branch, parts.foot), split, h("main", { class: "right", "aria-label": "Talk to the agent" }, parts.top, parts.view, parts.waiting, parts.quick, bar.el));
 
 function top(agent) {
-  if (state.view === "new" || !agent) return [h("b", {}, "Start an agent"), h("span", { class: "gap" }), side.button("Past chats", "past")];
+  if (state.view === "new" || !agent) return [h("b", {}, "Start an agent"), h("span", { class: "gap" }), side.button("Chats", "past")];
   const mark = agent.stopping ? "queued" : markOf(agent);
   return [
     h("span", { class: `state ${mark}` }, stateMark(mark)),
@@ -62,7 +62,7 @@ function top(agent) {
     isResting(agent) && ["paused", "failed"].includes(agent.status) && side.button("Continue", "continue"),
     agent.status === "failed" && side.button("Try again", "again", { title: "Send the last message again" }),
     state.view === "chat" ? [isResting(agent) && side.button("New chat", "new-chat"), side.button("Overview", "view", { "data-view": "now" })] : side.button("Chat", "view", { "data-view": "chat" }),
-    side.button(["Past", h("span", { class: "wide" }, "chats")], "past", { "aria-label": "Past chats" }),
+    side.button("Chats", "past"),
   ];
 }
 
@@ -336,7 +336,7 @@ async function start() {
   dashboard.servers?.(takeServers);
   while (!(await loadAll())) await new Promise((again) => setTimeout(again, 3000));
   form.look();
-  dashboard.opened((id) => select(id));
+  dashboard.opened(open);
   // Times go on, and an agent can become quiet without anything happening
   setInterval(() => innerWidth && draw(), 5000);
 }

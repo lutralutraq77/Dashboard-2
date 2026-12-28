@@ -1,4 +1,4 @@
-// The windows behind More, and the past chats. Each one is a function that opens it. The one for
+// The windows behind More, and the chats. Each one is a function that opens it. The one for
 // local models is in models.js, those for roles, buttons and the pinned note are in lists.js.
 
 import { ask, askText, h, openDialog } from "/dom.js";
@@ -56,7 +56,7 @@ export async function remove() {
   const left = its && !its.merged && its.files.length > 0;
   const answers = [["Cancel", null], ["Remove", "keep", "danger"]];
   if (its) answers.push(["Remove with its branch", "branch", "danger"]);
-  const words = [`${agent.title} stops and leaves the list. Its chats stay under Past chats.`, its && `Its own copy of the project is deleted. The branch ${its.name} is kept unless you remove it too.`, left && "That branch has changes that are not merged."].filter(Boolean).join(" ");
+  const words = [`${agent.title} stops and leaves the list. Its chats stay under Chats.`, its && `Its own copy of the project is deleted. The branch ${its.name} is kept unless you remove it too.`, left && "That branch has changes that are not merged."].filter(Boolean).join(" ");
   const answer = await ask("Remove this agent?", words, answers);
   if (answer) tell({ do: "remove", id: agent.id, branch_too: answer === "branch" });
 }
@@ -156,7 +156,7 @@ export function commands() {
 }
 
 export function pastChats() {
-  const find = input("find", { type: "search", placeholder: "Search", "aria-label": "Search past chats" });
+  const find = input("find", { type: "search", placeholder: "Search", "aria-label": "Search chats" });
   const list = h("div", { class: "found" });
   const read = h("div", { class: "reading", tabindex: "0", role: "group", "aria-label": "The chat" });
   const foot = h("footer", {});
@@ -214,7 +214,7 @@ export function pastChats() {
     if (yes && (await tell({ do: "chat-delete", chat: chat.id }))) search();
   };
 
-  const { dialog } = openDialog("Past chats", () => h("div", { class: "past" }, h("div", {}, find, list), h("div", {}, read, foot)), { wide: true });
+  const { dialog } = openDialog("Chats", () => h("div", { class: "past" }, h("div", {}, find, list), h("div", {}, read, foot)), { wide: true });
   dialog.classList.add("tall");
   find.addEventListener("input", search);
   clear();
