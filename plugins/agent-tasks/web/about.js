@@ -1,16 +1,17 @@
 // Under the progress of an agent: its memory, its role, its pinned note, and the tries it belongs to.
 
 import { h, shape } from "/dom.js";
-import { state } from "./store.js";
+import { arrivedRules } from "./move.js";
+import { here, home, state } from "./store.js";
 import { costOf, dollars, isLocal, kilo, localName, meterOf, tooSmall, triesOf } from "./words.js";
 
 const quiet = (words, what) => h("button", { type: "button", class: "quiet small", "data-do": what }, words);
 
-export const about = (agent) => [agent.memory && memory(agent), h("div", { class: "row small muted extra", "data-key": "about" }, role(agent), note(agent)), tries(agent)];
+export const about = (agent) => [agent.memory && memory(agent), h("div", { class: "row small muted extra", "data-key": "about" }, role(agent), note(agent)), arrivedRules(agent), tries(agent)];
 
 function memory({ memory: its, with: { model } }) {
   const meter = meterOf(its);
-  const via = state.locals.find((one) => isLocal(model) && one.name === localName(model))?.via;
+  const via = here().locals.find((one) => isLocal(model) && one.name === localName(model))?.via;
   const place = (x, more) => shape("rect", { height: "100%", x: `${x}%`, ...more });
   return [
     h(
@@ -21,8 +22,8 @@ function memory({ memory: its, with: { model } }) {
       h("span", {}, meter.words),
     ),
     its.small
-      ? h("p", { class: "small bad", "data-key": "size" }, tooSmall(its.size, via), " ", quiet("Change the size", "models"))
-      : !its.known && h("p", { class: "small muted", "data-key": "size" }, `The size of this model's memory is not set, so it is used as if it had ${kilo(its.size)}. `, quiet("Set the size", "models")),
+      ? h("p", { class: "small bad", "data-key": "size" }, tooSmall(its.size, via), " ", here() === home && quiet("Change the size", "models"))
+      : !its.known && h("p", { class: "small muted", "data-key": "size" }, `The size of this model's memory is not set, so it is used as if it had ${kilo(its.size)}. `, here() === home && quiet("Set the size", "models")),
     state.memory && !its.small && details(its),
   ];
 }

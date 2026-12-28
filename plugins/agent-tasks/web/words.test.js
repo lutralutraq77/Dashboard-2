@@ -150,3 +150,31 @@ test("a new entry gets a name that is free", () => {
   assert.equal(words.freeName([], "New role"), "New role");
   assert.equal(words.freeName(list, "New role"), "New role 3");
 });
+
+test("with more servers the page says where an agent works", () => {
+  const steps = [{ id: "s1", title: "Look", status: "done" }, { id: "s2", title: "Write it", status: "running" }];
+  const one = (more) => agent({ status: "running", heard: 0, doing_since: 0, steps, asks: [], doing: "", ...more });
+  assert.equal(words.headline(one(), 0), "Working on step 2 of 2");
+  assert.equal(words.headline(one(), 0, "nas"), "Working on nas, step 2 of 2");
+  assert.equal(words.headline(one({ steps: [] }), 0, "nas"), "Working on nas");
+  assert.equal(words.headline(one({ steps: [] }), 0), "Working");
+});
+
+test("the list says in a few words how each agent is doing", () => {
+  const says = (more) => words.placeOf(agent({ status: "running", asks: [], doing: "", steps: [], ...more }));
+  assert.equal(says({ steps: [{ title: "Write it", status: "running" }] }), "Write it");
+  assert.equal(says({ doing: "Reading a.js" }), "Reading a.js");
+  assert.equal(says({}), "Getting ready");
+  assert.equal(says({ asks: [{}], moving: null }), "Waiting for your answer");
+  assert.equal(says({ status: "done", worked: 120_000 }), "Finished in 2m");
+  assert.equal(says({ status: "failed" }), "Stopped with an error");
+  assert.equal(says({ status: "paused" }), "Paused");
+  assert.equal(says({ moving: { server: "nas", arrived: false } }), "Moving to nas");
+  assert.equal(says({ moving: { server: "nas", arrived: true } }), "Arriving from nas");
+});
+
+test("a state that only a newer version knows does not break the page", () => {
+  const odd = agent({ status: "dreaming", asks: [], heard: 0, doing_since: 0 });
+  assert.deepEqual([words.markOf(odd), words.wordOf(odd), words.headline(odd, 0), words.placeOf(odd)], ["queued", "dreaming", "dreaming", "dreaming"]);
+  assert.equal(words.markOf(agent({ status: "constructor" })), "queued");
+});

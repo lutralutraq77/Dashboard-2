@@ -69,6 +69,11 @@ told the real size, or a long chat would fail instead of being shortened.
   nothing that Git could read as an option. The project's own rules in its branch stay off until a person
   here trusts the folder again.
 - **An agent never works on two servers.** From `move-pack` until `move-go` it rests on both.
+- **On the page, an id says which server it is on.** `nas/a1` is `a1` on nas. `send()` and `tell()` in
+  `web/store.js` find the way by it. A request without an id, such as one for folders, names the server.
+  `here()` has the models, roles and buttons of the agent on screen, and `home` those of this server.
+- **A server that goes away takes nothing else with it.** `settle()` in `web/store.js` chooses what is on
+  screen then, and `safely()` in `web/app.js` hides a server whose agents cannot be drawn.
 - **No sample data.** What an agent did not report is left out.
 
 ## Recipes

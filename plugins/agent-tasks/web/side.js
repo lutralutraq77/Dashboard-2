@@ -2,7 +2,8 @@
 
 import { h, stateMark } from "/dom.js";
 import { about } from "./about.js";
-import { chosen, state } from "./store.js";
+import { place } from "./move.js";
+import { chosen, home, listed, reachable, state } from "./store.js";
 import { changes } from "./text.js";
 import { ago, canMerge, count, currentStep, dollars, doneSteps, isFinished, isQuiet, lines, markOf, planOf, programSays, progressOf, time, tokens, triesOf, waitingSteps, wordOf } from "./words.js";
 
@@ -19,20 +20,31 @@ export function bar(percent, name, failed = false) {
 
 export const button = (words, what, more = {}) => h("button", { type: "button", class: "button small", "data-do": what, ...more }, words);
 
+/** The names to choose from, under their servers when there are more. */
+function names() {
+  const one = (agent) => h("option", { value: agent.id }, agent.title);
+  const all = listed();
+  if (reachable().length < 2) return all.map(one);
+  return reachable().map((side) => [side, all.filter((agent) => agent.server === side.id)]).filter(([, its]) => its.length).map(([side, its]) => h("optgroup", { label: side.name }, its.map(one)));
+}
+
 export function head() {
   const agent = chosen();
   if (!agent) return [h("h1", {}, "Agents")];
   const percent = progressOf(agent);
   // The comparison shows by itself how its tries are doing
   const compared = state.view === "compare" ? triesOf(state.agents, agent) : [];
-  const others = state.agents.filter((one) => one !== agent && (one.asks.length || (one.news && !compared.includes(one))));
+  // In the list of all agents, news has a mark of its own
+  const inList = state.sides.size > 1 ? listed() : [];
+  const others = state.agents.filter((one) => one !== agent && (one.asks.length || (one.news && !compared.includes(one) && !inList.includes(one))));
   return [
     h(
       "div",
       { class: "row" },
-      h("select", { id: "agents", "aria-label": "Agent", class: "agents" }, state.agents.map((one) => h("option", { value: one.id }, one.title))),
+      h("select", { id: "agents", "aria-label": "Agent", class: "agents" }, names()),
       h("span", { class: `state ${markOf(agent)}` }, stateMark(markOf(agent)), wordOf(agent)),
     ),
+    place(agent),
     h(
       "div",
       { class: "row muted small" },
@@ -45,14 +57,15 @@ export function head() {
     about(agent),
     others.map((one) => {
       const needs = one.asks.length > 0;
-      return h("button", { type: "button", class: `notice ${needs ? "blocked" : ""}`, "data-key": one.id, "data-do": "pick", "data-id": one.id }, stateMark(markOf(one)), needs ? `${one.title} needs you` : `News from ${one.title}`);
+      const on = one.server === agent.server ? "" : ` on ${state.sides.get(one.server).name}`;
+      return h("button", { type: "button", class: `notice ${needs ? "blocked" : ""}`, "data-key": one.id, "data-do": "pick", "data-id": one.id }, stateMark(markOf(one)), needs ? `${one.title}${on} needs you` : `News from ${one.title}${on}`);
     }),
   ];
 }
 
 export function plan() {
   const agent = chosen();
-  if (!agent) return [h("p", { class: "muted" }, "Each agent works on this server and keeps going when you close the page. Its plan, its log and its branch are shown here.")];
+  if (!agent) return [h("p", { class: "muted" }, `Each agent works on ${state.sides.size > 1 ? "its" : "this"} server and keeps going when you close the page. Its plan, its log and its branch are shown here.`)];
   const open = openedStep(agent);
   return [
     !agent.steps.length && h("p", { class: "muted", "data-key": "none" }, agent.live ? "It has not made a plan yet." : "It has no plan."),
@@ -168,11 +181,12 @@ export function foot(now) {
         agent && item("Rename this agent", "rename"),
         agent && item("Limits", "limits", `${dollars(agent.limit)}, ${agent.minutes} minutes for a message`),
         agent && item("Remove this agent", "remove"),
+        state.sides.size > 1 && h("p", { class: "small muted" }, `Settings of ${home.name}`),
         item("Roles", "roles", "What a new agent can start as"),
         item("Your buttons", "buttons", "Messages you send often"),
-        item("Claude API key", "key", state.key ? "Saved on this server" : "Not set"),
-        state.claude && item("Claude Code", "program", programSays(state.program, now).line),
-        item("Local models", "models", state.locals.length ? count(state.locals.length, "model") : "None yet"),
+        item("Claude API key", "key", home.key ? "Saved on this server" : "Not set"),
+        home.claude && item("Claude Code", "program", programSays(home.program, now).line),
+        item("Local models", "models", home.locals.length ? count(home.locals.length, "model") : "None yet"),
         item("Commands", "commands", "Work with short text commands"),
       ),
   ];

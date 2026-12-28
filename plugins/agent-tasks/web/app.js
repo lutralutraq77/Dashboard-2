@@ -1,7 +1,9 @@
 // The Agents page. This file puts the two sides on screen and says what each button does.
 //
 //   store.js    what the page knows, and requests to the program
-//   side.js     the left side: agents, plan, log, branch, More
+//   side.js     the left side: the agent, plan, log, branch, More
+//   agents.js   the list of agents on all servers, move.js moving one to another server
+//   servers.js  which server something is on; journey.js how an agent travels (both tested)
 //   now.js      the opening view, chat.js the conversation, fresh.js the form for a new agent
 //   compare.js  several tries of one task beside each other
 //   about.js    an agent's memory, role and pinned note, on the left side
@@ -14,16 +16,18 @@
 
 import { h, stateMark, toast } from "/dom.js";
 import { dashboard } from "/kit.js";
+import { allAgents } from "./agents.js";
 import { makeBar } from "./bar.js";
 import { chat, fileView, waiting } from "./chat.js";
 import { compare } from "./compare.js";
 import * as form from "./fresh.js";
 import * as lists from "./lists.js";
 import { models } from "./models.js";
+import * as move from "./move.js";
 import { now } from "./now.js";
 import { patch } from "./patch.js";
 import * as side from "./side.js";
-import { act, chosen, closeFile, draw, loadAll, onDraw, openFile, openStep, select, state, take, tell } from "./store.js";
+import { act, chosen, closeFile, draw, fetchAgent, here, home, loadAll, onDraw, openFile, openStep, reachable, select, settle, sideOf, state, take, takeServers, tell } from "./store.js";
 import * as windows from "./windows.js";
 import { currentStep, firstNeed, headline, isResting, markOf } from "./words.js";
 
@@ -32,6 +36,7 @@ const NEAR = 80;
 
 const part = (tag, more) => h(tag, more);
 const parts = {
+  list: part("div", { class: "agl", role: "group", "aria-label": "All agents" }),
   head: part("div", { class: "head" }),
   plan: part("div", { class: "plan", tabindex: "0", role: "group", "aria-label": "Plan and log" }),
   branch: part("div", { class: "branch", role: "group", "aria-label": "Branch" }),
@@ -45,14 +50,14 @@ const step = h("input", { class: "input", maxlength: "90", autocomplete: "off", 
 const addStep = h("form", { class: "row addstep", onsubmit: add }, step, h("button", { class: "button small" }, "Add"));
 const bar = makeBar({ begin, models });
 const split = h("div", { class: "between", role: "separator", "aria-orientation": "vertical", "aria-label": "Resize the two sides", tabindex: "0" });
-const page = h("div", { class: "agents-page" }, h("section", { class: "left", "aria-label": "Plan and progress" }, parts.head, parts.plan, addStep, parts.branch, parts.foot), split, h("main", { class: "right", "aria-label": "Talk to the agent" }, parts.top, parts.view, parts.waiting, parts.quick, bar.el));
+const page = h("div", { class: "agents-page" }, h("section", { class: "left", "aria-label": "Plan and progress" }, parts.list, parts.head, parts.plan, addStep, parts.branch, parts.foot), split, h("main", { class: "right", "aria-label": "Talk to the agent" }, parts.top, parts.view, parts.waiting, parts.quick, bar.el));
 
 function top(agent) {
   if (state.view === "new" || !agent) return [h("b", {}, "Start an agent"), h("span", { class: "gap" }), side.button("Past chats", "past")];
   const mark = agent.stopping ? "queued" : markOf(agent);
   return [
     h("span", { class: `state ${mark}` }, stateMark(mark)),
-    h("b", { "aria-live": "polite" }, headline(agent, Date.now())),
+    h("b", { "aria-live": "polite" }, headline(agent, Date.now(), reachable().length > 1 ? sideOf(agent).name : "")),
     h("span", { class: "gap" }),
     isResting(agent) && ["paused", "failed"].includes(agent.status) && side.button("Continue", "continue"),
     agent.status === "failed" && side.button("Try again", "again", { title: "Send the last message again" }),
@@ -71,11 +76,27 @@ function view() {
 /** The person's own buttons, above the box to type in. */
 function quick() {
   if (state.view === "new" || state.view === "compare" || !chosen()) return [];
-  const own = state.buttons.filter((one) => one.text.trim());
+  const own = here().buttons.filter((one) => one.text.trim());
   return [
     own.map((one) => side.button(one.name, "press", { "data-key": one.name, "data-text": one.text, title: one.text })),
-    h("button", { type: "button", class: "quiet small", "data-key": "+", "data-do": "buttons" }, state.buttons.length ? "Edit buttons" : "Add your own buttons"),
+    here() === home && h("button", { type: "button", class: "quiet small", "data-key": "+", "data-do": "buttons" }, home.buttons.length ? "Edit buttons" : "Add your own buttons"),
   ];
+}
+
+/** Another server can have another version of this plugin. What cannot be drawn because of it takes
+ * that server off the page, not the page itself. */
+function safely() {
+  try {
+    paint();
+  } catch (error) {
+    const others = reachable().filter((one) => one !== home);
+    const guilty = others.filter((one) => one === here());
+    if (!others.length) throw error;
+    console.error(error);
+    for (const one of guilty.length ? guilty : others) one.problem = "Is the Agents plugin the same version there?";
+    settle();
+    draw();
+  }
 }
 
 let drawn = "";
@@ -85,12 +106,18 @@ function paint() {
   // The last try that is left is an agent of its own
   if (state.view === "compare" && !agent?.attempt) state.view = "now";
   const at = Date.now();
+  patch(parts.list, allAgents());
+  parts.list.hidden = state.sides.size < 2;
   patch(parts.head, side.head());
+  move.fill();
   patch(parts.plan, side.plan());
   patch(parts.branch, side.branch());
   patch(parts.foot, side.foot(at));
-  addStep.hidden = !agent;
-  parts.branch.hidden = !agent?.branch;
+  // The question about a move needs the room
+  const asks = move.isAsked(agent);
+  parts.plan.hidden = asks;
+  addStep.hidden = !agent || asks;
+  parts.branch.hidden = !agent?.branch || asks;
   const agents = document.getElementById("agents");
   if (agents) agents.value = state.selected;
 
@@ -115,12 +142,7 @@ function paint() {
 async function begin(text) {
   const ids = await form.begin(text);
   if (!ids) return false;
-  // The event about it may come after the answer
-  const known = (id) => state.agents.some((agent) => agent.id === id);
-  for (const id of ids.filter((id) => !known(id))) {
-    const answer = await tell({ get: "agent", id });
-    if (answer && !known(id)) state.agents.unshift(answer.agent);
-  }
+  for (const id of ids) await fetchAgent(id);
   select(ids[0], ids.length > 1 ? "compare" : "now");
   return true;
 }
@@ -251,6 +273,12 @@ const ACTIONS = {
   },
   "model-remove": ({ name }) => tell({ do: "model-remove", name }),
 
+  assign: move.assign,
+  "assign-no": move.leaveIt,
+  "assign-yes": move.go,
+  "way-out": move.wayOut,
+  server: ({ server }) => form.workOn(server),
+
   past: windows.pastChats,
   rename: windows.rename,
   limits: windows.limits,
@@ -275,6 +303,7 @@ addEventListener("click", (event) => {
 });
 addEventListener("change", (event) => event.target.id === "agents" && select(event.target.value));
 parts.view.addEventListener("input", (event) => form.typed(event.target));
+parts.head.addEventListener("input", (event) => move.typed(event.target));
 addEventListener("keydown", (event) => {
   if (event.key !== "Escape" || document.querySelector("dialog[open]")) return;
   if (state.menu) state.menu = false;
@@ -301,8 +330,10 @@ split.addEventListener("keydown", (event) => {
 async function start() {
   await dashboard.start;
   document.getElementById("app").append(page);
-  onDraw(paint);
+  onDraw(safely);
   dashboard.events(take);
+  // A dashboard without linked servers may not have this
+  dashboard.servers?.(takeServers);
   while (!(await loadAll())) await new Promise((again) => setTimeout(again, 3000));
   form.look();
   dashboard.opened((id) => select(id));

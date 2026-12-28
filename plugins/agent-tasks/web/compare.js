@@ -2,7 +2,7 @@
 
 import { h, stateMark } from "/dom.js";
 import { button, plusMinus } from "./side.js";
-import { chosen, followTries, state } from "./store.js";
+import { chosen, followTries, here, state } from "./store.js";
 import { changes } from "./text.js";
 import { canMerge, costOf, count, currentStep, doneSteps, dollars, isFinished, isLocal, keepSays, lines, markOf, planOf, sentWith, time, triesOf, wordOf } from "./words.js";
 
@@ -43,6 +43,7 @@ function sure(tries, kept) {
 function card(agent) {
   const plan = planOf(agent);
   const files = agent.branch.files;
+  const side = here();
   const fact = (name, ...what) => h("div", {}, h("dt", {}, name), h("dd", {}, what));
   const says = isFinished(agent) ? agent.summary : currentStep(agent)?.about || agent.doing;
   return h(
@@ -53,7 +54,7 @@ function card(agent) {
     h(
       "dl",
       { class: "small" },
-      fact("Model", sentWith(agent.with, state.models, state.locals, state.older)),
+      fact("Model", sentWith(agent.with, side.models, side.locals, side.older)),
       agent.role && fact("Role", agent.role.name),
       fact("Steps", plan.length ? `${doneSteps(agent).length} of ${plan.length} done` : "No plan yet"),
       fact("Tests", agent.tests || (isFinished(agent) ? "Not reported" : "Not run yet")),

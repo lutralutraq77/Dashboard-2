@@ -4,7 +4,7 @@ import { h, openDialog } from "/dom.js";
 import { dashboard } from "/kit.js";
 import { patch } from "./patch.js";
 import { button } from "./side.js";
-import { state, tellForm } from "./store.js";
+import { home, tellForm } from "./store.js";
 import { field, input, keep } from "./windows.js";
 import { fitSays } from "./words.js";
 
@@ -84,7 +84,7 @@ export function models() {
   const sizes = new Map();
   const saveSize = async (event) => {
     const { name } = event.target.dataset;
-    const model = state.locals.find((one) => one.name === name);
+    const model = home.locals.find((one) => one.name === name);
     const typed = event.target.value.trim();
     const problem = (words) => (sizes.set(name, words), redraw());
     sizes.delete(name);
@@ -105,9 +105,9 @@ export function models() {
   const redraw = () =>
     patch(
       list,
-      state.locals_problem && h("p", { class: "message" }, state.locals_problem),
-      state.locals.map(line),
-      Object.entries(state.tries).map(([name, problem]) => h("p", { class: problem ? "message" : "muted", "data-key": `try-${name}` }, problem || `Trying ${name}. It has to read a file, which can take a few minutes the first time.`)),
+      home.locals_problem && h("p", { class: "message" }, home.locals_problem),
+      home.locals.map(line),
+      Object.entries(home.tries).map(([name, problem]) => h("p", { class: problem ? "message" : "muted", "data-key": `try-${name}` }, problem || `Trying ${name}. It has to read a file, which can take a few minutes the first time.`)),
     );
   list.addEventListener("change", saveSize);
   keep(dialog, redraw);
