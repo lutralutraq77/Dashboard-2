@@ -148,6 +148,91 @@ pub fn commit(tree: &Path, title: &str, note: &str) -> Result<String, String> {
     head(tree)
 }
 
+/// Whether this is the full name of a commit, and nothing that Git could read as an option.
+fn is_commit(name: &str) -> bool {
+    matches!(name.len(), 40 | 64) && name.chars().all(|c| c.is_ascii_hexdigit())
+}
+
+/// Whether a commit is there.
+pub fn holds(folder: &Path, commit: &str) -> bool {
+    is_commit(commit) && git(folder, &["cat-file", "-e", &format!("{commit}^{{commit}}")]).is_ok()
+}
+
+/// The first commits of a project. Two copies of the same project share one.
+pub fn roots(repo: &Path) -> Vec<String> {
+    let text = git(repo, &["rev-list", "--max-parents=0", "HEAD"]).unwrap_or_default();
+    text.lines().map(String::from).collect()
+}
+
+/// The newest commits here, so that another server does not send them.
+pub fn newest(repo: &Path) -> Vec<String> {
+    let format = "--format=%(objectname)";
+    let sorted = "--sort=-committerdate";
+    let places = ["refs/heads", "refs/remotes"];
+    let mut args = vec!["for-each-ref", format, sorted, "--count=100"];
+    args.extend(places);
+    let mut text = git(repo, &args).unwrap_or_default();
+    text += &git(repo, &["rev-list", "--max-count=400", "HEAD"]).unwrap_or_default();
+    let mut all: Vec<_> = text.lines().map(String::from).collect();
+    all.sort();
+    all.dedup();
+    all
+}
+
+/// Writes the commits up to HEAD to a file, without those that the other side has. False if it
+/// has them all, and then there is no file.
+pub fn bundle(tree: &Path, file: &Path, have: &[String]) -> Result<bool, String> {
+    // Commits that are only on the other side say nothing here
+    let known = have.iter().filter(|c| holds(tree, c));
+    let without: Vec<_> = known.map(|c| format!("^{c}")).collect();
+    let mut range = vec!["HEAD"];
+    range.extend(without.iter().map(String::as_str));
+    let mut args = vec!["rev-list", "--count"];
+    args.extend(&range);
+    if one_line(tree, &args)? == "0" {
+        return Ok(false);
+    }
+    let place = file.to_string_lossy();
+    let mut args = vec!["bundle", "create", &place];
+    args.extend(&range);
+    git(tree, &args).map(|_| true)
+}
+
+/// Makes a branch that ends at `head`, with the commits from a bundle if there is one.
+pub fn take(repo: &Path, name: &str, head: &str, bundle: Option<&Path>) -> Result<(), String> {
+    if !is_commit(head) {
+        return Err("the branch that came along has no commit".into());
+    }
+    let Some(bundle) = bundle else {
+        return git(repo, &["branch", "--no-track", name, head]).map(drop);
+    };
+    let to = format!("HEAD:refs/heads/{name}");
+    let args = [
+        "-c",
+        "fetch.fsckObjects=true",
+        "fetch",
+        "--quiet",
+        "--no-tags",
+        "--no-recurse-submodules",
+        "--no-write-fetch-head",
+        &bundle.to_string_lossy(),
+        &to,
+    ];
+    git(repo, &args)?;
+    let branch = format!("refs/heads/{name}");
+    if one_line(repo, &["rev-parse", "--verify", &branch])? != head {
+        delete_branch(repo, name)?;
+        return Err("the branch that came along is not complete".into());
+    }
+    Ok(())
+}
+
+/// Where a branch left the one that it will be merged into. Everything after that is new here.
+pub fn shared(repo: &Path, branch: &str, base: &str) -> Result<String, String> {
+    let of = |name: &str| format!("refs/heads/{name}");
+    one_line(repo, &["merge-base", &of(branch), &of(base)])
+}
+
 /// `to` is a commit, or None for the files as they are now.
 fn range<'a>(from: &'a str, to: Option<&'a str>) -> Vec<&'a str> {
     let mut args = vec![
@@ -336,6 +421,20 @@ pub mod tests {
             path: path.into(),
             plus,
             minus,
+        }
+    }
+
+    #[test]
+    fn only_the_full_name_of_a_commit_reaches_git() {
+        let full = "a1".repeat(20);
+        for (name, good) in [
+            (full.as_str(), true),
+            (&"b".repeat(64), true),
+            ("HEAD", false),
+            (&full[1..], false),
+            (&"-".repeat(40), false),
+        ] {
+            assert_eq!(is_commit(name), good, "{name}");
         }
     }
 

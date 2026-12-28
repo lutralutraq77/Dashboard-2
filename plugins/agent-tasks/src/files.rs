@@ -113,7 +113,7 @@ pub fn new_session() -> String {
     )
 }
 
-fn is_id(id: &str) -> bool {
+pub fn is_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 80 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
 }
 
@@ -192,6 +192,19 @@ impl Files {
     /// Which models Claude's program knows.
     pub fn models(&self) -> PathBuf {
         self.state.join("models.json")
+    }
+
+    /// What leaves for another server, and what comes from one.
+    pub fn leaving(&self) -> PathBuf {
+        self.state.join("leaving")
+    }
+
+    pub fn arriving(&self) -> PathBuf {
+        self.state.join("arriving")
+    }
+
+    pub fn answered(&self) -> PathBuf {
+        self.state.join("answered.json")
     }
 
     pub fn socket(&self) -> PathBuf {

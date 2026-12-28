@@ -155,6 +155,17 @@ pub struct Attempt {
     pub gone: f64,
 }
 
+/// An agent on its way between two servers. Until the move is over it works on neither.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct Moving {
+    /// The name of the move, the same on both servers.
+    pub id: String,
+    /// The other server.
+    pub server: String,
+    /// This is the copy that arrived, not the one that leaves.
+    pub arrived: bool,
+}
+
 /// What it may do without asking. Without an input, every use of the tool.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct Grant {
@@ -273,6 +284,15 @@ pub struct Agent {
     pub touched: bool,
     #[serde(default)]
     pub signed: String,
+    #[serde(default)]
+    pub moving: Option<Moving>,
+    /// What the agent hears about its move with its next message.
+    #[serde(default)]
+    pub moved: String,
+    /// Its branch came from another server, where anyone could have changed the project's own
+    /// rules. They stay off until a person trusts the folder again.
+    #[serde(default)]
+    pub foreign: bool,
 }
 
 /// One line, not too long.
@@ -486,6 +506,9 @@ impl Agent {
                 self.plan_in_words()
             );
         }
+        if !self.moved.is_empty() {
+            text = format!("{}\n\n{text}", self.moved);
+        }
         match self.pin_in_words() {
             Some(words) => format!("{text}\n\n{words}"),
             None => text,
@@ -516,7 +539,7 @@ impl Agent {
     pub fn has_next(&self) -> bool {
         let waiting = self.asks.iter().any(|a| !a.parked);
         let held = matches!(self.status, Status::Paused | Status::Failed);
-        !waiting && !held && !self.queue.is_empty()
+        !waiting && !held && self.moving.is_none() && !self.queue.is_empty()
     }
 
     /// How things stand when a run is over and nothing else is waiting.
@@ -704,6 +727,9 @@ pub mod tests {
             due: false,
             touched: false,
             signed: String::new(),
+            moving: None,
+            moved: String::new(),
+            foreign: false,
         }
     }
 

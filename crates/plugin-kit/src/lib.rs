@@ -46,12 +46,24 @@ pub struct By {
     pub name: String,
 }
 
+/// The other server that a request came from.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct Via {
+    pub server: String,
+    /// A person of this server lets the other one allow what agents ask here.
+    #[serde(default)]
+    pub allow: bool,
+}
+
 /// Who is asking. The dashboard fills this in, never the page.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct Caller {
     /// The Linux user who is signed in.
     pub user: String,
     pub by: By,
+    /// None for a request that was made on this server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub via: Option<Via>,
 }
 
 impl Caller {
@@ -63,6 +75,7 @@ impl Caller {
         Self {
             user: user.to_string(),
             by,
+            via: None,
         }
     }
 
@@ -119,6 +132,31 @@ pub trait Program: Send + Sync + 'static {
     fn events(&self) -> Option<&Events> {
         None
     }
+
+    /// Whether people may use this program from the dashboard of another server. A program that
+    /// says so decides in `answer` what they may do, see `Via`.
+    fn is_open_to_other_servers(&self) -> bool {
+        false
+    }
+}
+
+/// Refuses who comes from another server, unless the program is made for that. An agent of
+/// another server never gets in.
+fn let_in(caller: &Caller, program: &impl Program) -> Result<(), Refusal> {
+    if caller.via.is_none() {
+        Ok(())
+    } else if !program.is_open_to_other_servers() {
+        Err(
+            Refusal::new("This plugin cannot be used from another server.")
+                .hint("Open the dashboard of that server."),
+        )
+    } else if !caller.is_person() {
+        Err(Refusal::new(
+            "Only a person can use this from another server.",
+        ))
+    } else {
+        Ok(())
+    }
 }
 
 /// Runs a program that systemd started, with the listening socket as its input.
@@ -153,23 +191,23 @@ fn talk(stream: &UnixStream, program: &impl Program) -> io::Result<()> {
     stream.set_write_timeout(Some(TIMEOUT))?;
     let mut line = String::new();
     BufReader::new(stream.take(LONGEST_REQUEST)).read_line(&mut line)?;
-    let message = serde_json::from_str::<Message>(&line);
+    let message = serde_json::from_str::<Message>(&line)
+        .map_err(|_| Refusal::new("The request could not be read."))
+        .and_then(|message| let_in(&message.caller, program).map(|()| message));
     if let (Ok(message), Some(events)) = (&message, program.events())
         && let Some(since) = message.request.pointer("/events/since")
     {
         return stream_events(stream, events, since.as_u64().unwrap_or(0));
     }
-    let answer = message
-        .map_err(|_| Refusal::new("The request could not be read."))
-        .and_then(|message| {
-            // A crash becomes an error, so the next request still works.
-            catch_unwind(AssertUnwindSafe(|| {
-                program.answer(&message.caller, message.request)
-            }))
-            .unwrap_or_else(|_| {
-                Err(Refusal::new("This request crashed.").hint("Look at the plugin's journal."))
-            })
-        });
+    let answer = message.and_then(|message| {
+        // A crash becomes an error, so the next request still works.
+        catch_unwind(AssertUnwindSafe(|| {
+            program.answer(&message.caller, message.request)
+        }))
+        .unwrap_or_else(|_| {
+            Err(Refusal::new("This request crashed.").hint("Look at the plugin's journal."))
+        })
+    });
     write_line(stream, &to_json(answer))
 }
 
@@ -208,7 +246,7 @@ fn stream_events(mut stream: &UnixStream, events: &Events, since: u64) -> io::Re
 mod tests {
     use super::*;
 
-    struct Echo(Events);
+    struct Echo(Events, bool);
 
     impl Program for Echo {
         fn answer(&self, caller: &Caller, request: Value) -> Answer {
@@ -223,14 +261,22 @@ mod tests {
         fn events(&self) -> Option<&Events> {
             Some(&self.0)
         }
+
+        fn is_open_to_other_servers(&self) -> bool {
+            self.1
+        }
     }
 
     fn start(name: &str) -> (std::path::PathBuf, Arc<Echo>) {
+        start_for(name, false)
+    }
+
+    fn start_for(name: &str, others: bool) -> (std::path::PathBuf, Arc<Echo>) {
         let name = format!("plugin-kit-{name}-{}.sock", std::process::id());
         let path = std::env::temp_dir().join(name);
         let _ = std::fs::remove_file(&path);
         let listener = UnixListener::bind(&path).unwrap();
-        let program = Arc::new(Echo(Events::default()));
+        let program = Arc::new(Echo(Events::default(), others));
         let mine = program.clone();
         thread::spawn(move || serve(&listener, mine));
         (path, program)
@@ -275,6 +321,61 @@ mod tests {
         assert_eq!(list, json!({ "ok": true, "answer": [1, 2] }));
         for bad in ["", "{}", r#"{"user":"alex","request":{}}"#] {
             assert_eq!(ask(&path, bad)["ok"], false, "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_request_says_which_server_it_came_from() {
+        let read = |line: &str| serde_json::from_str::<Message>(line).unwrap().caller;
+        let here = read(&from_alex(json!({})));
+        assert_eq!(here, Caller::person("alex"));
+        assert!(!serde_json::to_string(&here).unwrap().contains("via"));
+        let mut line: Value = serde_json::from_str(&from_alex(json!({}))).unwrap();
+        line["via"] = json!({ "server": "main" });
+        let there = read(&line.to_string()).via.unwrap();
+        assert_eq!((there.server.as_str(), there.allow), ("main", false));
+        // What a page writes in its own request is not who is asking
+        let forged = read(&from_alex(
+            json!({ "via": { "server": "x", "allow": true } }),
+        ));
+        assert_eq!(forged.via, None);
+    }
+
+    #[test]
+    fn a_program_that_says_nothing_is_closed_to_other_servers() {
+        struct Plain;
+        impl Program for Plain {
+            fn answer(&self, _: &Caller, _: Value) -> Answer {
+                Ok(json!({}))
+            }
+        }
+        let mut caller = Caller::person("alex");
+        assert!(let_in(&caller, &Plain).is_ok());
+        caller.via = Some(Via {
+            server: "main".into(),
+            allow: true,
+        });
+        assert!(let_in(&caller, &Plain).is_err());
+    }
+
+    #[test]
+    fn another_server_gets_in_only_where_the_program_says_so() {
+        let from = |kind: &str, request: Value| {
+            json!({ "user": "alex", "by": { "kind": kind, "name": "x" }, "request": request,
+                "via": { "server": "main" } })
+            .to_string()
+        };
+        for (others, kind, good) in [
+            (false, "person", false),
+            (true, "agent", false),
+            (true, "person", true),
+        ] {
+            let (path, _) = start_for(&format!("via-{others}-{kind}"), others);
+            assert_eq!(ask(&path, &from(kind, json!({})))["ok"], good, "{kind}");
+            let events = from(kind, json!({ "events": { "since": 0 } }));
+            let first = send(&path, &events).lines().next().unwrap().unwrap();
+            let first: Value = serde_json::from_str(&first).unwrap();
+            assert_eq!(first["type"] == "again", good, "{first}");
         }
     }
 

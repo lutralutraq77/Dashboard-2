@@ -164,7 +164,7 @@ impl Office {
             with: &next.with,
             session: &agent.session,
             resume: agent.begun,
-            trusted: self.files.trusted().contains(&agent.folder),
+            trusted: self.trusts(&agent),
             own_copy: agent.branch.is_some(),
             left,
             tools: &config,
@@ -190,6 +190,7 @@ impl Office {
             live.note = agent.pin;
         }
         state.agent.begun = true;
+        state.agent.moved.clear();
         self.changed(&mut state);
         Ok(Some(child))
     }
@@ -927,6 +928,8 @@ fn retell(messages: &[Message], most: usize) -> String {
 fn starts_again(agent: &Agent, fit: &Fit, gone: bool) -> Option<&'static str> {
     if !agent.begun {
         None
+    } else if gone && !agent.moved.is_empty() {
+        Some("It came from another server, so it starts again with a summary")
     } else if gone {
         Some("Claude's copy of this chat was gone, so it starts again with a summary")
     } else if agent.light != fit.light {

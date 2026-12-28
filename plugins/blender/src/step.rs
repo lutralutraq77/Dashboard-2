@@ -31,6 +31,7 @@ fn ask(socket: &Path, name: &str, request: &Value) -> io::Result<Value> {
                 kind: Kind::Agent,
                 name: name.into(),
             },
+            via: None,
         },
         request: request.clone(),
     };
