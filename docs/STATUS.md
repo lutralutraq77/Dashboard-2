@@ -4,12 +4,11 @@ Update this file when a milestone changes. The plan is in `PLAN.md`.
 
 ## Pieces of "two servers on one dashboard"
 
-0 of 3 done. Finished means that you can see two servers on one page, and that agents and workflows run on either
+1 of 3 done. Finished means that you can see two servers on one page, and that agents and workflows run on either
 one or on both.
 
-1. In progress, waits for the merge: the link, both servers on every dashboard, and hiding one that does not answer.
-2. In progress, waits for the merge: agents and workflows on either server, from one page. The page of Agents for it is in
-   a pull request of its own.
+1. Done: the link, both servers on every dashboard, and hiding one that does not answer.
+2. In progress, waits for the merge: agents and workflows on either server, from one page. The page of Agents for it is merged.
 3. Not started: one agent or one workflow that works on both.
 
 ## Done
@@ -76,9 +75,8 @@ one needs no new version of the plugin. Claude Code is updated once a day while 
 another server, with its chat, plan, pinned note, role, spending and queue. Its branch goes along if the
 folder there is the same Git project. A person there can use the agents here, within limits. The page lists the
 agents of all linked servers, starts one on either, and moves one after a question. A server that does not
-answer leaves the page by itself, with one line that says so. All of this shows up once the dashboard gives
-the page its linked servers (`dashboard.servers` in `web/kit.js`), which is not there yet. An agent on both
-servers at once, with a helper, is not there either.
+answer leaves the page by itself, with one line that says so. An agent on both
+servers at once, with a helper, is not there yet.
 
 **The Blender plugin.** Blender without a display: a 3D view to move and change objects, scripts, a
 render queue and undo. Each job runs locked away from the person's other files and the network. Its
