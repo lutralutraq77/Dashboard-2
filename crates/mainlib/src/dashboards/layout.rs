@@ -845,7 +845,7 @@ fn to_json(item: &Item) -> Value {
 /// A JSON Schema for dashboard files, so text editors can suggest names and check them.
 pub fn schema() -> Value {
     let server_name = json!({
-        "type": "string", "maxLength": MAX_SERVER_NAME, "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$",
+        "type": "string", "maxLength": MAX_SERVER_NAME, "pattern": "^[a-z]([a-z0-9-]*[a-z0-9])?$",
     });
     let accepts = |accepts| match accepts {
         Accepts::Text => json!({ "type": "string", "maxLength": LONGEST_TITLE }),

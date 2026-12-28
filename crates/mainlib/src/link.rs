@@ -329,7 +329,8 @@ impl Events {
                 let digits = self.line.take(longer)?;
                 length = digits.iter().fold(0, |n, d| n << 8 | u64::from(*d));
             }
-            if length + self.parts.len() as u64 > defaults::MAX_LINK_EVENT as u64 {
+            let whole = length.saturating_add(self.parts.len() as u64);
+            if whole > defaults::MAX_LINK_EVENT as u64 {
                 return Err(invalid("it sends too much at once").into());
             }
             let inside = self.line.take(length as usize)?;
@@ -558,8 +559,10 @@ mod tests {
     fn events_that_are_wrong_end_the_link() {
         let mut huge = vec![0x81, 127];
         huge.extend((defaults::MAX_LINK_EVENT as u64 + 1).to_be_bytes());
+        let endless = [vec![0x80, 127], vec![0xff; 8]].concat();
         for (bytes, words) in [
             (huge, "too much"),
+            ([frame(0x01, b"["), endless].concat(), "too much"),
             (vec![0x81, 0x80 | 2, 0, 0, 0, 0, 1, 1], "the way a server"),
             (frame(0x81, b"not json"), "makes no sense"),
         ] {

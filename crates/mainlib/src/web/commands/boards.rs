@@ -9,7 +9,7 @@ use crate::{
     dashboards::{files::Kind, layout},
     session::Request,
 };
-use rules::servers::THIS;
+use rules::servers::{ANY_LINKED, THIS};
 
 const KIND: Kind = Kind::Dashboards;
 
@@ -103,8 +103,13 @@ fn without(mut layout: Value, at: &mut usize) -> Option<Value> {
 }
 
 /// Whose tiles are in a part: `this` or the name of a linked server, if they are all of one.
-fn owner<'a>(part: &'a Value) -> Option<&'a str> {
-    let of = |tile: &'a Value| tile["server"].as_str().unwrap_or(THIS);
+/// `first` is the linked server that `linked` means.
+fn owner<'a>(part: &'a Value, first: &'a str) -> Option<&'a str> {
+    let of = |tile: &'a Value| match tile["server"].as_str() {
+        None => THIS,
+        Some(ANY_LINKED) => first,
+        Some(name) => name,
+    };
     let tiles = tiles_of(part);
     let first = of(tiles.first()?);
     tiles.iter().all(|tile| of(tile) == first).then_some(first)
@@ -112,11 +117,11 @@ fn owner<'a>(part: &'a Value) -> Option<&'a str> {
 
 /// Lets the first two parts beside each other that belong to different servers change places.
 /// False if there are none.
-fn swap_sides(layout: &mut Value) -> bool {
+fn swap_sides(layout: &mut Value, first: &str) -> bool {
     if let Some(sides) = layout.get_mut("columns").and_then(Value::as_array_mut) {
         let owners: Vec<_> = sides
             .iter()
-            .map(|side| owner(side).map(str::to_string))
+            .map(|side| owner(side, first).map(str::to_string))
             .collect();
         let this = owners.iter().position(|o| o.as_deref() == Some(THIS));
         let far = owners
@@ -129,7 +134,7 @@ fn swap_sides(layout: &mut Value) -> bool {
     }
     let list = layout::LISTS.iter().find(|name| layout[**name].is_array());
     let parts = list.and_then(|name| layout[*name].as_array_mut());
-    parts.is_some_and(|parts| parts.iter_mut().any(swap_sides))
+    parts.is_some_and(|parts| parts.iter_mut().any(|part| swap_sides(part, first)))
 }
 
 /// The text of a dashboard with another `show`, or without it. Everything else stays as it is.
@@ -272,7 +277,9 @@ async fn change(app: &App, caller: &Caller, line: &Line) -> Answer {
         "swap-servers" => {
             let old = find(app, caller, line.word(0)).await?;
             let mut layout = old["layout"].clone();
-            if !swap_sides(&mut layout) {
+            let linked = app.links.all();
+            let first = linked.first().map_or(ANY_LINKED, |far| &far.server.name);
+            if !swap_sides(&mut layout, first) {
                 return Err(wrong("This dashboard has no two servers side by side."));
             }
             arrange(app, caller, &old, layout, "swapped the servers on").await

@@ -437,7 +437,7 @@ async fn commands_choose_and_swap_the_servers_of_a_dashboard() {
     let two = Two::new().await;
     start_files(&two.main);
     let cookie = two.main.cookie("alex").await;
-    let text = "new-dashboard Both\nrows:\n  - type: audit\n  - columns:\n    - {type: audit}\n    - {type: chart, metrics: [cpu], server: nas}\n";
+    let text = "new-dashboard Both\nrows:\n  - type: audit\n  - columns:\n    - {type: audit}\n    - rows:\n      - {type: chart, metrics: [cpu], server: nas}\n      - {type: system, server: linked}\n";
     let (status, answer) = says(&two, &cookie, text).await;
     assert_eq!(status, 200, "{answer}");
     let old = two.ask(&cookie, "/api/dashboards/both").await.1;
@@ -466,8 +466,8 @@ async fn commands_choose_and_swap_the_servers_of_a_dashboard() {
     assert_eq!(status, 200, "{answer}");
     let sides = read().await["layout"]["rows"][1]["columns"].clone();
     assert_eq!(
-        (&sides[0]["server"], &sides[1]["type"]),
-        (&json!("nas"), &json!("audit"))
+        (&sides[0]["rows"][1]["server"], &sides[1]["type"]),
+        (&json!("linked"), &json!("audit"))
     );
     let (status, answer) = says(&two, &cookie, "swap-servers live").await;
     assert_eq!(status, 400, "{answer}");

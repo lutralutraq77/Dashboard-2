@@ -10,7 +10,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use serde_json::{Map, Value, json};
@@ -52,6 +52,8 @@ pub struct Copy {
     pub state: State,
     /// When it last said something, by the clock of this server.
     pub heard: u64,
+    /// The same by a clock that nobody can set back.
+    alive: Option<Instant>,
     pub problem: Option<Problem>,
     /// Its name for itself, its system, and whose view this is.
     pub about: Value,
@@ -163,7 +165,9 @@ impl Far {
     /// of its dashboard takes only a moment. True if that is news.
     fn failed(&self, problem: Problem) -> bool {
         let mut copy = self.copy.write().unwrap();
-        let silent = now().saturating_sub(copy.heard) >= defaults::LINK_SILENCE.as_millis() as u64;
+        let silent = copy
+            .alive
+            .is_none_or(|at| at.elapsed() >= defaults::LINK_SILENCE);
         let was = copy.state;
         if silent || !matches!(problem, Problem::Away(_)) {
             copy.state = State::Down;
@@ -183,6 +187,7 @@ impl Far {
                 let mut copy = self.copy.write().unwrap();
                 copy.take(event, &mut first);
                 copy.heard = now();
+                copy.alive = Some(Instant::now());
                 // Its lists come right after the start. Before that there is nothing to show.
                 if !first {
                     copy.state = State::Up;
@@ -437,7 +442,7 @@ mod tests {
     fn a_server_is_offline_after_a_silence_or_a_refusal() {
         let far = far();
         far.copy.write().unwrap().state = State::Up;
-        far.copy.write().unwrap().heard = now();
+        far.copy.write().unwrap().alive = Some(Instant::now());
         // Its dashboard may only be starting again.
         assert!(far.failed(Problem::Away("gone".into())));
         assert_eq!(far.look(|copy| copy.state), State::Up);
@@ -445,8 +450,10 @@ mod tests {
         assert_eq!(far.view()["heard"], Value::Null);
         assert!(!far.failed(Problem::Away("gone".into())));
 
-        let long_ago = now() - defaults::LINK_SILENCE.as_millis() as u64;
+        // It was last heard at a time that is still to come, because the clock was set back.
+        let long_ago = now() + 60_000;
         far.copy.write().unwrap().heard = long_ago;
+        far.copy.write().unwrap().alive = Instant::now().checked_sub(defaults::LINK_SILENCE);
         assert!(far.failed(Problem::Away("gone".into())));
         let view = far.view();
         assert_eq!(
@@ -458,7 +465,7 @@ mod tests {
         assert!(!far.failed(Problem::Away("gone".into())));
 
         far.copy.write().unwrap().state = State::Up;
-        far.copy.write().unwrap().heard = now();
+        far.copy.write().unwrap().alive = Some(Instant::now());
         assert!(far.failed(Problem::Refused("no".into())));
         assert_eq!(far.look(|copy| copy.state), State::Down);
     }

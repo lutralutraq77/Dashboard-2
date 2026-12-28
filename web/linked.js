@@ -41,6 +41,7 @@ export function createLinked(page, ctx) {
       feed: its,
       server: { ...aboutOf(name), terminal: false },
       looksOnly: true,
+      missing: "",
       picked: null,
       pick(of) {
         far.picked = of;

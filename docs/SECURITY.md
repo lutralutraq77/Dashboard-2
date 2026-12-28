@@ -39,8 +39,9 @@ lets those people without a password.
 
 [Two servers on one page](GUIDE.md#two-servers-on-one-page) need a key, which one of them makes for the other.
 
-- The key only lets the other server look: readings, history and lists of what runs. It cannot start, stop or change
-  anything, read logs or files, or sign in.
+- The key only lets the other server look: readings, history, lists of what runs, and the Action log as its person
+  sees it. A key for root therefore shows what everyone did, so choose another person. It cannot start, stop or
+  change anything, read other logs or files, or sign in.
 - It stands for one person. When they may no longer sign in, it stops working. `sudo mainlib server unshare NAME`
   ends it at once.
 - The server that made it keeps only a hash. The other one keeps it in `/etc/mainlib/servers.yaml`, which only root

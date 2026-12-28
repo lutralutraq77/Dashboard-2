@@ -153,7 +153,7 @@ fn parse<T: Entry>(text: &str) -> Result<Vec<T>, String> {
         let name = entry.name();
         if !is_server_name(name) {
             return Err(format!(
-                "name: {name:?} is not a name; use small letters, digits and dashes, at most {}",
+                "name: {name:?} is not a name; use small letters, digits and dashes, a letter first, at most {}",
                 rules::servers::MAX_SERVER_NAME
             ));
         }
@@ -412,7 +412,7 @@ pub fn tool(
             return Ok(());
         }
         Err(format!(
-            "{name:?} cannot be the name of a server; use small letters, digits and dashes"
+            "{name:?} cannot be the name of a server; use small letters, digits and dashes, a letter first"
         ))
     };
     match words[..] {
@@ -728,6 +728,7 @@ mod tests {
             ("", "server"),
             ("-", "server"),
             ("this", "server"),
+            ("7", "server"),
         ] {
             assert_eq!(own_name(host), name);
         }

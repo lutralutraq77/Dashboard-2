@@ -638,11 +638,11 @@ export function showDashboards(root, server, ended) {
     if (!(await leaveEditing())) return;
     if (list.dashboards.some((d) => d.id === "overview")) await leaveFor("overview");
     if (gone || !here) return;
+    // A choice of one server would hide the new side too, as soon as it is saved.
+    if (here.show) await linked.show(null);
+    if (gone || !here) return;
     const tiles = L.places(here.layout).flatMap(L.tilesOf);
-    if (tiles.some((tile) => serverOf(tile, feed.servers) === name)) {
-      if (here.show) await linked.show(null);
-      return;
-    }
+    if (tiles.some((tile) => serverOf(tile, feed.servers) === name)) return;
     edit();
     // It is saved like any other change, so that it can be looked at first.
     editor?.beside(sideFor(name));

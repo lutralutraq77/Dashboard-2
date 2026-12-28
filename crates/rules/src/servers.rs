@@ -8,14 +8,19 @@ pub const ANY_LINKED: &str = "linked";
 /// And this means the server that the dashboard belongs to.
 pub const THIS: &str = "this";
 
-/// Whether `name` can be the name of a linked server: small letters, digits and dashes.
+/// Words that YAML does not read as text.
+const YAML_WORDS: [&str; 9] = ["null", "true", "false", "yes", "no", "on", "off", "y", "n"];
+
+/// Whether `name` can be the name of a linked server: small letters, digits and dashes, with a
+/// letter first. So it is text in every YAML file without quotes.
 pub fn is_server_name(name: &str) -> bool {
     let letter = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit();
     name.len() <= MAX_SERVER_NAME
-        && name.starts_with(letter)
+        && name.starts_with(|c: char| c.is_ascii_lowercase())
         && name.ends_with(letter)
         && name.chars().all(|c| letter(c) || c == '-')
         && ![ANY_LINKED, THIS].contains(&name)
+        && !YAML_WORDS.contains(&name)
 }
 
 /// What a page may ask of a linked server, after `/api/`. All of it only looks.
@@ -45,12 +50,16 @@ mod tests {
 
     #[test]
     fn names_of_servers() {
-        for good in ["nas", "n", "7", "media-box-2", &"a".repeat(30)] {
+        for good in ["nas", "a", "n7", "media-box-2", &"a".repeat(30)] {
             assert!(is_server_name(good), "{good}");
         }
         for bad in [
             "",
             "-nas",
+            "7",
+            "1e5",
+            "no",
+            "null",
             "nas-",
             "Nas",
             "my nas",
