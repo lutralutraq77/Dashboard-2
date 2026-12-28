@@ -217,6 +217,8 @@ pub const MOST_SERVERS: usize = 8;
 pub const LINK_CONNECT_TIME: Duration = Duration::from_secs(5);
 pub const LINK_NOTES_TIME: Duration = Duration::from_secs(60);
 pub const LINK_ANSWER_TIME: Duration = Duration::from_secs(20);
+/// Longer than the program of a plugin may take there, so its server says what went wrong.
+pub const LINK_PLUGIN_TIME: Duration = Duration::from_secs(25);
 pub const LINK_SILENCE: Duration = Duration::from_secs(8);
 /// Longest wait between tries to reach a server that is offline.
 pub const LINK_RETRY: Duration = Duration::from_secs(8);

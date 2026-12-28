@@ -63,7 +63,7 @@ Options, all with a default:
 For agent add:
   --user NAME  --rights look|ask|change
 For server share:
-  --user NAME  --address ADDRESS:PORT";
+  --user NAME  --address ADDRESS:PORT  --agents NAME  --allow-once";
 
 struct Options {
     config: PathBuf,
@@ -79,6 +79,8 @@ struct Options {
     shared: PathBuf,
     address: Option<String>,
     user: Option<String>,
+    agents: Option<String>,
+    allow_once: bool,
     rights: Option<String>,
     rest: Vec<String>,
 }
@@ -98,6 +100,8 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
         shared: defaults::SHARED_FILE.into(),
         address: None,
         user: None,
+        agents: None,
+        allow_once: false,
         rights: None,
         rest: Vec::new(),
     };
@@ -115,6 +119,8 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
             "--shared" => options.shared = value()?.into(),
             "--address" => options.address = Some(value()?),
             "--user" => options.user = Some(value()?),
+            "--agents" => options.agents = Some(value()?),
+            "--allow-once" => options.allow_once = true,
             "--rights" => options.rights = Some(value()?),
             "--sessions" => options.sessions = value()?.into(),
             "--plugins" => options.plugins = Places::under(Path::new(&value()?)),
@@ -264,6 +270,8 @@ fn server(options: Options) -> Result<(), String> {
         config: read_config(&options.config)?,
         user: options.user.or(sudo),
         address: options.address,
+        agents: options.agents,
+        allow_once: options.allow_once,
     };
     let is_user = |name: &str| helper::uid_of(name).is_some();
     println!("{}", servers::tool(&here, &options.rest, is_user)?);
@@ -329,6 +337,7 @@ fn run_web(options: Options) -> Result<(), String> {
                     },
                     watcher: options.watcher,
                     groups_of: people::groups_of,
+                    uid_of: helper::uid_of,
                 },
                 system::read(root),
                 Plugins::load(options.plugins),

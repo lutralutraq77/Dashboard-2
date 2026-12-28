@@ -2,14 +2,16 @@
 //! asking; a page cannot. A plugin that fails gives an error here and nothing else notices.
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use plugin_kit::Caller;
+use plugin_kit::{Caller, Via};
+use tokio::sync::{OwnedSemaphorePermit, mpsc};
 
 use super::*;
 use crate::{
-    act,
+    act, link,
+    links::Far,
     plugins::{
         client,
-        manifest::{Manifest, Permission, is_file_name},
+        manifest::{Manifest, Permission, Settings, is_file_name},
     },
 };
 
@@ -28,6 +30,15 @@ pub fn router() -> Router<Arc<App>> {
         .route("/api/plugins/{id}/tile", post(tile))
         .route("/api/plugins/{id}/events", any(events))
         .route("/plugins/{id}/{*file}", get(file))
+        .layer(DefaultBodyLimit::max(defaults::MAX_FILE_REQUEST))
+}
+
+/// What linked servers may ask, with their key.
+pub fn for_servers() -> Router<Arc<App>> {
+    Router::new()
+        .route("/api/link/plugins/{id}/ask", post(far_ask))
+        .route("/api/link/plugins/{id}/tile", post(far_tile))
+        .route("/api/link/plugins/{id}/events", any(far_events))
         .layer(DefaultBodyLimit::max(defaults::MAX_FILE_REQUEST))
 }
 
@@ -139,18 +150,72 @@ fn not_yours() -> ApiError {
         .hint("It is off, not on this server, or not for you. See: sudo mainlib plugin list")
 }
 
-fn program_of(app: &App, id: &str, session: &Session) -> Result<(Manifest, PathBuf), ApiError> {
-    let good = app
-        .plugins
-        .for_person(id, &session.user)
-        .ok_or_else(not_yours)?;
+/// Who asks a plugin here: a person who is signed in, or one who uses a linked server.
+struct Asker {
+    user: String,
+    uid: u32,
+    via: Option<Via>,
+}
+
+impl Asker {
+    fn here(session: Session) -> Self {
+        Self {
+            user: session.user,
+            uid: session.uid,
+            via: None,
+        }
+    }
+
+    /// The person whose plugins the linked server with this key may use. Who that is and what they
+    /// may do comes from the key, never from the request.
+    async fn from_server(app: &App, headers: &HeaderMap) -> Result<Self, ApiError> {
+        let guest = app.guest(headers)?;
+        let refused = |words: &str| ApiError::new(StatusCode::FORBIDDEN, words);
+        let user = app.agents_for(&guest).ok_or_else(|| {
+            refused("This server does not share its agents.")
+                .hint("Make a new key there with: sudo mainlib server share NAME --agents PERSON")
+        })?;
+        let (uid_of, name) = (app.ways.uid_of, user.to_string());
+        let uid = tokio::task::spawn_blocking(move || uid_of(&name)).await;
+        let uid = uid.ok().flatten();
+        Ok(Self {
+            uid: uid.ok_or_else(|| refused("This person is no longer on this server."))?,
+            user: user.to_string(),
+            via: Some(Via {
+                server: guest.name,
+                allow: guest.allow_once,
+            }),
+        })
+    }
+
+    fn caller(&self) -> Caller {
+        let mut caller = Caller::person(&self.user);
+        caller.via = self.via.clone();
+        caller
+    }
+
+    /// For the action log.
+    fn via(&self) -> String {
+        match &self.via {
+            None => "person".into(),
+            Some(via) => format!("server {}", via.server),
+        }
+    }
+}
+
+fn usable(app: &App, id: &str, user: &str) -> Result<Arc<(Manifest, Settings)>, ApiError> {
+    app.plugins.for_person(id, user).ok_or_else(not_yours)
+}
+
+fn program_of(app: &App, id: &str, asker: &Asker) -> Result<(Manifest, PathBuf), ApiError> {
+    let good = usable(app, id, &asker.user)?;
     if good.0.program.is_none() {
         return Err(ApiError::new(
             StatusCode::BAD_REQUEST,
             "This plugin has no program.",
         ));
     }
-    let socket = app.plugins.places.socket_of(id, session.uid);
+    let socket = app.plugins.places.socket_of(id, asker.uid);
     Ok((good.0.clone(), socket))
 }
 
@@ -161,16 +226,24 @@ fn unreachable(name: &str, error: &str) -> ApiError {
     ))
 }
 
+/// What the page gets when there was no answer. With `no_answer`, the program may still do it.
+pub fn failed(name: &str, why: &client::Failed) -> ApiError {
+    let mut error = unreachable(name, &why.to_string());
+    if *why == client::Failed::TooLong {
+        error.body["code"] = "no_answer".into();
+    }
+    error
+}
+
 /// Gives the program's own answer. Its refusals look like those of the dashboard.
-async fn pass_on(
-    name: &str,
-    socket: &std::path::Path,
-    session: &Session,
-    request: Value,
-) -> Answer {
-    let caller = Caller::person(&session.user);
-    let answer = client::ask(socket, caller, request, defaults::PLUGIN_ANSWER_TIME).await;
-    let answer = answer.map_err(|error| unreachable(name, &error))?;
+async fn pass_on(name: &str, socket: &std::path::Path, asker: &Asker, request: Value) -> Answer {
+    let asked = client::ask(
+        socket,
+        asker.caller(),
+        request,
+        defaults::PLUGIN_ANSWER_TIME,
+    );
+    let answer = asked.await.map_err(|why| failed(name, &why))?;
     if answer["ok"] == true {
         return Ok(Json(answer));
     }
@@ -184,22 +257,61 @@ async fn pass_on(
 #[serde(deny_unknown_fields)]
 struct Ask {
     request: Value,
+    /// The linked server whose program is asked.
+    server: Option<String>,
 }
 
-/// A request from the plugin's page. One with `do` changes something, so it is written to the
-/// action log before it is passed on.
+/// A request from the plugin's page, for its program here or on a linked server.
 async fn ask(
     State(app): State<Arc<App>>,
     who: ConnectInfo<SocketAddr>,
     headers: HeaderMap,
     Path(id): Path<String>,
-    Json(Ask { request }): Json<Ask>,
+    Json(Ask { request, server }): Json<Ask>,
 ) -> Answer {
     // Pages also ask by themselves, so this does not count as the person being active.
     let (_, session) = app.session(&headers, false)?;
-    let (manifest, socket) = program_of(&app, &id, &session)?;
-    let Some(action) = request["do"].as_str() else {
-        return pass_on(&manifest.name, &socket, &session, request).await;
+    if let Some(server) = server {
+        // Its own action log says what was done there.
+        usable(&app, &id, &session.user)?;
+        let far = servers::with_agents(&app, &server, &session.user)?;
+        let path = format!("/api/link/plugins/{id}/ask");
+        return servers::ask_plugin(&app, far, path, json!({ "request": request })).await;
+    }
+    ask_here(&app, &Asker::here(session), who, &id, request).await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FarAsk {
+    request: Value,
+}
+
+/// The same from a linked server.
+async fn far_ask(
+    State(app): State<Arc<App>>,
+    who: ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(FarAsk { request }): Json<FarAsk>,
+) -> Answer {
+    let asker = Asker::from_server(&app, &headers).await?;
+    ask_here(&app, &asker, who, &id, request).await
+}
+
+/// A request with `do` changes something, so it is written to the action log before it is passed
+/// on.
+async fn ask_here(
+    app: &App,
+    asker: &Asker,
+    who: ConnectInfo<SocketAddr>,
+    id: &str,
+    request: Value,
+) -> Answer {
+    let (manifest, socket) = program_of(app, id, asker)?;
+    let action = request["do"].as_str();
+    let Some(action) = action.filter(|action| rules::servers::is_logged(action)) else {
+        return pass_on(&manifest.name, &socket, asker, request).await;
     };
     let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, ' ' | '-' | '_' | '.');
     let action: String = action.chars().filter(|c| plain(*c)).take(40).collect();
@@ -209,8 +321,8 @@ async fn ask(
     let entry = app
         .store
         .log_start(
-            &session.user,
-            "person",
+            &asker.user,
+            &asker.via(),
             &from,
             &format!("{}: {action}", manifest.name),
             &target,
@@ -223,7 +335,7 @@ async fn ask(
             )
             .hint(&error)
         })?;
-    let answer = pass_on(&manifest.name, &socket, &session, request).await;
+    let answer = pass_on(&manifest.name, &socket, asker, request).await;
     let result = match &answer {
         Ok(_) => "ok".to_string(),
         Err(error) => {
@@ -241,6 +353,16 @@ struct TileQuery {
     tile: String,
     /// The tile's settings, as they are in the dashboard file.
     settings: Value,
+    /// The linked server whose program fills it.
+    server: Option<String>,
+}
+
+fn fills(good: &(Manifest, Settings), tile: &str) -> Result<(), ApiError> {
+    if good.1.allowed.contains(&Permission::Tiles) && good.0.tiles.iter().any(|t| t.kind == tile) {
+        return Ok(());
+    }
+    let words = "This plugin does not fill a tile with this name.";
+    Err(ApiError::new(StatusCode::NOT_FOUND, words).field("tile"))
 }
 
 /// What a tile shows now.
@@ -251,101 +373,238 @@ async fn tile(
     Json(query): Json<TileQuery>,
 ) -> Answer {
     let (_, session) = app.session(&headers, false)?;
-    let good = app.plugins.for_person(&id, &session.user);
-    let good = good.ok_or_else(not_yours)?;
-    if !good.1.allowed.contains(&Permission::Tiles)
-        || !good.0.tiles.iter().any(|t| t.kind == query.tile)
-    {
-        return Err(ApiError::new(
-            StatusCode::NOT_FOUND,
-            "This plugin does not fill a tile with this name.",
-        )
-        .field("tile"));
+    fills(&*usable(&app, &id, &session.user)?, &query.tile)?;
+    if let Some(server) = &query.server {
+        let far = servers::with_agents(&app, server, &session.user)?;
+        let path = format!("/api/link/plugins/{id}/tile");
+        let body = json!({ "tile": query.tile, "settings": query.settings });
+        return servers::ask_plugin(&app, far, path, body).await;
     }
-    let (manifest, socket) = program_of(&app, &id, &session)?;
+    tile_here(&app, &Asker::here(session), &id, query).await
+}
+
+/// The same for a linked server.
+async fn far_tile(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(query): Json<TileQuery>,
+) -> Answer {
+    let asker = Asker::from_server(&app, &headers).await?;
+    tile_here(&app, &asker, &id, query).await
+}
+
+async fn tile_here(app: &App, asker: &Asker, id: &str, query: TileQuery) -> Answer {
+    fills(&*usable(app, id, &asker.user)?, &query.tile)?;
+    let (manifest, socket) = program_of(app, id, asker)?;
     let request = json!({ "tile": query.tile, "settings": query.settings });
-    pass_on(&manifest.name, &socket, &session, request).await
+    pass_on(&manifest.name, &socket, asker, request).await
 }
 
 #[derive(Deserialize)]
 struct Since {
     #[serde(default)]
     since: u64,
+    server: Option<String>,
 }
 
-/// What happens in a plugin, as it happens.
-async fn events(
-    State(app): State<Arc<App>>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-    Query(Since { since }): Query<Since>,
-    upgrade: WebSocketUpgrade,
-) -> Result<Response, ApiError> {
-    let (token, session) = app.session(&headers, false)?;
-    let (manifest, socket) = program_of(&app, &id, &session)?;
-    let busy = || {
-        ApiError::new(
-            StatusCode::TOO_MANY_REQUESTS,
-            "This plugin is open in too many places.",
-        )
-        .hint("Close some of its tabs.")
-    };
-    let place = {
-        let mut open = app.plugin_pages.lock().unwrap();
-        let places = open
-            .entry((id.clone(), session.uid))
-            .or_insert_with(|| Arc::new(Semaphore::new(defaults::PLUGIN_PAGES)));
-        places.clone().try_acquire_owned().map_err(|_| busy())?
-    };
-    let lines = client::events(&socket, Caller::person(&session.user), since).await;
+/// Who follows the events of a plugin.
+enum Follower {
+    /// A page, by its session. The second is the linked server whose events these are.
+    Page(String, Option<Arc<Far>>),
+    /// A linked server, by its key.
+    Server(HeaderMap),
+}
+
+impl Follower {
+    /// Rights can end while the events go on.
+    fn may_go_on(&self, app: &App, id: &str) -> Option<()> {
+        match self {
+            Self::Page(token, far) => {
+                let config = app.config.current();
+                let session = app.sessions.check(token, now(), &config, false)?;
+                app.plugins.for_person(id, &session.user)?;
+                let Some(far) = far else { return Some(()) };
+                let same = app.links.find(&far.server.name)?;
+                Arc::ptr_eq(&same, far).then_some(())
+            }
+            Self::Server(headers) => {
+                let guest = app.guest(headers).ok()?;
+                app.plugins.for_person(id, app.agents_for(&guest)?)?;
+                Some(())
+            }
+        }
+    }
+}
+
+/// Room for one more follower of a plugin.
+fn place_for(app: &App, who: String, uid: u32) -> Result<OwnedSemaphorePermit, ApiError> {
+    let mut open = app.plugin_pages.lock().unwrap();
+    let places = open
+        .entry((who, uid))
+        .or_insert_with(|| Arc::new(Semaphore::new(defaults::PLUGIN_PAGES)));
+    places.clone().try_acquire_owned().map_err(|_| {
+        let words = "This plugin is open in too many places.";
+        ApiError::new(StatusCode::TOO_MANY_REQUESTS, words).hint("Close some of its tabs.")
+    })
+}
+
+/// The events of the program here, line by line, until nobody takes them.
+async fn events_here(
+    app: &App,
+    id: &str,
+    asker: &Asker,
+    since: u64,
+) -> Result<mpsc::Receiver<String>, ApiError> {
+    let (manifest, socket) = program_of(app, id, asker)?;
+    let lines = client::events(&socket, asker.caller(), since).await;
     let mut lines = lines.map_err(|error| unreachable(&manifest.name, &error))?;
-    Ok(upgrade.max_message_size(1024).on_upgrade(move |socket| {
-        async move {
-            let _place = place;
-            // Reading a line must not be cut short, so it has a task of its own.
-            let (send, mut events) = tokio::sync::mpsc::channel(32);
-            let reader = tokio::spawn(async move {
-                while let Some(line) = lines.next().await {
+    let (send, events) = mpsc::channel(32);
+    // Reading a line must not be cut short, so it has a task of its own.
+    tokio::spawn(async move {
+        loop {
+            tokio::select! {
+                biased;
+                () = send.closed() => return,
+                line = lines.next() => {
+                    let Some(line) = line else { return };
                     if send.send(line).await.is_err() {
                         return;
                     }
                 }
-            });
-            // An error means that the page went away.
-            let _ = forward(&app, &token, &id, &mut events, socket).await;
-            reader.abort();
+            }
         }
-    }))
+    });
+    Ok(events)
+}
+
+/// The same from a linked server.
+async fn events_there(
+    far: &Arc<Far>,
+    id: &str,
+    since: u64,
+) -> Result<mpsc::Receiver<String>, ApiError> {
+    let name = far.server.name.clone();
+    let path = format!("/api/link/plugins/{id}/events?since={since}");
+    let (send, events) = mpsc::channel(32);
+    let mine = far.clone();
+    let opened = tokio::task::spawn_blocking(move || {
+        let mut lines = link::Events::of(&mine.server, &path)?;
+        let follow = move || {
+            // It says every moment that it is still there, so this also ends in time.
+            while let Ok(event) = lines.read() {
+                if send.is_closed() {
+                    return;
+                }
+                if event["seq"].is_u64() && send.blocking_send(event.to_string()).is_err() {
+                    return;
+                }
+            }
+        };
+        let started = std::thread::Builder::new()
+            .name(format!("events {}", mine.server.name))
+            .stack_size(512 * 1024)
+            .spawn(follow);
+        started.map(|_| ()).map_err(link::Problem::from)
+    });
+    match opened.await {
+        Ok(Ok(())) => Ok(events),
+        Ok(Err(problem)) => Err(servers::offline(&name, &problem.to_string())),
+        Err(error) => Err(servers::offline(&name, &error.to_string())),
+    }
+}
+
+/// What happens in a plugin, as it happens, here or on a linked server.
+async fn events(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Query(Since { since, server }): Query<Since>,
+    upgrade: WebSocketUpgrade,
+) -> Result<Response, ApiError> {
+    let (token, session) = app.session(&headers, false)?;
+    let uid = session.uid;
+    let (who, events, far) = match server {
+        None => {
+            let place = place_for(&app, id.clone(), uid)?;
+            let events = events_here(&app, &id, &Asker::here(session), since).await?;
+            (place, events, None)
+        }
+        Some(server) => {
+            usable(&app, &id, &session.user)?;
+            let far = servers::with_agents(&app, &server, &session.user)?;
+            let place = place_for(&app, format!("{id} of {server}"), uid)?;
+            let events = events_there(&far, &id, since).await?;
+            (place, events, Some(far))
+        }
+    };
+    let follower = Follower::Page(token, far);
+    Ok(follow(app, upgrade, id, follower, who, events))
+}
+
+/// The same for a linked server.
+async fn far_events(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Query(Since { since, .. }): Query<Since>,
+    upgrade: WebSocketUpgrade,
+) -> Result<Response, ApiError> {
+    let asker = Asker::from_server(&app, &headers).await?;
+    let place = place_for(&app, format!("{id} for {}", asker.via()), asker.uid)?;
+    let events = events_here(&app, &id, &asker, since).await?;
+    let follower = Follower::Server(headers);
+    Ok(follow(app, upgrade, id, follower, place, events))
+}
+
+fn follow(
+    app: Arc<App>,
+    upgrade: WebSocketUpgrade,
+    id: String,
+    follower: Follower,
+    place: OwnedSemaphorePermit,
+    mut events: mpsc::Receiver<String>,
+) -> Response {
+    upgrade
+        .max_message_size(1024)
+        .on_upgrade(move |socket| async move {
+            let _place = place;
+            // An error means that the other side went away.
+            let _ = forward(&app, &follower, &id, &mut events, socket).await;
+        })
 }
 
 async fn forward(
     app: &App,
-    token: &str,
+    follower: &Follower,
     id: &str,
-    events: &mut tokio::sync::mpsc::Receiver<String>,
+    events: &mut mpsc::Receiver<String>,
     mut socket: WebSocket,
 ) -> Result<(), ()> {
     let mut check = tokio::time::interval(defaults::READ_EVERY);
     loop {
-        tokio::select! {
-            line = events.recv() => {
-                let text = line.ok_or(())?;
-                let sent = socket.send(Message::text(text));
-                match tokio::time::timeout(defaults::SEND_TIMEOUT, sent).await {
-                    Ok(Ok(())) => {}
-                    _ => return Err(()),
-                }
-            }
-            // Rights can end while the page is open.
+        let text = tokio::select! {
+            line = events.recv() => line.ok_or(())?,
             _ = check.tick() => {
-                let config = app.config.current();
-                let session = app.sessions.check(token, now(), &config, false).ok_or(())?;
-                app.plugins.for_person(id, &session.user).ok_or(())?;
+                follower.may_go_on(app, id).ok_or(())?;
+                match follower {
+                    Follower::Page(..) => continue,
+                    // A server takes silence for a lost connection.
+                    Follower::Server(_) => "{}".into(),
+                }
             }
             message = socket.recv() => match message {
                 Some(Ok(Message::Close(_)) | Err(_)) | None => return Err(()),
-                Some(Ok(_)) => tokio::time::sleep(Duration::from_millis(100)).await,
+                Some(Ok(_)) => {
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                    continue;
+                }
             },
+        };
+        let sent = socket.send(Message::text(text));
+        match tokio::time::timeout(defaults::SEND_TIMEOUT, sent).await {
+            Ok(Ok(())) => {}
+            _ => return Err(()),
         }
     }
 }

@@ -156,6 +156,7 @@ impl Far {
                 "problem": copy.problem.as_ref().filter(|_| down).map(Problem::to_string),
                 "user": copy.about["user"],
                 "system": copy.about["system"],
+                "agents": copy.about["agents"],
                 "terminal": false,
             })
         })

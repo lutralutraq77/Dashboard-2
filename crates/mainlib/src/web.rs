@@ -77,6 +77,8 @@ pub struct Ways {
     pub watcher: PathBuf,
     /// Which groups a person is in.
     pub groups_of: fn(&str) -> Vec<String>,
+    /// The number of a person who is not signed in.
+    pub uid_of: fn(&str) -> Option<u32>,
 }
 
 pub struct App {
@@ -280,9 +282,10 @@ async fn guard(State(app): State<Arc<App>>, request: Request, next: Next) -> Res
     // An agent has no cookie that another website could use, and sends its key itself. So does
     // whatever fills a live tile, and a linked server.
     let path = request.uri().path();
-    let with_key =
-        (path == "/api/commands" || path.starts_with("/api/tiles/") || path == "/api/link/events")
-            && keys::key_of(headers).is_some();
+    let with_key = (path == "/api/commands"
+        || path.starts_with("/api/tiles/")
+        || path.starts_with("/api/link/"))
+        && keys::key_of(headers).is_some();
     let mut response = if !rules::host_is_ours(host, &app.system.hostname, &config.names) {
         ApiError::new(
             StatusCode::MISDIRECTED_REQUEST,
@@ -367,6 +370,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/events", any(events::connect))
         .route("/api/link", get(servers::about))
         .route("/api/link/events", any(events::connect_server))
+        .merge(plugins::for_servers())
         .route("/api/servers/{name}/{*path}", get(servers::pass_on))
         .route("/api/logs", any(logs::connect))
         .route("/api/updates/notes", get(updates::send_notes))

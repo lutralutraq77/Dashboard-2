@@ -6,11 +6,13 @@ use plugin_kit::{Answer, Caller, Events, Program, Refusal};
 
 use super::*;
 use crate::plugins::{
+    client::Failed,
     live::tests::{SETTINGS as FOR_ALEX, put},
     manifest::tests::GOOD,
 };
+use crate::web::plugins::failed;
 
-struct Notes(Events);
+pub struct Notes(pub Events, pub bool);
 
 impl Program for Notes {
     fn answer(&self, caller: &Caller, request: Value) -> Answer {
@@ -23,11 +25,21 @@ impl Program for Notes {
     fn events(&self) -> Option<&Events> {
         Some(&self.0)
     }
+
+    fn is_open_to_other_servers(&self) -> bool {
+        self.1
+    }
 }
 
 /// A site with the plugin "notes" for alex, and its program running.
 fn with_notes() -> Site {
     let site = Site::new();
+    add_notes(&site, false);
+    site
+}
+
+/// Puts the plugin on this site. `others` is whether people of other servers may use it.
+pub fn add_notes(site: &Site, others: bool) -> Arc<Notes> {
     let places = &site.app.plugins.places;
     put(places);
     site.app.plugins.refresh();
@@ -35,9 +47,10 @@ fn with_notes() -> Site {
     let socket = places.socket_of("notes", 7);
     fs::create_dir_all(socket.parent().unwrap()).unwrap();
     let listener = Listener::bind(socket).unwrap();
-    let program = Arc::new(Notes(Events::default()));
-    std::thread::spawn(move || plugin_kit::serve(&listener, program));
-    site
+    let program = Arc::new(Notes(Events::default(), others));
+    let mine = program.clone();
+    std::thread::spawn(move || plugin_kit::serve(&listener, mine));
+    program
 }
 
 async fn ask(site: &Site, cookie: &str, path: &str, body: Value) -> (StatusCode, Value) {
@@ -80,6 +93,7 @@ async fn what_changes_something_is_in_the_action_log() {
         json!({ "read": "all" }),
         json!({ "do": "add <b>", "id": "n1" }),
         json!({ "do": "refuse" }),
+        json!({ "do": "move-part", "data": "a piece" }),
     ] {
         ask(&site, &cookie, path, json!({ "request": request })).await;
     }
@@ -112,6 +126,17 @@ async fn a_program_that_is_gone_leaves_the_rest_working() {
     site.app.plugins.refresh();
     let notices = json!(site.app.notices()).to_string();
     assert!(notices.contains("The plugin notes has a mistake"));
+}
+
+#[test]
+fn a_program_that_takes_too_long_is_told_apart_from_one_that_is_gone() {
+    let late = failed("Notes", &Failed::TooLong);
+    assert_eq!(late.status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(late.body["code"], "no_answer");
+    let gone = failed("Notes", &Failed::Broken("no socket".into()));
+    assert_eq!(gone.status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(gone.body["code"], Value::Null);
+    assert!(gone.body["hint"].as_str().unwrap().contains("no socket"));
 }
 
 #[tokio::test]

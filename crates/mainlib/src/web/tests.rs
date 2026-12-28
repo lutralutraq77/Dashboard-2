@@ -74,6 +74,7 @@ impl Site {
                     "alex" => vec!["docker".into()],
                     _ => vec![],
                 },
+                uid_of: |user| (user != "gone").then_some(7),
             },
             System {
                 hostname: "box".into(),

@@ -208,6 +208,18 @@ impl Plugins {
         list.collect()
     }
 
+    /// The plugins with a program that this person may use now.
+    pub fn programs_for(&self, user: &str) -> Vec<String> {
+        let all = self.all.read().unwrap();
+        let usable = all.iter().filter(|(_, plugin)| {
+            plugin.good.as_deref().is_some_and(|(manifest, settings)| {
+                manifest.program.is_some()
+                    && rules::may_use_plugin(settings.on, &settings.people, user)
+            })
+        });
+        usable.map(|(id, _)| id.clone()).collect()
+    }
+
     pub fn problems(&self) -> Vec<(String, String)> {
         let all = self.all.read().unwrap();
         all.iter()
