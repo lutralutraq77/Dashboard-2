@@ -71,6 +71,11 @@ tried up to three ways at once, compared side by side.
 **Agents, new models by themselves.** The page offers the models that Claude Code on this server names, so a new
 one needs no new version of the plugin. Claude Code is updated once a day while no agent works, or from More.
 
+**Agents, ready for a second server.** The program of the plugin can hand an agent to the same program on
+another server, with its chat, plan, pinned note, role, spending and queue. Its branch goes along if the
+folder there is the same Git project. A person there can use the agents here, within limits. Nothing on the
+page uses it yet: that needs the link between the two dashboards.
+
 **The Blender plugin.** Blender without a display: a 3D view to move and change objects, scripts, a
 render queue and undo. Each job runs locked away from the person's other files and the network. Its
 `AGENTS.md` explains it.

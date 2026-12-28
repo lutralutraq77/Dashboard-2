@@ -562,6 +562,7 @@ pub mod tests {
         Caller {
             user: "alex".into(),
             by,
+            via: None,
         }
     }
 

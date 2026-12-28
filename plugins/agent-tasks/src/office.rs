@@ -5,7 +5,7 @@ use std::{
     collections::{BTreeMap, HashMap},
     path::{Path, PathBuf},
     process::Command,
-    sync::{Arc, Condvar, Mutex, MutexGuard, atomic::AtomicBool},
+    sync::{Arc, Condvar, Mutex, MutexGuard, RwLock, atomic::AtomicBool},
     thread,
     time::{Duration, Instant},
 };
@@ -21,6 +21,7 @@ use crate::{
     local::{self, Local},
     memory,
     models::Known,
+    once::Answered,
     record::{Agent, Choice, FileChange, From, Level, Queued, RoleCopy, Status, StepStatus},
     settings::{EFFORTS, HIGHEST_LIMIT, MOST_MINUTES, MOST_TRIES, WAITS},
     update,
@@ -110,6 +111,12 @@ pub struct Office {
     pub updating: AtomicBool,
     /// Held while the list of models changes.
     pub learning: Mutex<()>,
+    /// What was answered to requests that may come twice.
+    pub answered: Answered,
+    /// Held by everything that changes an agent, and alone while one is packed.
+    pub changing: RwLock<()>,
+    /// Held while a part of an arriving agent is written.
+    pub arriving: Mutex<()>,
     /// Held while several tries of one task divide their money.
     pub till: Mutex<()>,
 }
@@ -157,6 +164,9 @@ impl Office {
             .map(|a| (a.id.clone(), Desk::new(a)));
         Arc::new(Self {
             desks: Mutex::new(desks.collect()),
+            answered: Answered::open(&files),
+            changing: RwLock::default(),
+            arriving: Mutex::default(),
             files,
             events: Events::default(),
             path,
@@ -171,6 +181,7 @@ impl Office {
 
     /// Lets the agents go on that were working when this program ended.
     pub fn revive(self: &Arc<Self>) {
+        self.tidy_moves();
         for desk in self.desks() {
             let mut state = desk.lock();
             state.agent.revive(now());
@@ -227,8 +238,13 @@ impl Office {
         view["live"] = state.live.is_some().into();
         view["stopping"] = state.live.as_ref().is_some_and(|l| l.why.is_some()).into();
         view["memory"] = self.memory(&state.agent);
-        view["trusted"] = self.files.trusted().contains(&state.agent.folder).into();
+        view["trusted"] = self.trusts(&state.agent).into();
         view
+    }
+
+    /// Whether the project's own rules count for an agent.
+    pub fn trusts(&self, agent: &Agent) -> bool {
+        !agent.foreign && self.files.trusted().contains(&agent.folder)
     }
 
     /// How much an agent remembers now, and what follows from the size of that memory.
@@ -409,7 +425,7 @@ impl Office {
     /// Starts working through the queue, unless that is happening already.
     pub fn start(self: &Arc<Self>, desk: &Arc<Desk>) {
         let mut state = desk.lock();
-        if state.busy || state.gone {
+        if state.busy || state.gone || !state.agent.has_next() {
             return;
         }
         state.busy = true;
@@ -567,8 +583,9 @@ impl Office {
     }
 
     /// A desk whose agent does nothing now, so that its folder or chat can be changed.
-    fn resting(&self, id: &str) -> Done<Arc<Desk>> {
+    pub fn resting(&self, id: &str) -> Done<Arc<Desk>> {
         let desk = self.desk(id)?;
+        self.stays(id)?;
         if desk.lock().busy {
             return Err(no("The agent is working.").hint("Stop it first."));
         }
@@ -645,7 +662,13 @@ impl Office {
 
     /// Takes an agent off the list. Its chats stay, and its branch too unless asked otherwise.
     pub fn remove(&self, id: &str, branch_too: bool) -> Done {
-        let desk = self.resting(id)?;
+        self.resting(id)?;
+        self.take_off(id, branch_too)
+    }
+
+    /// The same for an agent that is known to do nothing now.
+    pub fn take_off(&self, id: &str, branch_too: bool) -> Done {
+        let desk = self.desk(id)?;
         let mut state = desk.lock();
         if let Some(branch) = &state.agent.branch {
             let (repo, tree) = (Path::new(&branch.repo), Path::new(&branch.tree));
@@ -952,5 +975,8 @@ pub fn blank(id: String, with: Choice, t: u64) -> Agent {
         due: false,
         touched: false,
         signed: String::new(),
+        moving: None,
+        moved: String::new(),
+        foreign: false,
     }
 }

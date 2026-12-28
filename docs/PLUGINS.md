@@ -96,6 +96,9 @@ is one request, one line of JSON, and gets one line back.
 
 - `user` and `by` come from the dashboard, never from the page. `by.kind` is `person` or `agent`.
   Check it where only a person may do something.
+- `via` is there only when a person asks from the dashboard of another server that is linked to this
+  one. The kit refuses it unless the program returns true from `is_open_to_other_servers`: `{"server": "main", "allow": false}`. That dashboard is another computer, so decide what it may
+  do here with a list of what is allowed. `allow` says whether a person here lets it answer what an agent asks.
 - **A request that changes something has `do`.** The dashboard writes it to the action log before
   passing it on, with `id` as what it was about, and writes the result after. A request that only
   reads has no `do`.

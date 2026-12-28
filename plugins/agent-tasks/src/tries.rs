@@ -111,7 +111,7 @@ impl Office {
         Ok(ids)
     }
 
-    fn own_branch(
+    pub fn own_branch(
         &self,
         agent: &Agent,
         repo: &Path,
@@ -126,6 +126,18 @@ impl Office {
             }
             None => git::free_branch(repo, &agent.title),
         };
+        self.own_branch_named(agent, repo, base, from, name)
+    }
+
+    /// The agent's own copy, on a branch with this name. It is made if it is not there.
+    pub fn own_branch_named(
+        &self,
+        agent: &Agent,
+        repo: &Path,
+        base: &str,
+        from: &str,
+        name: String,
+    ) -> Result<Branch, String> {
         let tree = self.files.tree_of(&agent.id);
         git::add_tree(repo, &tree, &name, from)?;
         Ok(Branch {
@@ -272,7 +284,7 @@ fn first(new: &New, way: &Way, title: &str, folder: &Path) -> Agent {
 }
 
 /// Takes the branch of an agent away that never started.
-fn undo(agent: &Agent) {
+pub fn undo(agent: &Agent) {
     let Some(branch) = &agent.branch else { return };
     let (repo, tree) = (PathBuf::from(&branch.repo), PathBuf::from(&branch.tree));
     let gone =
