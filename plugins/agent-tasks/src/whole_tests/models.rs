@@ -305,6 +305,10 @@ fn a_message_that_waits_for_an_update_is_not_lost() {
     };
     waits(&id);
     assert_eq!(place.agent(&id)["queue"][0]["text"], "Hello");
+    // The page is told once, not at every look
+    let since = place.agent(&id)["doing_since"].clone();
+    thread::sleep(Duration::from_millis(350));
+    assert_eq!(place.agent(&id)["doing_since"], since);
 
     // After a restart it is still the first message, and nothing was cut off
     let mut kept = place.office.desk(&id).unwrap().lock().agent.clone();
@@ -327,4 +331,16 @@ fn a_message_that_waits_for_an_update_is_not_lost() {
     place.is(&id, "done");
     assert_eq!(place.file("count").trim(), "1");
     place.settled();
+}
+
+#[test]
+fn the_plugin_asks_for_the_models_by_itself() {
+    let place = Place::knowing(&NEW);
+    place.known(|k| k.tried = now());
+    place.office.look_after_program();
+    let until = Instant::now() + Duration::from_secs(20);
+    while place.shown() != NEW {
+        assert!(Instant::now() < until, "{:?}", place.shown());
+        thread::sleep(Duration::from_millis(10));
+    }
 }
