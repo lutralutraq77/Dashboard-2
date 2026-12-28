@@ -12,7 +12,8 @@ same program started as `mainlib-agents mcp` and talks to it over a socket.
 
 What it keeps is in `~/.local/state/mainlib/agent-tasks/`: `agents/` (a record and a log for each),
 `chats/`, `models.json` (Claude's models, and the version of its program), `trees/` (each agent's own copy of a project), `steps/` (results for Workflow), `key` and
-`trusted.json`. In `~/.config/mainlib/` are the lists that a person may also edit by hand: local
+`trusted.json`. `leaving/` and `arriving/` hold agents on their way to or from another server, and
+`answered.json` what was answered to requests that may come twice. In `~/.config/mainlib/` are the lists that a person may also edit by hand: local
 models in `agents.yaml`, roles in `agent-roles.yaml` and own buttons in `agent-buttons.yaml`.
 
 How much a model remembers decides everything about its setup: which tools an agent gets, how long
@@ -28,6 +29,9 @@ told the real size, or a long chat would fail instead of being shortened.
 | `src/record.rs` | What is known about an agent, and the rules for plan, queue and permissions |
 | `src/office.rs` | All agents of a person: start, stop, queue, merge, chats |
 | `src/tries.rs` | One task tried several ways: starting, sharing the money, keeping one |
+| `src/moves.rs` | Moving an agent to another server. Its first lines list the steps |
+| `src/link.rs` | What a person may do here from the dashboard of another server |
+| `src/once.rs` | Requests that may come twice, and are done once |
 | `src/auto.rs` | What happens without a person: buttons that send by themselves, the pinned note, learning a memory size |
 | `src/memory.rs` | What follows from the size of a model's memory, and asking a server for it |
 | `src/lists.rs` | Roles and own buttons, as YAML files |
@@ -60,6 +64,10 @@ told the real size, or a long chat would fail instead of being shortened.
 - **A model that left the list still works** for the agents and roles that have it.
 - **The program is only updated while no agent works**, here or for a step of Workflow: `in_use()` in
   `update.rs` is held during every run.
+- **Another server is another computer.** A request from it has `via`, and only what `link.rs` names is
+  done. What it sends of an agent goes through `welcome()` in `moves.rs`: no permissions, no paths, and
+  nothing that Git could read as an option.
+- **An agent never works on two servers.** From `move-pack` until `move-go` it rests on both.
 - **No sample data.** What an agent did not report is left out.
 
 ## Recipes

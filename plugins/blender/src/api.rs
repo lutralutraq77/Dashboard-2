@@ -46,6 +46,7 @@ impl Program for ForAgents {
         let caller = Caller {
             user: caller.user.clone(),
             by,
+            via: caller.via.clone(),
         };
         answer(&self.0, &caller, &request)
     }

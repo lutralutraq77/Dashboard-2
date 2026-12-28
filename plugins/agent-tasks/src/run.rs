@@ -181,6 +181,7 @@ impl Office {
         state.agent.used = agent.used;
         state.agent.light = agent.light;
         state.agent.log = agent.log;
+        state.agent.moved.clear();
         if state.live.as_ref().is_some_and(|l| l.why.is_some()) {
             return Err(String::new());
         }
@@ -927,6 +928,8 @@ fn retell(messages: &[Message], most: usize) -> String {
 fn starts_again(agent: &Agent, fit: &Fit, gone: bool) -> Option<&'static str> {
     if !agent.begun {
         None
+    } else if gone && !agent.moved.is_empty() {
+        Some("It came from another server, so it starts again with a summary")
     } else if gone {
         Some("Claude's copy of this chat was gone, so it starts again with a summary")
     } else if agent.light != fit.light {

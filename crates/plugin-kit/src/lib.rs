@@ -46,12 +46,24 @@ pub struct By {
     pub name: String,
 }
 
+/// The other server that a request came from.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct Via {
+    pub server: String,
+    /// A person of this server lets the other one allow what agents ask here.
+    #[serde(default)]
+    pub allow: bool,
+}
+
 /// Who is asking. The dashboard fills this in, never the page.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct Caller {
     /// The Linux user who is signed in.
     pub user: String,
     pub by: By,
+    /// None for a request that was made on this server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub via: Option<Via>,
 }
 
 impl Caller {
@@ -63,6 +75,7 @@ impl Caller {
         Self {
             user: user.to_string(),
             by,
+            via: None,
         }
     }
 
@@ -276,6 +289,23 @@ mod tests {
         for bad in ["", "{}", r#"{"user":"alex","request":{}}"#] {
             assert_eq!(ask(&path, bad)["ok"], false, "{bad}");
         }
+    }
+
+    #[test]
+    fn a_request_says_which_server_it_came_from() {
+        let read = |line: &str| serde_json::from_str::<Message>(line).unwrap().caller;
+        let here = read(&from_alex(json!({})));
+        assert_eq!(here, Caller::person("alex"));
+        assert!(!serde_json::to_string(&here).unwrap().contains("via"));
+        let mut line: Value = serde_json::from_str(&from_alex(json!({}))).unwrap();
+        line["via"] = json!({ "server": "main" });
+        let there = read(&line.to_string()).via.unwrap();
+        assert_eq!((there.server.as_str(), there.allow), ("main", false));
+        // What a page writes in its own request is not who is asking
+        let forged = read(&from_alex(
+            json!({ "via": { "server": "x", "allow": true } }),
+        ));
+        assert_eq!(forged.via, None);
     }
 
     #[test]

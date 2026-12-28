@@ -89,6 +89,7 @@ fn agent(name: &str) -> Caller {
     Caller {
         user: "alex".into(),
         by,
+        via: None,
     }
 }
 

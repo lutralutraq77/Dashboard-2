@@ -74,6 +74,16 @@ pub const LONGEST_MESSAGE: usize = 100_000;
 pub const LONGEST_LINE: usize = 200;
 pub const MOST_STEPS: usize = 60;
 pub const MOST_AGENTS: usize = 40;
+/// A move sends an agent to another server in parts of this many bytes. In a request they take
+/// twice as much, and a request has at most a million.
+pub const MOVE_PART: usize = 400_000;
+/// The most that an agent can take along, and how many can be arriving at the same time.
+pub const MOST_MOVED: u64 = 256 * 1024 * 1024;
+pub const MOST_ARRIVING: usize = 3;
+/// What an unfinished move left behind goes after this long.
+pub const MOVE_KEPT: Duration = Duration::from_secs(3600);
+/// How many answers are kept for requests that may come twice.
+pub const ANSWERS_KEPT: usize = 200;
 /// Lines of one file's changes that the page gets.
 pub const DIFF_LINES: usize = 3000;
 /// A new local model may take this long for its trial: it has to be loaded first.

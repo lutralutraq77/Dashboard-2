@@ -13,6 +13,7 @@ use crate::{
     local::Local,
     memory,
     models::Known,
+    moves::Arrival,
     office::{Done, New, Office, Way, no, sentence, text_of},
     record::{Choice, From, Level, Need, RoleCopy, Status, StepStatus},
     run::How,
@@ -34,22 +35,22 @@ impl Program for Api {
 /// What a request can carry. Each request uses some of these.
 #[derive(Default, Deserialize)]
 #[serde(default)]
-struct Fields {
+pub struct Fields {
     /// The agent it is about.
-    id: String,
+    pub id: String,
     text: String,
     title: String,
     folder: String,
     model: Option<String>,
     effort: Option<String>,
     thinking: Option<bool>,
-    limit: Option<f64>,
-    minutes: Option<u32>,
+    pub limit: Option<f64>,
+    pub minutes: Option<u32>,
     own_copy: bool,
     ask: String,
     question: usize,
     all: bool,
-    how: String,
+    pub how: String,
     step: Option<String>,
     path: String,
     item: String,
@@ -69,10 +70,21 @@ struct Fields {
     memory: String,
     /// The name that a role or button had before.
     was: Option<String>,
+    /// A random name for a request that may come twice. It is done once.
+    once: String,
+    /// The other server of a move, the name of the move, and its parts: see `moves.rs`.
+    server: String,
+    #[serde(rename = "move")]
+    journey: String,
+    at: u64,
+    size: u64,
+    data: String,
+    roots: Vec<String>,
+    have: Vec<String>,
 }
 
 /// What only a person may do. An agent that answers its own questions has no use for them.
-const ONLY_PEOPLE: [&str; 25] = [
+const ONLY_PEOPLE: [&str; 31] = [
     "answer",
     "allow",
     "merge",
@@ -98,6 +110,12 @@ const ONLY_PEOPLE: [&str; 25] = [
     "model-memory",
     "model-ask",
     "update",
+    "move-pack",
+    "move-part",
+    "move-in",
+    "move-done",
+    "move-go",
+    "move-cancel",
 ];
 
 impl Office {
@@ -108,6 +126,9 @@ impl Office {
                 true => Ok(json!({ "commands": commands::help() })),
                 false => self.answer_request(caller, request),
             };
+        }
+        if caller.via.is_some() && !caller.is_person() {
+            return Err(no("Only a person can use the agents of another server."));
         }
         if let Some(tile) = request["tile"].as_str() {
             return self.tile(tile, &request["settings"]);
@@ -124,14 +145,20 @@ impl Office {
                 if !caller.is_person() && ONLY_PEOPLE.contains(&what) {
                     return Err(no("Only a person can do that.").hint("Ask them."));
                 }
-                match what {
-                    "role-save" => self.with_roles(|file| self.save_role(file, &fields, request)),
+                if let Some(via) = &caller.via {
+                    self.may(via, what, &fields)?;
+                }
+                let once = fields.once.clone();
+                self.answered.once(&once, || match what {
+                    "role-save" => {
+                        self.with_roles(|file| self.save_role(file, &fields, request.clone()))
+                    }
                     "button-save" => {
                         let _turn = crate::local::turn();
                         self.save_item::<Button>(&self.files.buttons(), &fields, &request)
                     }
-                    _ => self.act(what, fields),
-                }
+                    _ => self.act(caller, what, fields),
+                })
             }
             _ => Err(no("That request is not known here.").hint("The command help lists all.")),
         }
@@ -165,13 +192,19 @@ impl Office {
             }
             "folder" => self.about_folder(&f.folder)?,
             "fit" => json!({ "fit": memory::fit_to(size(&f.memory)?) }),
+            "moving" => self.about_move(&f.id)?,
+            "move-part" => self.part(&f.id, &f.journey, f.at)?,
+            "move-fit" => self.fits_here(&f.folder, &f.roots, f.model.as_deref())?,
             "folders" => json!({ "folders": self.folders(&f.folder) }),
             _ => return Err(no(format!("There is nothing called {what} to get."))),
         })
     }
 
-    fn act(self: &Arc<Self>, what: &str, f: Fields) -> Answer {
+    fn act(self: &Arc<Self>, caller: &Caller, what: &str, f: Fields) -> Answer {
         let id = f.id.as_str();
+        if !(id.is_empty() || what.starts_with("move-") || what == "seen") {
+            self.stays(id)?;
+        }
         let step = f.step.clone().unwrap_or_default();
         match what {
             "start" => {
@@ -316,6 +349,23 @@ impl Office {
                 return Ok(json!({ "memory": size, "fit": memory::fit_to(size) }));
             }
             "update" => self.update_program()?,
+            "move-pack" => return self.pack(id, &f.server, &f.have),
+            "move-part" => return self.take_part(&f.journey, f.at, &f.data),
+            "move-in" => {
+                let server = caller.via.as_ref().map_or(&f.server, |v| &v.server);
+                return self.move_in(Arrival {
+                    journey: &f.journey,
+                    size: f.size,
+                    folder: &f.folder,
+                    server,
+                    linked: caller.via.is_some(),
+                    model: f.model.clone(),
+                    effort: f.effort.clone(),
+                });
+            }
+            "move-done" => self.move_done(id, &f.journey)?,
+            "move-go" => self.move_go(id, &f.journey, f.on)?,
+            "move-cancel" => self.move_cancel(id, &f.journey)?,
             "model-remove" => {
                 crate::local::remove(&self.files.settings, &f.name).map_err(sentence)?;
                 self.tell_all();
