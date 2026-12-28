@@ -27,7 +27,8 @@ export default {
 
     async function look(name) {
       files = "";
-      if (!shares().find((share) => share.name === name)?.open) return;
+      // A linked server says how many files are open, and keeps their names to itself.
+      if (feed.server || !shares().find((share) => share.name === name)?.open) return;
       let words;
       try {
         const answer = await api("GET", "shares/files");

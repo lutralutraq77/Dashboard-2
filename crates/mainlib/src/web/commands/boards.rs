@@ -9,6 +9,7 @@ use crate::{
     dashboards::{files::Kind, layout},
     session::Request,
 };
+use rules::servers::{ANY_LINKED, THIS};
 
 const KIND: Kind = Kind::Dashboards;
 
@@ -20,7 +21,7 @@ async fn ask(app: &App, caller: &Caller, request: Request) -> Answer {
 
 /// The dashboards of the person, in the order of their tabs.
 pub async fn list(app: &App, caller: &Caller) -> Result<Vec<Value>, ApiError> {
-    let answer = ask(app, caller, Request::List {}).await?;
+    let answer = ask(app, caller, dashboards::list_request(app)).await?;
     Ok(answer["dashboards"].as_array().cloned().unwrap_or_default())
 }
 
@@ -101,6 +102,53 @@ fn without(mut layout: Value, at: &mut usize) -> Option<Value> {
     Some(layout)
 }
 
+/// Whose tiles are in a part: `this` or the name of a linked server, if they are all of one.
+/// `first` is the linked server that `linked` means.
+fn owner<'a>(part: &'a Value, first: &'a str) -> Option<&'a str> {
+    let of = |tile: &'a Value| match tile["server"].as_str() {
+        None => THIS,
+        Some(ANY_LINKED) => first,
+        Some(name) => name,
+    };
+    let tiles = tiles_of(part);
+    let first = of(tiles.first()?);
+    tiles.iter().all(|tile| of(tile) == first).then_some(first)
+}
+
+/// Lets the first two parts beside each other that belong to different servers change places.
+/// False if there are none.
+fn swap_sides(layout: &mut Value, first: &str) -> bool {
+    if let Some(sides) = layout.get_mut("columns").and_then(Value::as_array_mut) {
+        let owners: Vec<_> = sides
+            .iter()
+            .map(|side| owner(side, first).map(str::to_string))
+            .collect();
+        let this = owners.iter().position(|o| o.as_deref() == Some(THIS));
+        let far = owners
+            .iter()
+            .position(|o| o.as_deref().is_some_and(|name| name != THIS));
+        if let (Some(this), Some(far)) = (this, far) {
+            sides.swap(this, far);
+            return true;
+        }
+    }
+    let list = layout::LISTS.iter().find(|name| layout[**name].is_array());
+    let parts = list.and_then(|name| layout[*name].as_array_mut());
+    parts.is_some_and(|parts| parts.iter_mut().any(|part| swap_sides(part, first)))
+}
+
+/// The text of a dashboard with another `show`, or without it. Everything else stays as it is.
+fn with_show(text: &str, show: Option<&str>) -> String {
+    let mut lines: Vec<_> = text.lines().map(str::to_string).collect();
+    lines.retain(|line| !line.starts_with("show:"));
+    if let Some(show) = show {
+        let at = lines.iter().position(|line| line.starts_with("name:"));
+        let at = at.map_or(0, |at| at + 1);
+        lines.insert(at, format!("show: {show}"));
+    }
+    lines.join("\n") + "\n"
+}
+
 /// Puts a tile under everything else.
 fn with(layout: Value, tile: Value) -> Value {
     match layout {
@@ -118,7 +166,7 @@ fn with(layout: Value, tile: Value) -> Value {
 pub async fn answer(app: &App, caller: &Caller, line: &Line) -> Answer {
     match &*line.name {
         "tabs" => {
-            let answer = ask(app, caller, Request::List {}).await?;
+            let answer = ask(app, caller, dashboards::list_request(app)).await?;
             Ok(
                 json!({ "dashboards": answer["dashboards"], "themes": answer["themes"],
                 "theme": answer["theme"]["id"] }),
@@ -202,6 +250,40 @@ async fn change(app: &App, caller: &Caller, line: &Line) -> Answer {
             let layout = layout.unwrap_or(Value::Null);
             arrange(app, caller, &old, layout, "removed a tile from").await
         }
+        "show" => {
+            let old = find(app, caller, line.word(0)).await?;
+            let show = match line.word(1).to_lowercase() {
+                word if word == "all" => None,
+                word if word == THIS || word == app.system.hostname.to_lowercase() => {
+                    Some(THIS.to_string())
+                }
+                word => Some(servers::find(app, &word)?.server.name.clone()),
+            };
+            let new = with_show(&text(&old, "text"), show.as_deref());
+            let request = Request::Check {
+                kind: KIND,
+                text: new.clone(),
+            };
+            // A file that was written by hand may have it in a way that this cannot change.
+            let checked = ask(app, caller, request).await;
+            if !checked.is_ok_and(|new| new["show"] == json!(show) && new["name"] == old["name"]) {
+                return Err(
+                    wrong("The file is written in a way that this cannot change.")
+                        .hint("Change the line show: in its YAML."),
+                );
+            }
+            save(app, caller, &old, new, "changed which servers are shown on").await
+        }
+        "swap-servers" => {
+            let old = find(app, caller, line.word(0)).await?;
+            let mut layout = old["layout"].clone();
+            let linked = app.links.all();
+            let first = linked.first().map_or(ANY_LINKED, |far| &far.server.name);
+            if !swap_sides(&mut layout, first) {
+                return Err(wrong("This dashboard has no two servers side by side."));
+            }
+            arrange(app, caller, &old, layout, "swapped the servers on").await
+        }
         "new-dashboard" => {
             // The first look puts the usual overview there. Without it this would be the only one.
             list(app, caller).await?;
@@ -263,7 +345,7 @@ async fn change(app: &App, caller: &Caller, line: &Line) -> Answer {
         }
         "theme" => {
             let new = line.words.first().cloned();
-            let answer = ask(app, caller, Request::List {}).await?;
+            let answer = ask(app, caller, dashboards::list_request(app)).await?;
             let old = answer["theme"]["id"].as_str().map(str::to_string);
             let [before, after] = [old, new.clone()].map(|theme| Choices {
                 tabs: None,
@@ -392,7 +474,7 @@ pub async fn undo(app: &App, asker: &Asker, id: &str) -> Answer {
             .hint("Take back the later change first, or change it yourself.")
     };
     if let Some([before, after]) = &change.choices {
-        let Json(current) = ask(Request::List {}).await?;
+        let Json(current) = ask(dashboards::list_request(app)).await?;
         let tabs = current["dashboards"].as_array().into_iter().flatten();
         let tabs = tabs.map(|one| text(one, "id")).collect();
         let current = Choices {

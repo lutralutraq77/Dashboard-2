@@ -11,12 +11,14 @@ import { startEditor } from "./editor.js";
 import { duration } from "./format.js";
 import { createGrid } from "./grid.js";
 import * as L from "./layout.js";
+import { createLinked, sideFor } from "./linked.js";
 import { connect, Feed } from "./live.js";
 import { closeMenu, openMenu } from "./menu.js";
 import { closePanel, isOpen, panelsIn } from "./panel.js";
 import { createFrames, openPlugins, plugins, readPlugins } from "./plugins.js";
-import { entriesOf, openSearch } from "./search.js";
+import { entriesOf, openSearch, pagesOf } from "./search.js";
 import { openSecurity } from "./security.js";
+import { serverOf } from "./servers.js";
 import { ACTIVE_EVERY, EDITING_EVERY, FILES_EVERY } from "./settings.js";
 import { openThemes, switchMode, useTheme } from "./theme.js";
 import { KIND_NAMES, listOf, split } from "./things.js";
@@ -97,27 +99,18 @@ export function showDashboards(root, server, ended) {
       server.terminal && { name: "Terminal", icon: "terminal", key: "T", run: () => openTerminal() },
       { name: "Style", icon: "brush", disabled: Boolean(unreachable), run: themes },
       { name: "Dashboard as YAML", icon: "code", disabled: Boolean(unreachable) || !here, run: showYaml },
+      { name: "Servers", icon: "rack", run: () => linked.open() },
       { name: "Plugins", icon: "plug", key: "P", run: () => showPlugins() },
       { name: "Commands", icon: "bolt", key: "C", run: () => openCommands(feed.desk) },
     ].filter(Boolean),
   });
-  root.replaceChildren(
-    h(
-      "div",
-      { class: "shell" },
-      h("header", { class: "top" }, nav, h("div", { class: "right" }, find, h("span", { class: "counted" }, commands, asked), screen, look, pen, account)),
-      bar,
-      notices,
-      requests,
-      h("div", { class: "middle" }, main, frames.el, side, aside),
-      h("footer", { class: "foot" }, h("span", {}, `${server.user}@${server.system.hostname}`), up, picked, link, h("button", { onclick: showKeys }, "Hotkeys")),
-    ),
-  );
   /** What the tiles share. Selecting a thing in one tile shows it in others. */
   const page = {
     feed,
     server,
     stale,
+    /** What a tile gets: this, or the same for its linked server. */
+    pageFor: (tile) => linked.pageFor(tile),
     picked: null,
     pick(of) {
       page.picked = of;
@@ -150,6 +143,27 @@ export function showDashboards(root, server, ended) {
       editor?.settings(id);
     },
   };
+  const linked = createLinked(page, {
+    board: () => (here?.id && here.layout && !plugin && !unreachable ? here : null),
+    openThing: (of, its) => openThing(of, false, its),
+    leaveEditing,
+    refresh,
+    changed: () => grid.update(),
+    addSide,
+    openTerminal: server.terminal ? () => openTerminal() : null,
+  });
+  root.replaceChildren(
+    h(
+      "div",
+      { class: "shell" },
+      h("header", { class: "top" }, nav, h("div", { class: "right" }, linked.button, find, h("span", { class: "counted" }, commands, asked), screen, look, pen, account)),
+      bar,
+      notices,
+      requests,
+      h("div", { class: "middle" }, main, frames.el, side, aside),
+      h("footer", { class: "foot" }, h("span", {}, `${server.user}@${server.system.hostname}`), up, linked.foot, picked, link, h("button", { onclick: showKeys }, "Hotkeys")),
+    ),
+  );
   const grid = createGrid(main, page);
   const alerts = createAlerts(page);
   commands.parentElement.after(alerts.button);
@@ -230,7 +244,8 @@ export function showDashboards(root, server, ended) {
     const layout = L.withIds(dashboard.layout ?? null, here?.id === dashboard.id ? here.layout : null);
     here = { ...dashboard, layout };
     if (!plugin) document.title = `${here.name} · ${server.system.hostname}`;
-    grid.show(layout);
+    grid.show(layout, here.show ?? null);
+    linked.draw();
     drawTabs();
     drawNotices();
   }
@@ -285,6 +300,7 @@ export function showDashboards(root, server, ended) {
       { name: "Put back what came with the program", icon: "undo", about: "Only the dashboards that are missing", run: putBack },
       { name: "Add a plugin", icon: "plug", run: () => showPlugins(true) },
       null,
+      { name: "Servers", icon: "rack", run: () => linked.open() },
       { name: "Manage plugins", icon: "gear", key: "P", run: () => showPlugins() },
     ], { name: "Add" });
   }
@@ -330,6 +346,7 @@ export function showDashboards(root, server, ended) {
     if (name) document.title = `${name} · ${server.system.hostname}`;
     drawTabs();
     if (!id) grid.show(here?.layout ?? null);
+    linked.draw();
   }
   /** One was added, changed or removed. */
   function pluginsChanged() {
@@ -600,6 +617,7 @@ export function showDashboards(root, server, ended) {
       { name: "My action log", about: "account", icon: "list", run: openMyLog },
       { name: "Log of everything", about: "log", icon: "log", run: () => openThing("all") },
       { name: "Log of the kernel", about: "log", icon: "log", run: () => openThing("kernel") },
+      ...linked.commands(),
       { name: "Plugins", key: "P", icon: "plug", run: () => showPlugins() },
       { name: "Add a plugin", about: "system", icon: "plug", run: () => showPlugins(true) },
       { name: "Commands", key: "C", icon: "bolt", run: () => openCommands(feed.desk) },
@@ -609,7 +627,25 @@ export function showDashboards(root, server, ended) {
       { name: "Shut down server", about: "system", icon: "power", run: () => actOn("server", "server.shutdown") },
       { name: "Log out", about: "account", icon: "user", run: () => signOut("logout") },
     ];
-    openSearch(() => entriesOf(feed, openThing, commands(), undefined, actOn));
+    // The web pages of linked servers, after those of this one.
+    const far = () => feed.servers.filter(({ state }) => state === "up").flatMap(({ name }) => pagesOf(feed.linked.get(name)));
+    openSearch(() => entriesOf(feed, openThing, [...far(), ...commands()], undefined, actOn));
+  }
+
+  /** Shows a linked server beside this one: on the Overview, or on the dashboard on screen. */
+  async function addSide(name) {
+    closePanel();
+    if (!(await leaveEditing())) return;
+    if (list.dashboards.some((d) => d.id === "overview")) await leaveFor("overview");
+    if (gone || !here) return;
+    // A choice of one server would hide the new side too, as soon as it is saved.
+    if (here.show) await linked.show(null);
+    if (gone || !here) return;
+    const tiles = L.places(here.layout).flatMap(L.tilesOf);
+    if (tiles.some((tile) => serverOf(tile, feed.servers) === name)) return;
+    edit();
+    // It is saved like any other change, so that it can be looked at first.
+    editor?.beside(sideFor(name));
   }
 
   async function goEdit() {
@@ -618,14 +654,14 @@ export function showDashboards(root, server, ended) {
   }
 
   /** One thing or one log in a window, for when no tile shows it. Tiles that follow the selection go along. */
-  function openThing(of, log = false) {
+  function openThing(of, log = false, its = page) {
     const [kind, name] = split(of);
-    if (name) page.pick(of);
+    if (name) its.pick(of);
     const tiles = [
-      ...(name && !log ? [startTile({ type: "detail", of }, page)] : []),
-      ...(["vm", "pool", "drive"].includes(kind) ? [] : [startTile({ type: "logs", source: of }, page)]),
+      ...(name && !log ? [startTile({ type: "detail", of }, its)] : []),
+      ...(its.looksOnly || ["vm", "pool", "drive"].includes(kind) ? [] : [startTile({ type: "logs", source: of }, page)]),
     ];
-    showTiles(name && !log ? KIND_NAMES[kind] : titleOf({ type: "logs", source: of }), tiles);
+    showTiles(name && !log ? `${KIND_NAMES[kind]}${its.looksOnly ? ` on ${its.feed.server}` : ""}` : titleOf({ type: "logs", source: of }), tiles);
   }
 
   /** Tiles in a window, for as long as it is open. */
@@ -707,6 +743,7 @@ export function showDashboards(root, server, ended) {
       bar,
       aside,
       user: server.user,
+      host: server.system.hostname,
       done(saved) {
         finish();
         if (saved) toast("Saved.");
@@ -770,6 +807,7 @@ export function showDashboards(root, server, ended) {
       commands.setAttribute("aria-label", waiting ? `Commands, ${waiting} waiting for you` : "Commands");
     }
     alerts.update();
+    linked.update();
     setText(link, feed.last === 0 ? "Connecting" : stale() ? "Connection lost, trying again" : "");
     link.className = stale() && feed.last ? "lost" : "";
     const { started } = server.system;

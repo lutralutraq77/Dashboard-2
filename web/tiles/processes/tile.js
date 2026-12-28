@@ -21,7 +21,7 @@ export default {
         { name: "User", class: "fourth muted", of: (p) => p.user, by: (p) => p.user },
         { name: "CPU", class: "number", falls: true, usual: true, of: (p) => (p.cpu === null ? "–" : `${p.cpu.toFixed(1)}%`), by: (p) => p.cpu },
         { name: "RAM", class: "number fourth", falls: true, of: (p) => join(memory(p.memory)), by: (p) => p.memory },
-        { name: "", class: "does", of: (p) => quickButton(page, `process:${p.name}`, "process.kill", "Kill") },
+        { name: "", class: "does", of: (p) => !page.looksOnly && quickButton(page, `process:${p.name}`, "process.kill", "Kill") },
       ],
     });
     return {

@@ -1,7 +1,7 @@
 // The search box over the page. Typing a service's name and Enter opens its web page.
 
 import { h, icon, openDialog, toast } from "./dom.js";
-import { addressOf, launcherOf, levelOf, listOf, troubleOf } from "./things.js";
+import { addressOf, launcherOf, levelOf, listOf, pageOf, troubleOf } from "./things.js";
 
 const MOST = 40;
 const PICTURES = { container: "box", service: "gear", vm: "vm", pool: "disk", drive: "disk" };
@@ -38,12 +38,13 @@ export function results(typed, entries) {
     .map(([, entry]) => entry);
 }
 
+const off = (state) => ["stopped", "failed", "missing", "finished", "paused"].includes(state);
+
 /**
  * Everything that can be found. `commands` are entries that the page adds itself.
  * `act(of, op)` does something to a thing.
  */
 export function entriesOf(feed, show, commands, here = location.hostname, act = null) {
-  const off = (state) => ["stopped", "failed", "missing", "finished", "paused"].includes(state);
   const canStart = (kind, state) => ["stopped", "failed", "shut off", "crashed"].includes(state) || (state === "finished" && kind === "container");
   const doings = (kind, { name, state }) => {
     if (!act || !["container", "service", "vm"].includes(kind)) return [];
@@ -75,6 +76,13 @@ export function entriesOf(feed, show, commands, here = location.hostname, act = 
   );
   return [...pages, ...commands, ...things];
 }
+
+/** The web pages of a linked server. */
+export const pagesOf = (feed) =>
+  launcherOf(feed).list.flatMap((item) => {
+    const address = off(item.state) ? null : item.pages.map((page) => pageOf(page, feed)).find(Boolean);
+    return address ? [{ first: true, name: item.name, about: `${feed.server}, open its web page`, icon: "out", level: levelOf(item.state), address }] : [];
+  });
 
 let open = false;
 

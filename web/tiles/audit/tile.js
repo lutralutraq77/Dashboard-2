@@ -1,6 +1,6 @@
 // The action log: who did what. No settings. People see their own lines, and root can see all.
 
-import { api } from "../../api.js";
+import { look } from "../../api.js";
 import { h } from "../../dom.js";
 import { moment } from "../../format.js";
 import { LOG_EVERY } from "../../settings.js";
@@ -23,7 +23,7 @@ export default {
   least: [270, 200],
   metrics: () => [],
 
-  create(body, _settings, { server }) {
+  create(body, _settings, { feed, server }) {
     const rows = h("tbody");
     const table = h("table", {}, rows);
     let lines = [];
@@ -45,7 +45,7 @@ export default {
       if (document.hidden) return;
       try {
         const whose = who.value;
-        const answer = await api("GET", whose === "all" ? "log" : "log?mine=true");
+        const answer = await look(feed, whose === "all" ? "log" : "log?mine=true");
         if (stopped || whose !== who.value) return;
         ({ lines } = answer);
         draw();

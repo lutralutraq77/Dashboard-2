@@ -4,6 +4,7 @@
 
 import { h, icon, setText, toast } from "./dom.js";
 import * as L from "./layout.js";
+import { isHeaded, serverOf, spacing, tilesOn } from "./servers.js";
 import { leastOf, offered, startTile, titleOf, wanted } from "./tiles/frame.js";
 
 const STACK_BELOW = 760;
@@ -13,12 +14,17 @@ const WAYS = { ArrowLeft: "left", ArrowRight: "right", ArrowUp: "above", ArrowDo
 const DROP = { swap: "Swap", tab: "Add as a tab", left: "Place left", right: "Place right", above: "Place above", below: "Place below" };
 
 /**
+ * `page.pageFor(tile)` gives what a tile gets: the page of its server.
  * `edit` is null, or what edit mode offers:
  *   change(f)            changes the layout with f(root) → root; false if there was no room
  *   settings(id), add(id, where), remove(id), split(id, where)
  */
 export function createGrid(main, page) {
   let root = null;
+  /** Which servers the dashboard shows, as its file says. */
+  let choice = null;
+  /** Whether a tile is on screen by its server. */
+  let isOn = () => true;
   let edit = null;
   let zoomed = null;
   /** Place id → { el, head, note, holder, tile (what is running), signature }. */
@@ -36,20 +42,28 @@ export function createGrid(main, page) {
   let used = null;
   const empty = h("div", { class: "empty" });
 
-  const isVisible = (tile) => Boolean(edit) || (offered(tile, page.feed) && wanted(tile, page.feed));
-  const nameOf = (tile) => titleOf(tile, page.feed);
-  // A live tile can get another name.
-  const visibleKey = () => L.places(root).flatMap(L.tilesOf).filter(isVisible).map((t) => `${t.id} ${nameOf(t)}`).join();
+  const feedOf = (tile) => page.pageFor(tile).feed;
+  // Alerts are only known of this server.
+  const isVisible = (tile) => Boolean(edit) || (isOn(tile) && offered(tile, feedOf(tile)) && wanted(tile, tile.only_when === "alerts" ? page.feed : feedOf(tile)));
+  const nameOf = (tile) => titleOf(tile, feedOf(tile));
+  /** What decides where everything goes. A live tile can get another name, and a server can go offline. */
+  function visibleKey() {
+    isOn = tilesOn(root, choice, page.feed.servers);
+    return L.places(root).flatMap(L.tilesOf).filter(isVisible).map((t) => `${t.id} ${nameOf(t)} ${serverOf(t, page.feed.servers)} ${page.pageFor(t).missing ?? ""}`).join();
+  }
+  const gaps = (layout) => spacing(layout, look("--gap"), page.feed.servers, isVisible);
   const look = (name) => parseFloat(getComputedStyle(document.documentElement).getPropertyValue(name));
 
   function least(tile) {
     const scale = Math.max(0.92, look("--size") / 14 || 1) * (document.documentElement.dataset.view === "wall" ? 1.25 : 1);
-    const [width, height] = leastOf(tile).map((n) => n * scale);
+    const [width, usual] = leastOf(tile).map((n) => n * scale);
+    // A heading has a title bar only while editing.
+    const height = edit && tile.type === "server-name" ? usual + 42 : usual;
     return [width, Math.max(height, needs.get(tile.id)?.height ?? 0)];
   }
 
   /** The width the layout needs side by side. */
-  const widthOf = (layout) => (layout ? L.minOf(layout, look("--gap"), least, isVisible)[0] : 0);
+  const widthOf = (layout) => (layout ? L.minOf(layout, gaps(layout), least, isVisible)[0] : 0);
   const isStack = () => document.documentElement.dataset.view === "phone" || (document.documentElement.dataset.view !== "tiles" && innerWidth < STACK_BELOW) || widthOf(root) > main.clientWidth;
 
   function openTile(place) {
@@ -60,8 +74,9 @@ export function createGrid(main, page) {
 
   /* ----- showing ----- */
 
-  function show(layout) {
+  function show(layout, servers = choice) {
     root = layout;
+    choice = servers;
     place();
   }
 
@@ -84,7 +99,7 @@ export function createGrid(main, page) {
     main.classList.toggle("zoomed", Boolean(zoomed));
     if (!list.some((p) => p.id === used)) used = list[0]?.id ?? null;
 
-    const gap = look("--gap");
+    const gap = gaps(root);
     const width = main.clientWidth;
     const high = root ? L.minOf(root, gap, least, isVisible)[1] : 0;
     const box = { x: 0, y: 0, width, height: Math.max(main.clientHeight, high) };
@@ -131,7 +146,7 @@ export function createGrid(main, page) {
       // The path also knows what is gone by now, because pressing it drew the tile again.
       const path = event.composedPath();
       const own = path.slice(0, path.indexOf(holder)).some((el) => el.matches?.("a, button, input, select, textarea, label, summary, tr"));
-      if (click && !own && getSelection().isCollapsed) page.follow(click, id);
+      if (click && !own && getSelection().isCollapsed) page.pageFor(openTile(L.placeOf(root, id))).follow(click, id);
     });
     const use = () => {
       used = id;
@@ -148,22 +163,24 @@ export function createGrid(main, page) {
   function fill(it, p, spare) {
     const tile = openTile(p);
     const settings = JSON.stringify(L.settingsOf(tile));
-    if (it.tile?.id !== tile.id || it.tile.settings !== settings) {
+    const its = page.pageFor(tile);
+    if (it.tile?.id !== tile.id || it.tile.settings !== settings || it.tile.page !== its) {
       if (it.tile) spare.push({ tile: it.tile });
       it.tile = null;
       // A tile that moved to another place takes its running part along.
-      const from = [...shown.values(), ...spare].find((other) => other !== it && other.tile?.id === tile.id && other.tile.settings === settings);
+      const from = [...shown.values(), ...spare].find((other) => other !== it && other.tile?.id === tile.id && other.tile.settings === settings && other.tile.page === its);
       if (from) {
         it.tile = from.tile;
         from.tile = null;
       } else {
         needs.delete(tile.id);
-        it.tile = { id: tile.id, settings, run: startTile(L.settingsOf(tile), page) };
+        it.tile = { id: tile.id, settings, page: its, run: startTile(L.settingsOf(tile), its) };
       }
       it.holder.replaceChildren(it.tile.run.el);
       it.el.setAttribute("aria-label", nameOf(tile));
     }
     heading(it, p, tile);
+    it.el.classList.toggle("naming", !edit && tile.type === "server-name");
     it.el.classList.toggle("clicks", !edit && Boolean(tile.on_click));
     status(it);
   }
@@ -175,11 +192,22 @@ export function createGrid(main, page) {
     it.el.classList.toggle("old", old);
   }
 
+  /** The name of the server of a tile, where a dashboard has several and no heading says it. */
+  function labelOf(tile) {
+    const { servers } = page.feed;
+    const several = L.places(root).flatMap(L.tilesOf).some((one) => isVisible(one) && serverOf(one, servers) !== null);
+    if (!several || tile.type === "server-name" || isHeaded(root, tile, servers)) return "";
+    return serverOf(tile, servers) ?? page.server.system.hostname;
+  }
+
   function heading(it, p, active) {
     const tiles = L.tilesOf(p).filter(isVisible);
+    const labels = new Set(tiles.map(labelOf));
+    const label = (name) => name && h("span", { class: "of-server" }, name);
+    const each = labels.size > 1;
     const click = !edit && active.on_click;
     const follows = (active.source ?? "selected") === "selected";
-    const signature = JSON.stringify([follows, tiles.map((t) => [t.id, nameOf(t)]), active.id, click, Boolean(edit), zoomed, isStack()]);
+    const signature = JSON.stringify([follows, tiles.map((t) => [t.id, nameOf(t), labelOf(t)]), active.id, click, Boolean(edit), zoomed, isStack()]);
     if (signature === it.signature) return;
     it.signature = signature;
     const focused = it.head.contains(document.activeElement) ? document.activeElement.dataset : null;
@@ -192,7 +220,7 @@ export function createGrid(main, page) {
           "div",
           { class: "tabs", role: "tablist", "aria-label": "Tiles in this place" },
           tiles.map((t) =>
-            h("button", { role: "tab", id: `tab-${t.id}`, "data-key": t.id, "data-tile": t.id, "aria-controls": panel, "aria-selected": String(t === active), tabindex: t === active ? "0" : "-1", onclick: () => choose(p.id, t.id) }, nameOf(t)),
+            h("button", { role: "tab", id: `tab-${t.id}`, "data-key": t.id, "data-tile": t.id, "aria-controls": panel, "aria-selected": String(t === active), tabindex: t === active ? "0" : "-1", onclick: () => choose(p.id, t.id) }, nameOf(t), each && label(labelOf(t))),
           ),
         )
       : h("h2", {}, nameOf(active));
@@ -208,13 +236,13 @@ export function createGrid(main, page) {
       edit && !isStack() && tool("down", "Split down (D)", () => edit.split(active.id, "below")),
       edit && tool("gear", "Settings (Enter)", () => edit.settings(active.id)),
       edit && tool("close", "Remove (X)", () => edit.remove(active.id)),
-      click && click !== "zoom" && tool("out", page.clickWords(click), () => page.follow(click, p.id)),
+      click && click !== "zoom" && tool("out", page.clickWords(click), () => page.pageFor(active).follow(click, p.id)),
       !edit && active.type === "logs" && follows && tool("link", "Follows what you select. Press to stay with this one (L)", () => page.followSelection(active.id), true),
       !edit && active.type === "logs" && !follows && tool("link", "Follow what you select (L)", () => page.followSelection(active.id)),
       !edit && !zoomed && tool("gear", "Settings", () => page.settings(active.id)),
       !edit && tool(zoomed ? "small" : "large", zoomed ? "Leave full screen (Z)" : "Full screen (Z)", () => zoom(p.id)),
     ];
-    it.head.replaceChildren(title, it.status, h("div", { class: "tools" }, tools.filter(Boolean)));
+    it.head.replaceChildren(...[title, !each && label([...labels][0]), it.status].filter(Boolean), h("div", { class: "tools" }, tools.filter(Boolean)));
     if (key) [...it.head.querySelectorAll("[data-key]")].find((b) => b.dataset.key === key)?.focus();
   }
 

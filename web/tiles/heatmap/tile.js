@@ -1,6 +1,6 @@
 // The average of one metric on each day of the last year. Setting: metric.
 
-import { api } from "../../api.js";
+import { look } from "../../api.js";
 import { h, setText } from "../../dom.js";
 import { join, metric } from "../../format.js";
 import { METRICS } from "../../settings.js";
@@ -34,7 +34,7 @@ export default {
     async function load() {
       asked = performance.now();
       try {
-        const answer = await api("GET", `days?name=${name}&ahead=${today().ahead}`);
+        const answer = await look(feed, `days?name=${name}&ahead=${today().ahead}`);
         if (stopped) return;
         points = answer.points;
         setText(note, "");

@@ -19,6 +19,7 @@ use crate::{plugins::live::tests::places, testing::temp_dir};
 
 mod live_tiles;
 mod plugins;
+mod two_servers;
 mod updates;
 
 const HOST: &str = "192.0.2.10:8443";

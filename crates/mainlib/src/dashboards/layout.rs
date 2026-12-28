@@ -2,6 +2,7 @@
 //! their settings on the server: the check, the forms on the page and the published schema
 //! all use them.
 
+use rules::servers::{ANY_LINKED, MAX_SERVER_NAME, THIS, is_server_name};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
@@ -48,6 +49,8 @@ pub enum Accepts {
     Url,
     /// Actions with what they are done to, such as `container.restart films`.
     Buttons,
+    /// The name of a linked server, or `linked` for the first one.
+    Server,
 }
 
 #[derive(Clone, Copy, Serialize)]
@@ -73,6 +76,9 @@ const fn required(name: &'static str, accepts: Accepts) -> Setting {
     }
 }
 
+/// For every tile that can show another server too.
+const SERVER: Setting = setting("server", Accepts::Server);
+
 #[derive(Serialize)]
 pub struct TileType {
     pub name: &'static str,
@@ -83,7 +89,7 @@ pub struct TileType {
 }
 
 /// To add a tile type, add it here and give it a folder in `web/tiles/`.
-pub const TILE_TYPES: [TileType; 28] = [
+pub const TILE_TYPES: [TileType; 29] = [
     TileType {
         name: "stat",
         label: "Number",
@@ -95,6 +101,7 @@ pub const TILE_TYPES: [TileType; 28] = [
             setting("max", Accepts::Number),
             setting("warning", Accepts::Number),
             setting("critical", Accepts::Number),
+            SERVER,
         ],
     },
     TileType {
@@ -108,6 +115,7 @@ pub const TILE_TYPES: [TileType; 28] = [
             setting("max", Accepts::Number),
             setting("warning", Accepts::Number),
             setting("critical", Accepts::Number),
+            SERVER,
         ],
     },
     TileType {
@@ -119,13 +127,14 @@ pub const TILE_TYPES: [TileType; 28] = [
             setting("history", Accepts::History),
             setting("min", Accepts::Number),
             setting("max", Accepts::Number),
+            SERVER,
         ],
     },
     TileType {
         name: "heatmap",
         label: "Heat map",
         about: "One reading by day, over the last 12 months",
-        settings: &[required("metric", Accepts::Metric)],
+        settings: &[required("metric", Accepts::Metric), SERVER],
     },
     TileType {
         name: "timeline",
@@ -134,91 +143,92 @@ pub const TILE_TYPES: [TileType; 28] = [
         settings: &[
             setting("show", Accepts::Show),
             setting("history", Accepts::History),
+            SERVER,
         ],
     },
     TileType {
         name: "system",
         label: "System",
         about: "Facts about this server",
-        settings: &[],
+        settings: &[SERVER],
     },
     TileType {
         name: "filesystems",
         label: "File systems",
         about: "Free space on each file system",
-        settings: &[],
+        settings: &[SERVER],
     },
     TileType {
         name: "launcher",
         label: "Your services",
         about: "The services you use, with links to their web pages",
-        settings: &[],
+        settings: &[SERVER],
     },
     TileType {
         name: "containers",
         label: "Containers",
         about: "Docker containers with their state, processor and memory",
-        settings: &[],
+        settings: &[SERVER],
     },
     TileType {
         name: "services",
         label: "Services",
         about: "What systemd runs, and what failed",
-        settings: &[],
+        settings: &[SERVER],
     },
     TileType {
         name: "timers",
         label: "Timers",
         about: "Work that starts at set times",
-        settings: &[],
+        settings: &[SERVER],
     },
     TileType {
         name: "processes",
         label: "Processes",
         about: "What runs, how busy it is, and a way to end it",
-        settings: &[],
+        settings: &[SERVER],
     },
     TileType {
         name: "status",
         label: "Status",
         about: "One small box for each container, service or virtual machine",
-        settings: &[setting("show", Accepts::Show)],
+        settings: &[setting("show", Accepts::Show), SERVER],
     },
     TileType {
         name: "pools",
         label: "Pools",
         about: "Health and space of ZFS, Btrfs and RAID",
-        settings: &[],
+        settings: &[SERVER],
     },
     TileType {
         name: "drives",
         label: "Drives",
         about: "Health, temperature and age of each drive",
-        settings: &[],
+        settings: &[SERVER],
     },
     TileType {
         name: "shares",
         label: "Shares",
         about: "Folders shared over SMB and NFS, and who uses them",
-        settings: &[],
+        settings: &[SERVER],
     },
     TileType {
         name: "vms",
         label: "Virtual machines",
         about: "Stats, IP, power and console",
-        settings: &[],
+        settings: &[SERVER],
     },
     TileType {
         name: "gpu",
         label: "Graphics card",
         about: "Load, memory and power of the graphics card",
-        settings: &[],
+        settings: &[SERVER],
     },
     TileType {
         name: "ups",
         label: "UPS",
         about: "Battery, load and how long it lasts",
-        settings: &[],
+        settings: &[SERVER],
     },
     TileType {
         name: "logs",
@@ -230,7 +240,7 @@ pub const TILE_TYPES: [TileType; 28] = [
         name: "detail",
         label: "Details",
         about: "Everything about what you selected in another tile",
-        settings: &[],
+        settings: &[SERVER],
     },
     TileType {
         name: "actions",
@@ -270,7 +280,7 @@ pub const TILE_TYPES: [TileType; 28] = [
         name: "updates",
         label: "Updates",
         about: "Packages that can be updated, and what they are",
-        settings: &[],
+        settings: &[SERVER],
     },
     TileType {
         name: "alerts",
@@ -282,7 +292,13 @@ pub const TILE_TYPES: [TileType; 28] = [
         name: "audit",
         label: "Action log",
         about: "Who did what, and when",
-        settings: &[],
+        settings: &[SERVER],
+    },
+    TileType {
+        name: "server-name",
+        label: "Server name",
+        about: "A heading with the name and state of a server",
+        settings: &[SERVER],
     },
 ];
 
@@ -343,6 +359,9 @@ pub struct Node {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Dashboard {
     pub name: String,
+    /// The only server that it shows now, if someone chose one. The tiles of the others stay in
+    /// the file.
+    pub show: Option<String>,
     /// Nothing for an empty dashboard.
     pub layout: Option<Node>,
 }
@@ -385,12 +404,14 @@ pub fn check(item: &Item) -> Result<Dashboard, Mistake> {
     };
     let mut name = None;
     let mut layout = None;
+    let mut show = None;
     for (key, value) in entries {
         match key.name.as_str() {
             "version" if plain(value) == Some(&json!(1)) => {}
             "version" => return Err(Mistake::new(value.line, "version: use 1")),
             "name" => name = Some(text(key, value, LONGEST_NAME)?),
             "layout" => layout = Some(value),
+            "show" => show = Some(server(key, value, &[ANY_LINKED, THIS])?),
             other => {
                 let words = format!("\"{other}\" does not belong here; {SHAPE}");
                 return Err(Mistake::new(key.line, words));
@@ -404,7 +425,7 @@ pub fn check(item: &Item) -> Result<Dashboard, Mistake> {
         return Err(Mistake::new(item.line, "name: give the dashboard a name"));
     }
     let layout = layout_of(layout)?;
-    Ok(Dashboard { name, layout })
+    Ok(Dashboard { name, show, layout })
 }
 
 /// Checks a layout alone. Its parts are numbered in the order of the file.
@@ -448,6 +469,20 @@ fn number(key: &Key, item: &Item) -> Result<Value, Mistake> {
             format!("{} must be a number", key.name),
         )),
     }
+}
+
+/// The name of a server. One that is not linked is no mistake: its tiles wait until it is.
+fn server(key: &Key, item: &Item, words: &[&str]) -> Result<String, Mistake> {
+    let name = text(key, item, LONGEST_TITLE)?;
+    if words.contains(&&*name) || is_server_name(&name) {
+        return Ok(name);
+    }
+    let words = format!(
+        "{}: use {}, or the name of a linked server, in small letters, digits and dashes",
+        key.name,
+        words.join(", ")
+    );
+    Err(Mistake::new(item.line, words))
 }
 
 fn one_of(key: &Key, item: &Item, choices: &[&str]) -> Result<Value, Mistake> {
@@ -595,6 +630,7 @@ fn accept(accepts: Accepts, key: &Key, item: &Item) -> Result<Value, Mistake> {
             }
             Ok(url.into())
         }
+        Accepts::Server => server(key, item, &[ANY_LINKED]).map(Value::String),
         Accepts::Unit => text(key, item, 10).map(Value::String),
         Accepts::Script => {
             let longest = defaults::LONGEST_SCRIPT;
@@ -808,6 +844,9 @@ fn to_json(item: &Item) -> Value {
 
 /// A JSON Schema for dashboard files, so text editors can suggest names and check them.
 pub fn schema() -> Value {
+    let server_name = json!({
+        "type": "string", "maxLength": MAX_SERVER_NAME, "pattern": "^[a-z]([a-z0-9-]*[a-z0-9])?$",
+    });
     let accepts = |accepts| match accepts {
         Accepts::Text => json!({ "type": "string", "maxLength": LONGEST_TITLE }),
         Accepts::Number => json!({ "type": "number" }),
@@ -818,6 +857,7 @@ pub fn schema() -> Value {
             "type": "string", "pattern": "^(selected|all|kernel|(container|service):.+)$",
         }),
         Accepts::Container => json!({ "type": "string" }),
+        Accepts::Server => server_name.clone(),
         Accepts::Script => json!({ "type": "string", "maxLength": defaults::LONGEST_SCRIPT }),
         Accepts::Seconds => json!({
             "type": "integer", "minimum": defaults::SCRIPT_EVERY.start(),
@@ -902,6 +942,7 @@ pub fn schema() -> Value {
         "properties": {
             "version": { "const": 1 },
             "name": { "type": "string", "maxLength": LONGEST_NAME },
+            "show": server_name,
             "layout": { "anyOf": [
                 { "$ref": "#/$defs/part" },
                 { "type": "null" },

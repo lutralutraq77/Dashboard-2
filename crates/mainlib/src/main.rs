@@ -23,7 +23,7 @@ use mainlib::{
         install,
         live::{Places, Plugins},
     },
-    runs, schemas,
+    runs, schemas, servers,
     session::{self, SessionClient},
     sources,
     store::Store,
@@ -42,6 +42,7 @@ const HELP: &str = "Dashboard for one Linux server.
                               With - at the end, more lines come from standard input
   mainlib mcp                 the same for agents that speak MCP
   mainlib agent list          who has a key. Also, as root: add NAME, key NAME, remove NAME
+  mainlib server              show another server on this dashboard; it explains itself
   mainlib check-config        say whether the settings file is right
   mainlib addresses           list the addresses in the settings file
   mainlib make-cert NAME...   make an HTTPS certificate for these names and addresses
@@ -58,9 +59,11 @@ const HELP: &str = "Dashboard for one Linux server.
 
 Options, all with a default:
   --config FILE  --data DIR  --tls DIR  --socket FILE  --sessions DIR  --plugins DIR
-  --watcher FILE  --services FILE  --commands FILE
+  --watcher FILE  --services FILE  --commands FILE  --servers FILE  --shared FILE
 For agent add:
-  --user NAME  --rights look|ask|change";
+  --user NAME  --rights look|ask|change
+For server share:
+  --user NAME  --address ADDRESS:PORT";
 
 struct Options {
     config: PathBuf,
@@ -72,6 +75,9 @@ struct Options {
     watcher: PathBuf,
     services: PathBuf,
     commands: PathBuf,
+    servers: PathBuf,
+    shared: PathBuf,
+    address: Option<String>,
     user: Option<String>,
     rights: Option<String>,
     rest: Vec<String>,
@@ -88,6 +94,9 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
         watcher: defaults::WATCH_SOCKET.into(),
         services: defaults::SERVICES_FILE.into(),
         commands: defaults::COMMAND_SOCKET.into(),
+        servers: defaults::SERVERS_FILE.into(),
+        shared: defaults::SHARED_FILE.into(),
+        address: None,
         user: None,
         rights: None,
         rest: Vec::new(),
@@ -102,6 +111,9 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
             "--watcher" => options.watcher = value()?.into(),
             "--services" => options.services = value()?.into(),
             "--commands" => options.commands = value()?.into(),
+            "--servers" => options.servers = value()?.into(),
+            "--shared" => options.shared = value()?.into(),
+            "--address" => options.address = Some(value()?),
             "--user" => options.user = Some(value()?),
             "--rights" => options.rights = Some(value()?),
             "--sessions" => options.sessions = value()?.into(),
@@ -142,6 +154,7 @@ fn main() -> ExitCode {
         "run" => run_command(&options),
         "mcp" => tool::mcp(&options.commands, &agent_key()?),
         "agent" => agent(&options),
+        "server" => server(options),
         "schema" => {
             let kind = options.rest.first().map_or("dashboard", |kind| kind);
             let known = schemas::KINDS.iter().find(|(name, _)| *name == kind);
@@ -241,6 +254,22 @@ fn agent(options: &Options) -> Result<(), String> {
     Ok(())
 }
 
+fn server(options: Options) -> Result<(), String> {
+    let sudo = std::env::var("SUDO_USER").ok();
+    let here = servers::Here {
+        linked: servers::File::linked(options.servers),
+        shared: servers::File::shared(options.shared),
+        tls: &options.tls,
+        hostname: system::read(Path::new("/")).hostname,
+        config: read_config(&options.config)?,
+        user: options.user.or(sudo),
+        address: options.address,
+    };
+    let is_user = |name: &str| helper::uid_of(name).is_some();
+    println!("{}", servers::tool(&here, &options.rest, is_user)?);
+    Ok(())
+}
+
 /// The socket for the command line tool. Everyone can connect; the key decides.
 fn command_socket(file: &Path) -> std::io::Result<tokio::net::UnixListener> {
     use std::os::unix::fs::PermissionsExt;
@@ -304,6 +333,7 @@ fn run_web(options: Options) -> Result<(), String> {
                 system::read(root),
                 Plugins::load(options.plugins),
             );
+            app.links.follow(options.servers, options.shared);
             if let Ok(about) = cert::about(&options.tls) {
                 let _ = app.certificate.set(about);
             }
@@ -379,7 +409,7 @@ mod tests {
     #[test]
     fn every_option_goes_to_its_own_place() {
         let text = "--config a --data b --tls c --socket d --sessions e --watcher f \
-            --services g --commands h --user i --rights j run state -";
+            --services g --commands h --user i --rights j --servers k --shared l --address m run state -";
         let Ok(all) = read(text) else {
             panic!("refused");
         };
@@ -392,9 +422,12 @@ mod tests {
             &all.watcher,
             &all.services,
             &all.commands,
+            &all.servers,
+            &all.shared,
         ];
         let paths: Vec<_> = paths.iter().map(|path| path.to_str().unwrap()).collect();
-        assert_eq!(paths, ["a", "b", "c", "d", "e", "f", "g", "h"]);
+        assert_eq!(paths, ["a", "b", "c", "d", "e", "f", "g", "h", "k", "l"]);
+        assert_eq!(all.address.as_deref(), Some("m"));
         assert_eq!(all.user.as_deref(), Some("i"));
         assert_eq!(all.rights.as_deref(), Some("j"));
         assert_eq!(all.rest, ["run", "state", "-"]);

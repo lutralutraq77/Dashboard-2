@@ -250,14 +250,27 @@ export function move(root, id, to, where) {
   return tidy(add(root, part, target.id, where));
 }
 
+/**
+ * `gap` is a number, or { gap(part), twin(part) } where lists differ: twin gives the list whose
+ * rows get the same heights, or null.
+ */
+const gapIn = (gap, part) => (typeof gap === "number" ? gap : gap.gap(part));
+
+/** The smallest [width, height] of each part of a list that is shown. */
+function leastIn(part, gap, least, shown) {
+  const all = partsOf(part).filter((p) => isShown(p, shown)).map((p) => minOf(p, gap, least, shown));
+  const twin = typeof gap === "number" ? null : gap.twin(part);
+  return twin ? all.map(([width, height], i) => [width, Math.max(height, minOf(twin.rows[i], gap, least, shown)[1])]) : all;
+}
+
 /** Smallest [width, height] of a part. `least` gives it for one tile, and `shown` filters. */
 export function minOf(part, gap, least, shown) {
   if (isPlace(part)) {
     const all = tilesOf(part).filter(shown).map(least);
     return [Math.max(0, ...all.map((m) => m[0])), Math.max(0, ...all.map((m) => m[1]))];
   }
-  const all = partsOf(part).filter((p) => isShown(p, shown)).map((p) => minOf(p, gap, least, shown));
-  const gaps = gap * Math.max(0, all.length - 1);
+  const all = leastIn(part, gap, least, shown);
+  const gaps = gapIn(gap, part) * Math.max(0, all.length - 1);
   const sum = (i) => all.reduce((total, m) => total + m[i], gaps);
   const most = (i) => Math.max(0, ...all.map((m) => m[i]));
   return part.columns ? [sum(0), most(1)] : [most(0), sum(1)];
@@ -300,18 +313,19 @@ export function arrange(root, box, gap, least, shown) {
     const all = weights(partsOf(part));
     const parts = partsOf(part).filter((p) => isShown(p, shown));
     const shares = parts.map((p) => all[partsOf(part).indexOf(p)]);
-    const smallest = parts.map((p) => minOf(p, gap, least, shown)[wide ? 0 : 1]);
-    const length = (wide ? width : height) - gap * (parts.length - 1);
+    const smallest = leastIn(part, gap, least, shown).map((size) => size[wide ? 0 : 1]);
+    const between = gapIn(gap, part);
+    const length = (wide ? width : height) - between * (parts.length - 1);
     const sizes = share(length, shares, smallest);
     let at = wide ? x : y;
     parts.forEach((p, i) => {
       put(p, wide ? { x: at, y, width: sizes[i], height } : { x, y: at, width, height: sizes[i] });
       at += sizes[i];
       if (i < parts.length - 1) {
-        const spot = wide ? { x: at, y, width: gap, height } : { x, y: at, width, height: gap };
+        const spot = wide ? { x: at, y, width: between, height } : { x, y: at, width, height: between };
         splits.push({ key: `${p.id}/${parts[i + 1].id}`, wide, box: spot, list: part.id, parts: parts.map((q) => q.id), sizes, smallest, i });
       }
-      at += gap;
+      at += between;
     });
   }
   if (root && isShown(root, shown)) put(root, box);

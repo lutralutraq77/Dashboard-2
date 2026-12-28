@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { entriesOf, rank, results } from "./search.js";
-import { addressOf, find, fits, inOrder, levelOf, split, troubleOf } from "./things.js";
+import { entriesOf, pagesOf, rank, results } from "./search.js";
+import { addressOf, find, fits, inOrder, levelOf, pageOf, split, troubleOf } from "./things.js";
 import { sorted } from "./table.js";
 import { follows, Lines, passes } from "./tiles/logs/lines.js";
 
@@ -20,6 +20,14 @@ test("a page is opened at the address the dashboard was opened with", () => {
 test("a page only for the server itself has no address elsewhere", () => {
   assert.equal(addressOf(page({ local: true }), "box"), null);
   assert.equal(addressOf(page({ local: true }), "localhost"), "http://localhost:8080/");
+});
+
+test("a page of a linked server is opened at the address of that server", () => {
+  const nas = { ...feedOf({ launcher: { list: [item("Films", "running", [page({ local: true }), page()]), item("Photos", "stopped", [page()]), item("Inside", "running", [page({ local: true })])] } }), server: "nas", host: "100.64.0.7" };
+  assert.equal(pageOf(page(), nas), "http://100.64.0.7:8080/");
+  assert.equal(pageOf(page({ host: "films.example", port: null, secure: true }), nas), "https://films.example/");
+  assert.equal(pageOf(page({ local: true }), { ...nas, host: "localhost" }), null, "local there is not local here");
+  assert.deepEqual(pagesOf(nas).map(({ name, about, address }) => [name, about, address]), [["Films", "nas, open its web page", "http://100.64.0.7:8080/"]]);
 });
 
 test("things are found by kind and name", () => {

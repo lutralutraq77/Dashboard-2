@@ -879,6 +879,13 @@ async fn every_command_does_something() {
         ("live", "tiles"),
         ("live ci", "data"),
         ("forget ci", "ok"),
+        ("servers", "servers"),
+        (
+            "new-dashboard Both\ncolumns: [{type: audit}, {type: audit, server: nas}]",
+            "change",
+        ),
+        ("show both this", "change"),
+        ("swap-servers both", "change"),
     ] {
         let (status, answer) = doing.says(text).await;
         let undo = ["undo", "acknowledge"]

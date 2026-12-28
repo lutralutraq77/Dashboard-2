@@ -8,7 +8,10 @@
 //   leastOf(settings)         the same where it depends on the settings, optional
 //   metrics(settings)          the metrics or sources it needs; without any of them it is not offered
 //   create(body, settings, page)  fills `body` and returns { update(), stop?() }
-// `page` holds { feed, server, stale(), picked, pick(of), openTerminal(of), openPlugin(id, what), openUpdates(name) }.
+// A tile with the setting `server` gets the page of that server: its feed, and looksOnly, because a
+// linked server can only be looked at. Such a tile has no buttons that change something, reads with
+// look(feed, path) from api.js, and finds web pages with pageOf(page, feed) from things.js.
+// `page` holds { feed, server, looksOnly, stale(), picked, pick(of), openTerminal(of), openPlugin(id, what), openUpdates(name) }.
 // `picked` is what the person selected, such as "container:films", or null. update() runs after
 // every reading, and may return { problem } when the tile has a source of its own that fails.
 // Tiles that belong to a plugin all use plugin/tile.js.
@@ -31,6 +34,7 @@ import pools from "./pools/tile.js";
 import processes from "./processes/tile.js";
 import script from "./script/tile.js";
 import services from "./services/tile.js";
+import serverName from "./server-name/tile.js";
 import shares from "./shares/tile.js";
 import stat from "./stat/tile.js";
 import status from "./status/tile.js";
@@ -42,4 +46,4 @@ import ups from "./ups/tile.js";
 import updates from "./updates/tile.js";
 import vms from "./vms/tile.js";
 
-export const TILES = { actions, alerts, audit, chart, containers, detail, drives, filesystems, gauge, gpu, heatmap, launcher, live, logs, pools, processes, script, services, shares, stat, status, system, terminal, timeline, timers, updates, ups, vms };
+export const TILES = { actions, alerts, audit, chart, containers, detail, drives, filesystems, gauge, gpu, heatmap, launcher, live, logs, pools, processes, script, services, "server-name": serverName, shares, stat, status, system, terminal, timeline, timers, updates, ups, vms };

@@ -54,12 +54,17 @@ export function startTile(settings, page) {
 
   function begin() {
     el.replaceChildren();
+    // Only while editing: its server is offline or not linked.
+    if (page.missing) {
+      el.append(h("p", { class: "muted" }, page.missing), h("button", { class: "button small missing", onclick: page.openServers }, "Servers"));
+      return;
+    }
     if (!tile) {
       el.append(h("p", { class: "muted" }, "This kind of tile is not known here."));
       return;
     }
     if (!offered(settings, page.feed)) {
-      el.append(h("p", { class: "muted" }, "This server does not have what this tile shows, so it is only visible while you edit."));
+      el.append(h("p", { class: "muted" }, `${page.feed.server ?? "This server"} does not have what this tile shows, so it is only visible while you edit.`));
       return;
     }
     try {

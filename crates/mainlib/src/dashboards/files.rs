@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use super::{
     layout,
-    pages::{Given, PAGES, due},
+    pages::{Given, PAGES, due_for},
     rewrite, theme,
     yaml::{Mistake, read},
 };
@@ -144,7 +144,7 @@ impl Kind {
             Self::Themes => theme::check(&item),
             Self::Dashboards => layout::check(&item).map(|dashboard| {
                 let layout = dashboard.layout.map(|layout| layout.to_json());
-                json!({ "name": dashboard.name, "layout": layout })
+                json!({ "name": dashboard.name, "show": dashboard.show, "layout": layout })
             }),
         }
     }
@@ -203,7 +203,12 @@ impl Files {
 
     /// Everything the page needs to show the tabs and the theme.
     pub fn list(&self) -> Answer {
-        self.start()?;
+        self.list_for(None)
+    }
+
+    /// The same by someone who knows whether another server is linked.
+    pub fn list_for(&self, linked: Option<bool>) -> Answer {
+        self.start(linked)?;
         let (choices, choices_problem) = self.choices();
         let (mut ids, ignored) = self.ids(Kind::Dashboards)?;
         let tabs = choices["tabs"].as_array().cloned().unwrap_or_default();
@@ -240,7 +245,7 @@ impl Files {
     }
 
     /// Gives the dashboards that come with the program, each of them once.
-    fn start(&self) -> Result<(), Problem> {
+    fn start(&self, linked: Option<bool>) -> Result<(), Problem> {
         let new = !self.config.join(Kind::Dashboards.folder()).exists();
         let mut given = self.given();
         let now = |id: &str| {
@@ -249,7 +254,7 @@ impl Files {
             file.exists()
                 .then(|| read_text(&file).map_or(String::new(), |text| version(&text)))
         };
-        let due = due(&given, new, now);
+        let due = due_for(linked, &given, new, now);
         if due.is_empty() {
             return Ok(());
         }

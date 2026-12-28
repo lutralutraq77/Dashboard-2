@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { Feed, waitBefore } from "./live.js";
+import { Feed, since, waitBefore } from "./live.js";
 import { METRICS, TRAIL } from "./settings.js";
 
 const all = (value) => Object.fromEntries(Object.keys(METRICS).map((name) => [name, value]));
@@ -103,4 +103,34 @@ test("a reading is found by its time, unless there is none close to it", () => {
   assert.equal(feed.near("cpu", 3000), 2);
   assert.equal(feed.near("cpu", 20_000), null);
   assert.equal(feed.near("cpu", 70_000), null);
+});
+
+const servers = (...list) => ({ topic: "servers", type: "all", seq: 0, data: { servers: list } });
+const nas = { name: "nas", address: "100.64.0.7:8443", state: "up" };
+const stateOf = (server, sources) => ({ server, topic: "metrics", type: "state", seq: 0, data: { sources, notices: [] } });
+
+test("each linked server has readings of its own", () => {
+  const feed = new Feed();
+  feed.take(one(9000, 1), 0);
+  feed.take({ ...one(10, 5), server: "nas" }, 0);
+  feed.take(servers(nas), 0);
+  assert.equal(feed.servers[0].state, "starting", "it did not say yet what it has");
+  feed.take(stateOf("nas", { drives: { state: "ok", metrics: [], details: [] } }), 0);
+  feed.take({ ...one(20, 7), server: "nas" }, 0);
+  const far = feed.linked.get("nas");
+  assert.equal(feed.servers[0].state, "up");
+  assert.deepEqual([far.server, far.host, far.value("cpu"), far.last], ["nas", "100.64.0.7", 7, 20]);
+  assert.deepEqual([feed.value("cpu"), feed.last, feed.sources], [1, 9000, {}]);
+  assert.equal(since(feed), "since=9000&linked=nas:20");
+  assert.equal(since(new Feed()), "since=0");
+
+  // Offline it keeps what is here, so that it goes on from there.
+  feed.take(servers({ ...nas, state: "down" }), 0);
+  assert.equal(feed.servers[0].state, "down");
+  assert.equal(feed.linked.get("nas"), far);
+  feed.take(servers({ ...nas, address: "[fd7a::1]:8443" }), 0);
+  assert.notEqual(feed.linked.get("nas"), far);
+  assert.equal(feed.linked.get("nas").host, "[fd7a::1]");
+  feed.take(servers(), 0);
+  assert.equal(feed.linked.size, 0);
 });

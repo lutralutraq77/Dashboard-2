@@ -12,11 +12,14 @@ pub mod live;
 mod logs;
 mod plugins;
 pub mod scripts;
+mod servers;
 mod shares;
 mod sign_in;
 mod states;
 mod terminal;
 mod updates;
+
+use servers::Viewer;
 
 pub use commands::{Local, help_text, serve_local};
 
@@ -48,6 +51,7 @@ use crate::{
     defaults,
     helper::{self, HelperClient},
     hub::{Hub, averages},
+    links::Links,
     now,
     plugins::live::Plugins,
     session::SessionClient,
@@ -110,6 +114,10 @@ pub struct App {
     pub certificate: OnceLock<cert::About>,
     pub plugins: Plugins,
     pub agreed: plugins::Agreed,
+    /// Other servers that this one shows, or that may look here.
+    pub links: Links,
+    /// Room for requests to linked servers.
+    pub link_requests: Arc<Semaphore>,
     /// How many pages each person has open of each plugin.
     pub plugin_pages: Mutex<HashMap<(String, u32), Arc<Semaphore>>>,
 }
@@ -151,6 +159,8 @@ impl App {
             certificate: OnceLock::new(),
             plugins,
             agreed: plugins::Agreed::default(),
+            links: Links::default(),
+            link_requests: Arc::new(Semaphore::new(defaults::LINK_REQUESTS)),
             plugin_pages: Mutex::default(),
         })
     }
@@ -173,6 +183,12 @@ impl App {
         for problem in self.listen_problems.lock().unwrap().iter() {
             notices.push(json!({
                 "text": "One of the addresses in the settings is not open.",
+                "detail": problem,
+            }));
+        }
+        for problem in self.links.problems() {
+            notices.push(json!({
+                "text": "A file about linked servers has a mistake. The last working one stays in use.",
                 "detail": problem,
             }));
         }
@@ -262,10 +278,11 @@ async fn guard(State(app): State<Arc<App>>, request: Request, next: Next) -> Res
     let changes = !matches!(*request.method(), Method::GET | Method::HEAD);
     let live = headers.contains_key(header::UPGRADE);
     // An agent has no cookie that another website could use, and sends its key itself. So does
-    // whatever fills a live tile.
+    // whatever fills a live tile, and a linked server.
     let path = request.uri().path();
-    let with_key = (path == "/api/commands" || path.starts_with("/api/tiles/"))
-        && keys::key_of(headers).is_some();
+    let with_key =
+        (path == "/api/commands" || path.starts_with("/api/tiles/") || path == "/api/link/events")
+            && keys::key_of(headers).is_some();
     let mut response = if !rules::host_is_ours(host, &app.system.hostname, &config.names) {
         ApiError::new(
             StatusCode::MISDIRECTED_REQUEST,
@@ -348,6 +365,9 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/log", get(log))
         .route("/api/account", get(account::account))
         .route("/api/events", any(events::connect))
+        .route("/api/link", get(servers::about))
+        .route("/api/link/events", any(events::connect_server))
+        .route("/api/servers/{name}/{*path}", get(servers::pass_on))
         .route("/api/logs", any(logs::connect))
         .route("/api/updates/notes", get(updates::send_notes))
         .route("/api/actions", get(actions::list).post(actions::act))
@@ -408,7 +428,7 @@ async fn metrics(
     headers: HeaderMap,
     Query(query): Query<MetricsQuery>,
 ) -> Result<Json<Value>, ApiError> {
-    app.session(&headers, false)?;
+    app.viewer(&headers, false)?;
     let points = points(&app, &query.name, query.from, query.to).await?;
     Ok(Json(json!({ "ok": true, "points": points })))
 }
@@ -441,7 +461,7 @@ async fn days(
     headers: HeaderMap,
     Query(query): Query<DaysQuery>,
 ) -> Result<Json<Value>, ApiError> {
-    app.session(&headers, false)?;
+    app.viewer(&headers, false)?;
     let name = METRICS[metric_of(&query.name)?];
     const DAY: i64 = 24 * 3_600_000;
     let ahead = query.ahead.clamp(-DAY, DAY);
@@ -497,11 +517,11 @@ async fn log(
     Query(query): Query<LogQuery>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, ApiError> {
-    let (_, session) = app.session(&headers, false)?;
+    let viewer = app.viewer(&headers, false)?;
     let lines = if query.mine {
-        app.store.own_log(&session.user, 100).await
+        app.store.own_log(viewer.user(), 100).await
     } else {
-        app.store.log_for(&session.user, 100).await
+        app.store.log_for(viewer.user(), 100).await
     };
     let lines = lines.map_err(|error| {
         ApiError::new(
@@ -607,6 +627,7 @@ pub async fn keep_time(app: Arc<App>) {
             tokio::time::sleep(Duration::from_secs(1)).await;
             saver.config.refresh();
             saver.plugins.refresh();
+            saver.links.refresh();
             saved_to = save_minute(&saver, saved_to, now()).await;
         }
     });

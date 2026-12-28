@@ -77,7 +77,7 @@ pub async fn list(
     headers: HeaderMap,
     axum::extract::Query(query): axum::extract::Query<Query>,
 ) -> Result<Json<Value>, ApiError> {
-    app.session(&headers, false)?;
+    app.viewer(&headers, false)?;
     let kind = KINDS.iter().find(|(kind, _)| *kind == query.of);
     let Some((kind, _)) = kind else {
         let words = "Nothing is written down about this.";

@@ -5,6 +5,7 @@
 - [Every tile](#every-tile)
 - [Dashboards as files](#dashboards-as-files)
 - [Your services](#your-services)
+- [Two servers on one page](#two-servers-on-one-page)
 - [Doing things](#doing-things)
 - [Logs](#logs)
 - [Updates](#updates)
@@ -71,6 +72,7 @@ dashboards. Style, which you find with `Ctrl K`, changes colours and fonts.
 | Updates | `updates` | Packages that can be updated |
 | Alerts | `alerts` | What needs attention now |
 | Action log | `audit` | Who did what, and when |
+| Server name | `server-name` | A heading with the name and state of a server |
 
 ## Dashboards as files
 
@@ -101,6 +103,7 @@ layout:
 - `title` gives any tile another name.
 - `on_click` says what a click does: `zoom`, `terminal`, `updates`, `dashboard:storage`, `container:NAME`, an action
   such as `container.restart NAME`, or a web address.
+- `server: nas` shows [another server](#two-servers-on-one-page) in a tile.
 - `only_when` hides a tile until it matters: `alerts`, `ups`, or a reading such as
   `{metric: temp, is: above, value: 70}`.
 
@@ -139,6 +142,40 @@ services:
 The examples in that file show the rest. A container can also say it itself, with the labels `mainlib.web` and
 `mainlib.about`. If you reach the dashboard through SSH, write whole addresses, because a port alone would point to
 your own computer.
+
+## Two servers on one page
+
+Two servers that both have this dashboard can be shown side by side. They need to reach each other over your network
+or VPN, for example Tailscale. Here `mainlib` is the server whose page you open, and `nas` the other one.
+
+1. On `nas`, make sure that its dashboard is [open on your network or VPN](INSTALL.md#open-it-on-your-network-or-vpn).
+   Then run this there:
+
+   ```bash
+   sudo mainlib server share mainlib
+   ```
+
+2. It prints one line with a key in it. Run that line on `mainlib`.
+
+The page follows within a few seconds. Overview and Admin get one side for each server, unless you changed them. On
+one that you changed, press `E`, and use "Add the same tile for nas" in the settings of a tile, or `server: nas` in its
+file. `server: linked` means the first linked server, whatever it is called.
+
+- The button with the two servers at the top right shows both or only one, and lets the sides change places. Each
+  dashboard keeps its own choice, as `show: this` or `show: nas` in its file.
+- When a server does not answer, its part hides by itself after some seconds, and comes back when it answers again.
+- **You can only look at the other server from here.** To change something on it, open its own dashboard. Its alerts
+  and logs are there too.
+- Its action log is only shown to the person whose view was shared, and to root.
+
+| Command | What it does |
+| --- | --- |
+| `sudo mainlib server list` | Shows which servers are linked, and whether they answer |
+| `sudo mainlib server remove nas` | On `mainlib`: no longer shows `nas` |
+| `sudo mainlib server unshare mainlib` | On `nas`: ends the key, so `mainlib` can no longer look |
+
+`share` takes the view of whoever runs it. Choose someone else with `--user PERSON`, and another address with
+`--address ADDRESS:PORT`.
 
 ## Doing things
 

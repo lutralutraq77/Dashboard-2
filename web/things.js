@@ -110,6 +110,12 @@ export function addressOf(page, here = location.hostname) {
   return `${page.secure ? "https" : "http"}://${wrapped}${port}${page.path || "/"}`;
 }
 
+/** The same for the server that a feed is of, which can be a linked one. */
+export function pageOf(page, feed) {
+  // What is only for a linked server itself cannot be reached from any other device.
+  return feed?.server && page.local ? null : addressOf(page, feed?.host);
+}
+
 /** A link that opens a web page in a new tab. */
 export const pageLink = (address, props, ...children) => h("a", { href: address, target: "_blank", rel: "noopener noreferrer", ...props }, ...children);
 

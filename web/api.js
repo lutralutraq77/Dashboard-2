@@ -20,6 +20,9 @@ export function onSignedOut(action) {
   signedOut = action;
 }
 
+/** Reads something about the server that a feed is of: this one, or a linked one. */
+export const look = (feed, path, patience) => api("GET", feed.server ? `servers/${feed.server}/${path}` : path, undefined, patience);
+
 export async function api(method, path, body, patience = 25_000) {
   let response;
   try {

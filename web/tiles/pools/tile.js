@@ -19,6 +19,7 @@ export function checkWords({ doing, paused, rebuilt, percent, at, found }, now =
 
 /** The buttons for a check of all data: a word to start one, and pictures while it runs. */
 function buttonsOf({ name, can }, page) {
+  if (page.looksOnly) return [];
   const of = `pool:${name}`;
   const words = { pause: "Pause scrub", resume: "Resume scrub", cancel: "Cancel scrub" };
   if (can.includes("scrub") && !can.includes("resume")) return h("button", { class: "button", "data-doing": `pool.scrub ${name}`, "aria-label": `Scrub ${name}`, onclick: () => page.act(of, "pool.scrub") }, "Scrub");

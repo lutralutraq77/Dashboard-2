@@ -574,10 +574,16 @@ pub async fn happened(
     headers: HeaderMap,
     Query(query): Query<From>,
 ) -> Result<Json<Value>, ApiError> {
-    let (_, session) = app.session(&headers, false)?;
+    let viewer = app.viewer(&headers, false)?;
     let store = &app.store;
-    let events = store.alert_events(&session.user, query.from).await;
-    let mut events = events.map_err(no_history)?;
+    // Alerts belong to a person, so another server does not get them.
+    let mut events = match viewer {
+        Viewer::Person(session) => {
+            let events = store.alert_events(&session.user, query.from).await;
+            events.map_err(no_history)?
+        }
+        Viewer::Server(_) => Vec::new(),
+    };
     let done = store.done_since(query.from).await.map_err(no_history)?;
     events.extend(done.into_iter().filter_map(|(at, action, target)| {
         Some(Event {
