@@ -750,3 +750,25 @@ fn reading_a_file_is_no_change_that_presses_a_button() {
     assert_eq!(place.messages(&id).len(), 2);
     assert!(place.agent(&id)["log"].to_string().contains("new.txt"));
 }
+
+#[test]
+fn a_model_that_cannot_use_a_tool_is_not_added() {
+    let place = place();
+    let model = crate::local::Local {
+        name: "chatty".into(),
+        via: String::new(),
+        url: "http://127.0.0.1:1".into(),
+        think: false,
+        memory: None,
+    };
+    let program = place.bin.join("claude");
+    let tried = || crate::run::try_model(&place.office, &program, &model);
+    assert_eq!(tried(), Ok(()));
+    // Nobody knows its size yet, so it is tried as the smallest one
+    let env = place.file("env");
+    assert!(env.contains("MAX_OUTPUT_TOKENS=1000"), "{env}");
+
+    let script = CLAUDE.replace("$(cat word.txt)", "I cannot read files");
+    std::fs::write(&program, script).unwrap();
+    assert!(tried().unwrap_err().contains("could not use a tool"));
+}
