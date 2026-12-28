@@ -2,7 +2,7 @@
 //! stand-in here reports how full its memory is, and works only when its own folder says so.
 
 use super::*;
-use crate::settings::NOTE_EVERY;
+use crate::{lists::Button, settings::NOTE_EVERY};
 
 const CLAUDE: &str = r##"#!/bin/bash
 here="$(dirname "$0")"
@@ -673,4 +673,57 @@ fn only_people_decide_what_costs_or_removes() {
             "{what}"
         );
     }
+}
+
+#[test]
+fn one_agent_works_in_the_folder_itself_unless_told_otherwise() {
+    let place = place();
+    let id = place.start("Hello", false);
+    assert_eq!(place.is(&id, "done")["branch"], Value::Null);
+}
+
+#[test]
+fn tries_as_a_list_of_models_share_the_effort_and_get_no_buttons() {
+    let place = place();
+    place.ok(json!({ "do": "button-save", "name": "Test", "text": "Test it", "auto": true }));
+    let folder = place.project.display().to_string();
+    let new = json!({
+        "do": "start", "text": "Edit it", "folder": folder, "effort": "low",
+        "tries": "claude-opus-5-6, claude-haiku-5-5",
+    });
+    let ids: Vec<String> = serde_json::from_value(place.ok(new)["ids"].clone()).unwrap();
+    assert_eq!(ids.len(), 2);
+    for (id, model) in ids.iter().zip(["claude-opus-5-6", "claude-haiku-5-5"]) {
+        let agent = place.is(id, "done");
+        assert_eq!(
+            agent["with"],
+            json!({ "model": model, "effort": "low", "thinking": agent["with"]["thinking"] })
+        );
+    }
+    // The buttons are looked at just after a run, so give the last one a moment
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    for id in &ids {
+        assert_eq!(place.messages(id).len(), 1);
+    }
+}
+
+#[test]
+fn a_note_has_a_longest_length_and_a_button_can_go() {
+    let place = place();
+    let id = place.start("Hello", false);
+    place.is(&id, "done");
+    let longest = "é".repeat(crate::settings::LONGEST_NOTE);
+    place.ok(json!({ "do": "pin", "id": id, "text": longest }));
+    place.refused(json!({ "do": "pin", "id": id, "text": format!("{longest}é") }));
+    assert_eq!(place.agent(&id)["pin"], longest);
+
+    let count = || {
+        let buttons: Vec<Button> = crate::lists::read(&place.office.files.buttons()).unwrap();
+        buttons.iter().filter(|b| b.name == "Mine").count()
+    };
+    place.ok(json!({ "do": "button-save", "name": "Mine", "text": "Go" }));
+    assert_eq!(count(), 1);
+    place.ok(json!({ "do": "button-remove", "name": "Mine" }));
+    assert_eq!(count(), 0);
+    place.refused(json!({ "do": "button-remove", "name": "Mine" }));
 }
