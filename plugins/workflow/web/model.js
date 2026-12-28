@@ -176,6 +176,23 @@ export function put(holder, name, value) {
   else holder[name] = value;
 }
 
+/** What a step runs on, with the server in front if that is a linked one. */
+export const placeOn = (card) => [card.server, card.runs_on].filter(Boolean).join("/");
+
+/** The linked servers that a workflow has steps on. */
+export const serversOf = (flow) => [...new Set(flow.cards.map((card) => card.server).filter(Boolean))].sort();
+
+/** The same workflow on `home`: the steps that name this server no longer need to. */
+export const atHome = (flow, home) => ({ ...flow, cards: flow.cards.map(({ server, ...card }) => (server && server !== home ? { ...card, server } : card)) });
+
+/** The server that a run waits for because it is away, as { server, since }, or null if something goes on. */
+export function missedBy(run) {
+  const running = run.workflow.cards.filter((card) => run.steps[card.id]?.state === "running");
+  const since = running.map((card) => run.away?.[card.id]);
+  if (!running.length || since.some((at) => !at)) return null;
+  return { server: running[0].server, since: Math.min(...since) };
+}
+
 /** What a run waits for: first what nobody knows the end of, then what needs a yes. */
 export function waitsFor(run) {
   const waiting = (state) => run.workflow.cards.filter((card) => run.steps[card.id]?.state === state);

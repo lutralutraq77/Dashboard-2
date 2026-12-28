@@ -4,12 +4,13 @@ Update this file when a milestone changes. The plan is in `PLAN.md`.
 
 ## Pieces of "two servers on one dashboard"
 
-1 of 3 done. Finished means that you can see two servers on one page, and that agents and workflows run on either
+2 of 3 done. Finished means that you can see two servers on one page, and that agents and workflows run on either
 one or on both.
 
 1. Done: the link, both servers on every dashboard, and hiding one that does not answer.
-2. In progress, waits for the merge: agents and workflows on either server, from one page. The page of Agents for it is merged.
-3. Not started: one agent or one workflow that works on both.
+2. Done: agents and workflows on either server, from one page.
+3. In progress: one agent or one workflow that works on both. Workflow is built and waits for the merge.
+   Agents is left.
 
 ## Done
 
@@ -96,6 +97,9 @@ Dashboards show both or either, the part of one that does not answer hides by it
 **Two servers, second part.** A key can also let one person use their agents and workflows on the linked server. Workflow
 shows those of both servers, starts them on either and moves them. Each change on the linked server waits for "Allow once".
 
+**Two servers, third part, Workflow.** A plugin's program can ask its own copy on the linked server. One workflow can have
+steps on both servers, and waits for one that is away.
+
 ## Next
 
 A comparison with the mock-up, page by page, and a list of what stays different.
@@ -180,6 +184,8 @@ A comparison with the mock-up, page by page, and a list of what stays different.
 - The second part in the same way: a workflow of the other server started, allowed step by step, declined and moved, an edit
   made while that server was away, and phone width. An agent with a stand-in for the model was started on the other
   server and moved here.
+- The third part in the same way: one workflow with steps on both, allowed, declined, with the other server stopped and
+  started during a run, with a key that does not let you allow, and phone width.
 
 ## Not checked
 
@@ -211,6 +217,8 @@ A comparison with the mock-up, page by page, and a list of what stays different.
 - **Only the person named in the key can use plugins there**, under the same Linux name. Not even root can otherwise.
 - **A workflow asks before each change when someone moves it on from another server**, also behind an approval card, because
   the card says what was planned and not what runs.
+- **A step on a linked server is a run of its own there.** So that server checks it, logs it and asks about it as for any
+  other, and this one cannot make it do more than the page could.
 - **Alerts of a linked server stay there**, because each person has their own limits on each server.
 - **A script runs only after its person approved exactly this text**, on the page. So a dashboard from someone
   else, or from an agent, cannot run anything.

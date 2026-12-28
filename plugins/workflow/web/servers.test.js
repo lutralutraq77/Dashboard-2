@@ -44,3 +44,13 @@ test("a tile says which server its workflow is on", () => {
   assert.deepEqual(placeOf("nightly"), { server: HERE, file: "nightly" });
   assert.deepEqual(placeOf("nas/nightly"), { server: "nas", file: "nightly" });
 });
+
+test("a workflow with a step on a server is listed with that server too", () => {
+  const sides = two();
+  sides.get(HERE).files.push({ ...file("c"), servers: ["nas"] });
+  assert.equal(names(filesOf(sides, "nas")), ":c nas:a nas:b");
+  assert.equal(names(filesOf(sides, "this")), ":a :c");
+  assert.equal(names(filesOf(sides, null)), ":a :c nas:a nas:b");
+  sides.get("nas").down = true;
+  assert.equal(names(filesOf(sides, "nas")), ":a :c");
+});

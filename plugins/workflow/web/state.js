@@ -3,7 +3,7 @@
 
 import { dashboard } from "/kit.js";
 import { ask as askPerson, toast } from "/dom.js";
-import { clearMarks, find, isOver } from "./model.js";
+import { clearMarks, find, atHome, isOver, serversOf } from "./model.js";
 import { HERE, blank, filesOf, isSame, isUp, link, newName, shown } from "./servers.js";
 
 const SAVE_AFTER = 500;
@@ -348,9 +348,11 @@ export async function moveTo(server, file) {
   }
   if (isGoing()) return toast("It is running. Stop that first, or wait until it is done.");
   const { id, version, text } = file;
+  // Its steps there are at home then. Those on a third server keep its name, or they would do their work on the wrong one
+  const flow = app.flow && serversOf(app.flow).includes(to.name) ? { workflow: atHome(app.flow, to.name) } : {};
   // The same try again, if its answer got lost
   if (file.moving?.server !== server) file.moving = { server, once: newName() };
-  const made = await tryTo({ do: "create", once: file.moving.once, text }, server);
+  const made = await tryTo({ do: "create", once: file.moving.once, text, ...flow }, server);
   if (!made) return redraw();
   file.moving = null;
   const stayed = async (why) => {
@@ -398,7 +400,7 @@ export async function showRun(id) {
   const { file } = app;
   const answer = await tryTo({ status: { run: id } });
   // Another server can have a workflow and a run with the same names
-  if (answer && app.file === file && answer.run.file === file?.id) app.run = answer.run;
+  if (answer && app.file === file && answer.run.file === file?.id) app.run = { ...answer.run, away: answer.away };
   redraw();
 }
 
@@ -416,6 +418,23 @@ export async function runDo(what, more = {}) {
   const request = what === "run" ? { do: what, id, version } : { do: what, id, run: app.run.id, ...more };
   const answer = await tryTo(request);
   if (answer && app.file === file) app.run = answer.run;
+  redraw();
+}
+
+/** Steps on a linked server that were answered, until the run says so too. */
+const answered = new Set();
+const tryOf = (run, card) => `${run.id} ${card.id} ${run.steps[card.id].tries}`;
+export const isAnswered = (run, card) => Boolean(run.steps[card.id].far) && run.steps[card.id].state === "asks_first" && answered.has(tryOf(run, card));
+
+/** Answers a step that waits on a linked server. Only that server can take the answer. */
+export async function answerThere(card, answer) {
+  const { run } = app;
+  const { server, file, run: there } = run.steps[card.id].far;
+  const name = tryOf(run, card);
+  if (answered.has(name)) return;
+  answered.add(name);
+  redraw();
+  if (!(await tryTo({ do: "answer", id: file, run: there, card: card.id, answer }, server))) answered.delete(name);
   redraw();
 }
 
@@ -502,7 +521,7 @@ export async function takeServers(news) {
     gather();
     await openFirst();
     left = { id: file.id, server: file.server };
-  } else if (chosen && !isBusy() && !shown(app.sides, app.show).includes(side)) {
+  } else if (chosen && !isBusy() && !filesOf(app.sides, app.show, null).some((one) => isSame(one, file))) {
     app.file = null;
     gather();
     await openFirst();

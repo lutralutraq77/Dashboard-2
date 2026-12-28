@@ -12,6 +12,7 @@ workspace = true
 [dependencies]
 mainlib = { path = "../../crates/mainlib" }
 plugin-kit = { path = "../../crates/plugin-kit" }
+rules = { path = "../../crates/rules" }
 nix = { version = "0.32", features = ["process", "signal", "user"] }
 rusqlite = { version = "0.44", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }

@@ -9,7 +9,7 @@ page: index.html
 program: mainlib-workflow
 always: true      # schedules and alerts
 network: true     # web checks, containers and AI steps
-permissions: [tiles, notify]
+permissions: [tiles, notify, link]   # link: steps on a linked server
 tiles:
   - type: state
     name: Workflow

@@ -34,14 +34,13 @@ impl Program {
     }
 
     fn send(&self, request: &Value) -> BufReader<UnixStream> {
-        let mut stream = UnixStream::connect(self.home.join("socket")).unwrap();
         let by = json!({ "kind": "person", "name": "alex" });
-        writeln!(
-            stream,
-            "{}",
-            json!({ "user": "alex", "by": by, "request": request })
-        )
-        .unwrap();
+        self.say(&json!({ "user": "alex", "by": by, "request": request }))
+    }
+
+    fn say(&self, message: &Value) -> BufReader<UnixStream> {
+        let mut stream = UnixStream::connect(self.home.join("socket")).unwrap();
+        writeln!(stream, "{message}").unwrap();
         BufReader::new(stream)
     }
 
@@ -97,6 +96,49 @@ fn a_command_runs_and_tells_the_page() {
             .trim(),
         "42"
     );
+}
+
+#[test]
+fn a_step_goes_to_the_linked_server_and_one_comes_from_there() {
+    let program = Program::start("linked");
+    let by = json!({ "kind": "plugin", "name": "workflow" });
+    let mut dashboard = program.say(&json!({ "user": "alex", "by": by,
+        "link": [{ "name": "nas", "up": true, "allow": false }] }));
+    let text = "name: Far\ncards:\n  - {id: a, type: logs, server: nas, runs_on: web}\n";
+    let made = program.ask(&json!({ "do": "create", "text": text }));
+    let list = program.ask(&json!({ "list": {} }));
+    assert_eq!(list["files"][0]["servers"], json!(["nas"]));
+    // The link is made at the same time as the workflow, so it may come after it
+    let run = loop {
+        let run = program.ask(&json!({ "do": "run", "id": "far", "version": made["version"] }));
+        if run["ok"] == true {
+            break run["run"]["id"].clone();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    };
+    let wish = next(&mut dashboard);
+    assert_eq!(wish["ask"]["server"], "nas", "{wish}");
+    assert_eq!(wish["ask"]["request"]["do"], "step");
+    let answer = json!({ "ok": true, "is": "done", "text": "from nas", "file": "@x/y", "run": 1 });
+    let news = json!({ "answer": { "id": wish["id"], "answer": answer } });
+    writeln!(dashboard.get_mut(), "{news}").unwrap();
+    let status = loop {
+        let status = program.ask(&json!({ "status": { "run": run } }));
+        if status["run"]["state"] != "running" {
+            break status;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    };
+    assert_eq!(status["run"]["steps"]["a"]["result"], "from nas");
+
+    // The other way round, a program there may give a step, and nothing else
+    let given = |request: Value| {
+        let via = json!({ "server": "nas", "allow": false });
+        next(&mut program.say(&json!({ "user": "alex", "by": by, "via": via, "request": request })))
+    };
+    let missing = given(json!({ "step": { "key": "k" } }));
+    assert_eq!(missing["is"], "missing", "{missing}");
+    assert_eq!(given(json!({ "list": {} }))["ok"], false);
 }
 
 fn by_hand(arguments: &[&str]) -> Output {

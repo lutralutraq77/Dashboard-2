@@ -2,7 +2,7 @@
 //! asking; a page cannot. A plugin that fails gives an error here and nothing else notices.
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use plugin_kit::{Caller, Via};
+use plugin_kit::{By, Caller, Kind, Via};
 use tokio::sync::{OwnedSemaphorePermit, mpsc};
 
 use super::*;
@@ -155,6 +155,8 @@ struct Asker {
     user: String,
     uid: u32,
     via: Option<Via>,
+    /// The plugin there asks by itself, not a person.
+    program: bool,
 }
 
 impl Asker {
@@ -163,12 +165,13 @@ impl Asker {
             user: session.user,
             uid: session.uid,
             via: None,
+            program: false,
         }
     }
 
     /// The person whose plugins the linked server with this key may use. Who that is and what they
     /// may do comes from the key, never from the request.
-    async fn from_server(app: &App, headers: &HeaderMap) -> Result<Self, ApiError> {
+    async fn from_server(app: &App, headers: &HeaderMap, program: bool) -> Result<Self, ApiError> {
         let guest = app.guest(headers)?;
         let refused = |words: &str| ApiError::new(StatusCode::FORBIDDEN, words);
         let user = app.agents_for(&guest).ok_or_else(|| {
@@ -183,13 +186,22 @@ impl Asker {
             user: user.to_string(),
             via: Some(Via {
                 server: guest.name,
-                allow: guest.allow_once,
+                // A program never says yes for its person.
+                allow: guest.allow_once && !program,
             }),
+            program,
         })
     }
 
-    fn caller(&self) -> Caller {
+    /// How the program of plugin `id` gets to know who asks.
+    fn caller(&self, id: &str) -> Caller {
         let mut caller = Caller::person(&self.user);
+        if self.program {
+            caller.by = By {
+                kind: Kind::Plugin,
+                name: id.into(),
+            };
+        }
         caller.via = self.via.clone();
         caller
     }
@@ -198,6 +210,7 @@ impl Asker {
     fn via(&self) -> String {
         match &self.via {
             None => "person".into(),
+            Some(via) if self.program => format!("plugin on {}", via.server),
             Some(via) => format!("server {}", via.server),
         }
     }
@@ -236,14 +249,19 @@ pub fn failed(name: &str, why: &client::Failed) -> ApiError {
 }
 
 /// Gives the program's own answer. Its refusals look like those of the dashboard.
-async fn pass_on(name: &str, socket: &std::path::Path, asker: &Asker, request: Value) -> Answer {
+async fn pass_on(
+    plugin: &Manifest,
+    socket: &std::path::Path,
+    asker: &Asker,
+    request: Value,
+) -> Answer {
     let asked = client::ask(
         socket,
-        asker.caller(),
+        asker.caller(&plugin.id),
         request,
         defaults::PLUGIN_ANSWER_TIME,
     );
-    let answer = asked.await.map_err(|why| failed(name, &why))?;
+    let answer = asked.await.map_err(|why| failed(&plugin.name, &why))?;
     if answer["ok"] == true {
         return Ok(Json(answer));
     }
@@ -285,6 +303,9 @@ async fn ask(
 #[serde(deny_unknown_fields)]
 struct FarAsk {
     request: Value,
+    /// The plugin there asks by itself. The other server says so, its plugin cannot.
+    #[serde(default)]
+    program: bool,
 }
 
 /// The same from a linked server.
@@ -293,9 +314,9 @@ async fn far_ask(
     who: ConnectInfo<SocketAddr>,
     headers: HeaderMap,
     Path(id): Path<String>,
-    Json(FarAsk { request }): Json<FarAsk>,
+    Json(FarAsk { request, program }): Json<FarAsk>,
 ) -> Answer {
-    let asker = Asker::from_server(&app, &headers).await?;
+    let asker = Asker::from_server(&app, &headers, program).await?;
     ask_here(&app, &asker, who, &id, request).await
 }
 
@@ -311,7 +332,7 @@ async fn ask_here(
     let (manifest, socket) = program_of(app, id, asker)?;
     let action = request["do"].as_str();
     let Some(action) = action.filter(|action| rules::servers::is_logged(action)) else {
-        return pass_on(&manifest.name, &socket, asker, request).await;
+        return pass_on(&manifest, &socket, asker, request).await;
     };
     let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, ' ' | '-' | '_' | '.');
     let action: String = action.chars().filter(|c| plain(*c)).take(40).collect();
@@ -335,7 +356,7 @@ async fn ask_here(
             )
             .hint(&error)
         })?;
-    let answer = pass_on(&manifest.name, &socket, asker, request).await;
+    let answer = pass_on(&manifest, &socket, asker, request).await;
     let result = match &answer {
         Ok(_) => "ok".to_string(),
         Err(error) => {
@@ -390,7 +411,7 @@ async fn far_tile(
     Path(id): Path<String>,
     Json(query): Json<TileQuery>,
 ) -> Answer {
-    let asker = Asker::from_server(&app, &headers).await?;
+    let asker = Asker::from_server(&app, &headers, false).await?;
     tile_here(&app, &asker, &id, query).await
 }
 
@@ -398,7 +419,7 @@ async fn tile_here(app: &App, asker: &Asker, id: &str, query: TileQuery) -> Answ
     fills(&*usable(app, id, &asker.user)?, &query.tile)?;
     let (manifest, socket) = program_of(app, id, asker)?;
     let request = json!({ "tile": query.tile, "settings": query.settings });
-    pass_on(&manifest.name, &socket, asker, request).await
+    pass_on(&manifest, &socket, asker, request).await
 }
 
 #[derive(Deserialize)]
@@ -406,6 +427,9 @@ struct Since {
     #[serde(default)]
     since: u64,
     server: Option<String>,
+    /// See `FarAsk`.
+    #[serde(default)]
+    program: bool,
 }
 
 /// Who follows the events of a plugin.
@@ -440,7 +464,7 @@ impl Follower {
 }
 
 /// Room for one more follower of a plugin.
-fn place_for(app: &App, who: String, uid: u32) -> Result<OwnedSemaphorePermit, ApiError> {
+pub fn place_for(app: &App, who: String, uid: u32) -> Result<OwnedSemaphorePermit, ApiError> {
     let mut open = app.plugin_pages.lock().unwrap();
     let places = open
         .entry((who, uid))
@@ -459,7 +483,7 @@ async fn events_here(
     since: u64,
 ) -> Result<mpsc::Receiver<String>, ApiError> {
     let (manifest, socket) = program_of(app, id, asker)?;
-    let lines = client::events(&socket, asker.caller(), since).await;
+    let lines = client::events(&socket, asker.caller(id), since).await;
     let mut lines = lines.map_err(|error| unreachable(&manifest.name, &error))?;
     let (send, events) = mpsc::channel(32);
     // Reading a line must not be cut short, so it has a task of its own.
@@ -480,14 +504,15 @@ async fn events_here(
     Ok(events)
 }
 
-/// The same from a linked server.
-async fn events_there(
+/// The same from a linked server. `program` is whether the plugin here asks by itself.
+pub async fn events_there(
     far: &Arc<Far>,
     id: &str,
     since: u64,
+    program: bool,
 ) -> Result<mpsc::Receiver<String>, ApiError> {
     let name = far.server.name.clone();
-    let path = format!("/api/link/plugins/{id}/events?since={since}");
+    let path = format!("/api/link/plugins/{id}/events?since={since}&program={program}");
     let (send, events) = mpsc::channel(32);
     let mine = far.clone();
     let opened = tokio::task::spawn_blocking(move || {
@@ -521,7 +546,7 @@ async fn events(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
     Path(id): Path<String>,
-    Query(Since { since, server }): Query<Since>,
+    Query(Since { since, server, .. }): Query<Since>,
     upgrade: WebSocketUpgrade,
 ) -> Result<Response, ApiError> {
     let (token, session) = app.session(&headers, false)?;
@@ -536,7 +561,7 @@ async fn events(
             usable(&app, &id, &session.user)?;
             let far = servers::with_agents(&app, &server, &session.user)?;
             let place = place_for(&app, format!("{id} of {server}"), uid)?;
-            let events = events_there(&far, &id, since).await?;
+            let events = events_there(&far, &id, since, false).await?;
             (place, events, Some(far))
         }
     };
@@ -549,10 +574,10 @@ async fn far_events(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
     Path(id): Path<String>,
-    Query(Since { since, .. }): Query<Since>,
+    Query(Since { since, program, .. }): Query<Since>,
     upgrade: WebSocketUpgrade,
 ) -> Result<Response, ApiError> {
-    let asker = Asker::from_server(&app, &headers).await?;
+    let asker = Asker::from_server(&app, &headers, program).await?;
     let place = place_for(&app, format!("{id} for {}", asker.via()), asker.uid)?;
     let events = events_here(&app, &id, &asker, since).await?;
     let follower = Follower::Server(headers, asker.user.clone());

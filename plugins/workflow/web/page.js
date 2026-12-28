@@ -6,10 +6,10 @@ import { activity, drawActivity, showTab } from "./activity.js";
 import { add, addMenu, canvas, copy, drawCanvas, dropSpot, duplicate, group, nudge, onZoom, paste, remove, showAll, showCard, zoom } from "./canvas.js";
 import { details, drawDetails } from "./details.js";
 import { icon, kindIcon, typeIcon } from "./icons.js";
-import { inputs, isOver, put, find, waitsFor } from "./model.js";
+import { inputs, isOver, missedBy, put, find, waitsFor } from "./model.js";
 import { button } from "./parts.js";
 import { HERE, isSame, placeOf } from "./servers.js";
-import { app, ask, canRedo, canUndo, change, closeRun, draft, listen, loadList, onChange, open, openFirst, redo, redraw, runDo, select, sideOf, takeServers, titleOf, undo } from "./state.js";
+import { answerThere, app, ask, canRedo, canUndo, change, closeRun, draft, isAnswered, listen, loadList, onChange, open, openFirst, redo, redraw, runDo, select, sideOf, takeServers, titleOf, undo } from "./state.js";
 import { drawTop, run, showKeys, startSearch, top } from "./top.js";
 import { drawYaml, toggleYaml, yaml } from "./yaml.js";
 
@@ -135,7 +135,8 @@ function drawRunBar() {
   const steps = run.workflow.cards.filter((card) => run.steps[card.id] && ["ai", "human", "system"].includes(app.types.get(card.type)?.kind));
   const done = steps.filter((card) => run.steps[card.id].state === "done").length;
   const progress = `${done} of ${steps.length} steps done`;
-  const [card, ...others] = waitsFor(run);
+  const [card, ...others] = waitsFor(run).filter((card) => !isAnswered(run, card));
+  const missed = missedBy(run);
   const reply = (words, answer, kind) => button(words, null, () => runDo("answer", { card: card.id, answer }), kind);
   let content;
   if (card) {
@@ -144,18 +145,23 @@ function drawRunBar() {
     const see = button(titleOf(card), null, () => (select([card.id]), showCard(card.id), !side && toggleSide()), "link-like");
     if (step.state === "unknown") content = [h("span", {}, "The server stopped during ", see, ". Did it work?"), reply("It worked", "it_worked"), reply("Run it again", "again"), reply("Give up", "decline", "danger")];
     else if (step.state === "asks_first") {
-      const { name, allow } = sideOf(app.file);
+      const { far } = step;
+      // A page can only answer on its own server and on those that are linked to it
+      const near = !far || app.file.server === HERE;
+      const { name, allow } = far ? { name: far.server, allow: near && app.sides.get(far.server)?.allow } : sideOf(app.file);
+      const reply = (words, answer, kind) => button(words, null, () => (far ? answerThere(card, answer) : runDo("answer", { card: card.id, answer })), kind);
       // What really runs comes before what someone wrote about it
       const about = card.settings?.command || card.runs_on || card.description;
       const what = [see, about ? `: ${about}` : ""];
       content = allow ? [h("span", {}, `Allow this on ${name}? `, ...what, more), reply("Allow once", "allow", "main")] : [h("span", {}, ...what, `. This changes ${name}, and can only be allowed there.${more}`)];
-      content.push(reply("Decline", "decline"));
+      if (near) content.push(reply("Decline", "decline"));
     } else {
       const options = card.settings?.options ?? [];
       const answers = card.type === "approve" ? [reply("Approve", "approve", "main")] : card.type === "choose" ? options.map((text) => reply(text, { text })) : [button("Answer", "pen", () => answerText(card, step), "main")];
       content = [h("span", {}, `Waiting for ${card.who || "you"}: `, see, more), ...answers, reply("Decline", "decline")];
     }
   } else if (run.state === "queued") content = [h("span", {}, "Waits until the run before it is over.")];
+  else if (!isOver(run) && missed) content = [h("span", {}, `Waiting for ${missed.server}, offline since ${new Date(missed.since).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`)];
   else if (!isOver(run)) content = [h("span", {}, `Running, ${progress}`)];
   else {
     const words = { done: "Finished", failed: "Failed", stopped: "Stopped" }[run.state];

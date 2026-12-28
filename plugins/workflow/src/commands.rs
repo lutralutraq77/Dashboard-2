@@ -78,7 +78,7 @@ static COMMANDS: [Command; 26] = [
     command("add", "add logs name=\"Read the log\" after=\"Every night\" output=log runs_on=web",
         "Add a card. after connects it from another card, output adds a data card for its result. Takes everything that set takes", add).changes(),
     command("set", "set \"Find the cause\" model=\"Opus 5.6\" controls=\"Token budget,Time limit\" minutes=5",
-        "Change a card: its name, description, who, direction, controls, model, runs_on and settings. Use none to clear one", set).changes(),
+        "Change a card: its name, description, who, direction, controls, model, runs_on, server and settings. Use none to clear one", set).changes(),
     command("connect", "connect \"Read the log\" to=\"Find the cause\"", "Draw a line from one card to another", connect).changes(),
     command("disconnect", "disconnect \"Read the log\" to=\"Find the cause\"", "Remove a line", disconnect).changes(),
     command("delete", "delete \"Find the cause\"", "Delete a card and its lines. undo brings it back", delete).changes(),
@@ -600,7 +600,7 @@ fn put(input: &mut Input, card: &mut Card) -> Result<(), No> {
         };
         match name.as_str() {
             "id" | "type" | "to" | "at" | "size" | "settings" | "edited_by" | "text" => {
-                let hint = "Set name, description, who, direction, controls, model, runs_on, or a setting that card-types lists";
+                let hint = "Set name, description, who, direction, controls, model, runs_on, server, or a setting that card-types lists";
                 return Err(No::new(format!("{name} cannot be set"), hint));
             }
             name if CARD_KEYS.contains(&name) && clear => drop(map.remove(name)),

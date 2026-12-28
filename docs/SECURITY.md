@@ -49,6 +49,8 @@ lets those people without a password.
   sudo.** Whoever takes over the other server gets it too. Leave it out if you trust that server less than this one.
 - A workflow that was changed from the other server runs without those questions when you start it here yourself. Look at it
   first if you did not change it.
+- The other server's plugins can ask for the same without anyone at the page, for example when a schedule there starts a
+  workflow with a step here. They can never say yes: only `alex` can, on a page. A plugin needs the permission `link` for this.
 - The Action log of this server says who asked for something, and from which server.
 - It stands for one person. When they may no longer sign in, it stops working. `sudo mainlib server unshare NAME`
   ends it at once.

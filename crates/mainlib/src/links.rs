@@ -139,6 +139,13 @@ pub struct Far {
 }
 
 impl Far {
+    /// As it is when this program has just started.
+    #[cfg(test)]
+    pub fn forget(&self) {
+        let mut copy = self.copy.write().unwrap();
+        (copy.state, copy.about) = (State::Starting, Value::Null);
+    }
+
     pub fn look<T>(&self, at: impl FnOnce(&Copy) -> T) -> T {
         at(&self.copy.read().unwrap())
     }

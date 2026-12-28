@@ -57,6 +57,26 @@ pub struct Step {
     /// A person said yes to the next start.
     #[serde(default)]
     allowed: bool,
+    /// Where it runs, once a linked server took it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub far: Option<Far>,
+}
+
+/// A step that a linked server does. There it is a run of its own with one step.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct Far {
+    pub server: String,
+    /// What a person names to answer it there.
+    pub file: String,
+    pub run: i64,
+}
+
+impl Step {
+    /// Whether this try is being done, here or on a linked server, where it may wait for a yes.
+    pub fn is_open(&self, attempt: u64) -> bool {
+        let asks_there = self.state == StepState::AsksFirst && self.far.is_some();
+        self.tries == attempt && (self.state == StepState::Running || asks_there)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
@@ -111,6 +131,9 @@ pub struct Run {
     /// Someone on another server moved it on, so each step that changes this one asks first.
     #[serde(default)]
     pub asks: bool,
+    /// Only for a step that another server gave this one: what its card was given there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub given: Option<String>,
 }
 
 /// A step to start now.
@@ -158,7 +181,9 @@ pub fn obstacles(
     };
     for card in workflow.cards.iter().filter(|card| !card.is(Kind::Area)) {
         let kind = card.card_type();
-        if let Some(why) = missing(kind) {
+        // What a linked server has is only known there
+        let missing = card.server.is_empty().then_some(missing);
+        if let Some(why) = missing.and_then(|missing| missing(kind)) {
             add(card, why);
             continue;
         }
@@ -222,6 +247,7 @@ impl Run {
             result: String::new(),
             problem: String::new(),
             allowed: false,
+            far: None,
         };
         let cards = workflow.cards.iter().filter(|card| !card.is(Kind::Area));
         let steps = cards.map(|card| (card.id.clone(), step.clone())).collect();
@@ -238,6 +264,7 @@ impl Run {
             log: Vec::new(),
             told: Vec::new(),
             asks: false,
+            given: None,
             workflow,
         };
         let text = format!("{} started by {by}", run.workflow.name);
@@ -267,6 +294,9 @@ impl Run {
 
     /// What the cards before this one give it.
     fn input(&self, order: &Order, id: &str) -> String {
+        if let Some(given) = &self.given {
+            return given.clone();
+        }
         let mut parts: Vec<(String, &str)> = order
             .before(id)
             .filter_map(|card| {
@@ -341,6 +371,7 @@ impl Run {
         step.started = Some(now);
         step.ended = None;
         step.problem.clear();
+        step.far = None;
         if !card.is_step() {
             step.state = StepState::Done;
             step.ended = Some(now);
@@ -356,7 +387,8 @@ impl Run {
             return;
         }
         step.tries += 1;
-        let limit = card.limit(TIME_LIMIT);
+        // A linked server keeps the time itself, from when the step was allowed
+        let limit = card.limit(TIME_LIMIT).filter(|_| card.server.is_empty());
         step.until = limit.map(|minutes| now + minutes * 60_000);
         let attempt = step.tries;
         if card.is(Kind::Human) {
@@ -377,7 +409,7 @@ impl Run {
         }
         step.state = StepState::Running;
         step.result.clear();
-        let on = match (card.runs_on.as_str(), card.model.as_str()) {
+        let on = match (card.place().as_str(), card.model.as_str()) {
             ("", "") => String::new(),
             ("", model) => format!(" with {model}"),
             (target, _) => format!(" on {target}"),
@@ -398,8 +430,7 @@ impl Run {
     /// Takes the result of a step. A late one, of a step that was stopped or started again, is
     /// left out.
     pub fn finish(&mut self, id: &str, attempt: u64, result: Result<String, String>, now: u64) {
-        let running = |step: &&mut Step| step.state == StepState::Running && step.tries == attempt;
-        let Some(step) = self.steps.get_mut(id).filter(running) else {
+        let Some(step) = self.steps.get_mut(id).filter(|step| step.is_open(attempt)) else {
             return;
         };
         step.ended = Some(now);
@@ -413,6 +444,45 @@ impl Run {
             }
             Err(problem) => self.fail(id, cut(problem), now),
         }
+        self.settle(now);
+    }
+
+    /// What a linked server says about its step. `asks` is whether it waits there for a yes.
+    /// False if nobody here waits for this step any more.
+    pub fn is_elsewhere(&mut self, id: &str, attempt: u64, far: Far, asks: bool, now: u64) -> bool {
+        let name = self.name(id);
+        let Some(step) = self.steps.get_mut(id).filter(|step| step.is_open(attempt)) else {
+            return false;
+        };
+        let state = match asks {
+            true => StepState::AsksFirst,
+            false => StepState::Running,
+        };
+        let server = far.server.clone();
+        step.far = Some(far);
+        if step.state != state {
+            step.state = state;
+            let (level, words) = match asks {
+                true => ("warning", format!("may this run on {server}?")),
+                false => ("ok", format!("allowed once on {server}")),
+            };
+            self.say(now, level, format!("{name}: {words}"));
+            self.settle(now);
+        }
+        true
+    }
+
+    /// Someone said no to a step on a linked server.
+    pub fn declined(&mut self, id: &str, attempt: u64, now: u64) {
+        let name = self.name(id);
+        let Some(step) = self.steps.get_mut(id).filter(|step| step.is_open(attempt)) else {
+            return;
+        };
+        step.state = StepState::Declined;
+        step.ended = Some(now);
+        let server = step.far.as_ref().map_or("", |far| far.server.as_str());
+        let text = format!("{name}: declined on {server}. Nothing after it runs");
+        self.say(now, "critical", text);
         self.settle(now);
     }
 
@@ -490,6 +560,9 @@ impl Run {
             .cloned()
             .unwrap_or_default();
         let step = self.steps.get_mut(id).ok_or("there is no such step")?;
+        if let (StepState::AsksFirst, Some(far)) = (step.state, &step.far) {
+            return Err(format!("{} has to be answered on {}", name, far.server));
+        }
         let (state, result, says) = match (step.state, answer) {
             (StepState::AsksFirst, Answer::Allow) => {
                 step.allowed = true;
@@ -551,7 +624,7 @@ impl Run {
         let mut running = Vec::new();
         for (id, step) in &mut self.steps {
             use StepState::{AsksFirst, NeedsYou, Running, Unknown, Waiting};
-            if step.state == Running {
+            if step.is_open(step.tries) {
                 running.push((id.clone(), step.tries));
             }
             match step.state {
@@ -602,10 +675,12 @@ impl Run {
         let workflow = self.workflow.clone();
         let order = Order::new(&workflow);
         for card in &workflow.cards {
-            if !self.is(&card.id, StepState::Running) {
+            let step = &self.steps.get(&card.id);
+            if !step.is_some_and(|step| step.is_open(step.tries)) {
                 continue;
             }
-            if card.is(Kind::Ai) {
+            // The other server knows this try by its name and does it only once
+            if card.is(Kind::Ai) || !card.server.is_empty() {
                 starts.push(Start {
                     card: card.clone(),
                     attempt: self.steps[&card.id].tries,
@@ -623,8 +698,7 @@ impl Run {
 
     /// A step was cut off, and nobody knows what it did.
     pub fn unknown(&mut self, id: &str, attempt: u64, now: u64) {
-        let running = |step: &Step| step.state == StepState::Running && step.tries == attempt;
-        if !self.steps.get(id).is_some_and(running) {
+        if !(self.steps.get(id)).is_some_and(|step| step.is_open(attempt)) {
             return;
         }
         self.set(id, StepState::Unknown);

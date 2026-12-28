@@ -150,3 +150,19 @@ test("a run waits first for what nobody knows, then for a yes, then for an answe
   const steps = { a: { state: "needs_you" }, b: { state: "asks_first" }, c: { state: "unknown" }, d: { state: "running" } };
   assert.deepEqual(model.waitsFor({ workflow: { cards }, steps }).map(({ id }) => id), ["c", "b", "a"]);
 });
+
+test("steps on a linked server", () => {
+  const flow = { name: "A", cards: [{ id: "a", type: "logs", server: "nas", runs_on: "web" }, { id: "b", type: "logs", runs_on: "db" }, { id: "c", type: "command", server: "nas" }] };
+  assert.deepEqual(flow.cards.map(model.placeOn), ["nas/web", "db", "nas"]);
+  assert.deepEqual(model.serversOf(flow), ["nas"]);
+  const alone = model.atHome(flow, "nas");
+  assert.deepEqual([model.serversOf(alone), alone.cards.map(model.placeOn), alone.name], [[], ["web", "db", ""], "A"]);
+  assert.equal(flow.cards[0].server, "nas");
+  assert.deepEqual(model.atHome(flow, "tower").cards, flow.cards, "a step for a third server stays there");
+
+  const run = (states, away) => ({ workflow: flow, away, steps: Object.fromEntries(states.map((state, i) => ["abc"[i], { state }])) });
+  assert.deepEqual(model.missedBy(run(["running", "waiting", "running"], { a: 9, c: 5 })), { server: "nas", since: 5 });
+  assert.equal(model.missedBy(run(["running", "running", "waiting"], { a: 9 })), null, "something goes on");
+  assert.equal(model.missedBy(run(["done", "waiting", "waiting"], {})), null);
+  assert.equal(model.missedBy(run(["running", "waiting", "waiting"], undefined)), null);
+});

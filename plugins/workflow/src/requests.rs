@@ -2,18 +2,18 @@
 //! `commands.rs` holds the typed commands.
 
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{BTreeSet, HashMap, VecDeque},
     sync::{Arc, Mutex},
 };
 
 use mainlib::dashboards::yaml::Mistake;
-use plugin_kit::{Caller, Events, Program, Refusal};
+use plugin_kit::{Caller, Events, Link, Program, Refusal};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::{
     advice::{apply, look},
-    cards::{CONTROLS, DAYS, DIRECTIONS, TYPES},
+    cards::{CONTROLS, DAYS, DIRECTIONS, Kind, TYPES},
     commands::{self, Allowed},
     engine::{Engine, Refusal as NotRun},
     files::{File, Files, Problem},
@@ -45,6 +45,10 @@ enum Read {
     },
     Status {
         run: i64,
+    },
+    /// How a step is that the same plugin on another server started here.
+    Step {
+        key: String,
     },
     /// One command that changes nothing. `open` is the workflow that is open on the page.
     Command {
@@ -103,6 +107,20 @@ enum Change {
     },
     TurnOff {
         id: String,
+    },
+    /// One step for the same plugin on another server. `id` is the name of its workflow there. With
+    /// the same `key` it is done once.
+    Step {
+        id: String,
+        key: String,
+        card: Value,
+        #[serde(default)]
+        input: String,
+    },
+    StepStop {
+        #[serde(rename = "id")]
+        _name: String,
+        key: String,
     },
     /// `id` is the name of the command.
     Command {
@@ -206,6 +224,8 @@ pub struct Plugin {
     pub open: Mutex<HashMap<String, String>>,
     pub undo: Mutex<Vec<AgentChange>>,
     pub made: Mutex<VecDeque<Made>>,
+    /// How the engine asks linked servers.
+    pub link: Arc<Link>,
 }
 
 impl Plugin {
@@ -217,17 +237,30 @@ impl Plugin {
             open: Mutex::default(),
             undo: Mutex::default(),
             made: Mutex::default(),
+            link: Arc::default(),
         }
     }
 
+    /// With the link that the engine uses.
+    pub fn with_link(mut self, link: Arc<Link>) -> Self {
+        self.link = link;
+        self
+    }
+
     fn reply(&self, caller: &Caller, request: Value) -> Reply {
-        if request.get("tile").is_some() {
-            return Ok(self.tile(request["settings"]["workflow"].as_str()));
-        }
         let unknown = |error| {
             let words = format!("This request cannot be read: {error}");
             No::new(words, "Reload the page.")
         };
+        if let Some(via) = caller.via.as_ref().filter(|_| caller.is_program()) {
+            return self.given(&via.server, request).map_err(|no| match no {
+                None => unknown_step(),
+                Some(no) => no,
+            });
+        }
+        if request.get("tile").is_some() {
+            return Ok(self.tile(request["settings"]["workflow"].as_str()));
+        }
         if request.get("do").is_some() {
             self.change(caller, serde_json::from_value(request).map_err(unknown)?)
         } else {
@@ -245,7 +278,11 @@ impl Plugin {
                 tidy,
                 fix,
             } => self.draft(text, workflow, tidy, fix),
-            Read::Status { run } => Ok(json!({ "run": self.find_run(run)? })),
+            Read::Status { run } => {
+                let run = self.find_run(run)?;
+                Ok(json!({ "away": self.engine.away(&run), "run": run }))
+            }
+            Read::Step { .. } => Err(unknown_step()),
             Read::Command { text, open } => {
                 commands::run(self, caller, &text, open.as_deref(), Allowed::Reading)
             }
@@ -375,10 +412,45 @@ impl Plugin {
                 self.engine.turn_off(&id)?;
                 self.view(&self.files.read(&id)?)
             }
+            Change::Step { .. } | Change::StepStop { .. } => Err(unknown_step()),
             Change::Command { id, text, open } => {
                 commands::run(self, caller, &text, open.as_deref(), Allowed::Only(&id))
             }
         }
+    }
+
+    /// The only requests that this plugin on another server may make by itself. Nothing in them can
+    /// say yes for a person.
+    fn given(&self, server: &str, request: Value) -> Result<Value, Option<No>> {
+        let not_run = |refusal: NotRun| Some(No::from(refusal));
+        let report = if request.get("do").is_some() {
+            match serde_json::from_value(request).map_err(|_| None)? {
+                Change::Step {
+                    id,
+                    key,
+                    card,
+                    input,
+                } => {
+                    let made = from_json(&json!({ "name": id, "cards": [card] }));
+                    let mut made = made.map_err(|mistake| Some(mistake.into()))?;
+                    let card = made.cards.remove(0);
+                    // What asks a person, and what is somewhere else again, is up to that server
+                    if !card.is(Kind::System) || !card.server.is_empty() {
+                        return Err(None);
+                    }
+                    let engine = &self.engine;
+                    engine.take_step(server, &key, &made.name, card, input)
+                }
+                Change::StepStop { key, .. } => self.engine.end_given(server, &key),
+                _ => return Err(None),
+            }
+        } else {
+            match serde_json::from_value(request).map_err(|_| None)? {
+                Read::Step { key } => self.engine.given(server, &key),
+                _ => return Err(None),
+            }
+        };
+        report.map(|report| json!(report)).map_err(not_run)
     }
 
     /// Starts a run. One that is started on another server asks before each change.
@@ -443,12 +515,17 @@ impl Plugin {
         let mut names = Vec::new();
         for id in self.files.ids()? {
             // One that cannot be read must not hide the others
-            let name = self
-                .files
-                .read(&id)
-                .map_or(id.clone(), |file| file.name().to_string());
+            let file = self.files.read(&id).ok();
+            let name = file.as_ref().map_or(&*id, |file| file.name());
+            let cards = file.as_ref().and_then(|file| file.workflow.as_ref().ok());
+            let servers: BTreeSet<&str> = cards
+                .iter()
+                .flat_map(|made| &made.cards)
+                .map(|card| card.server.as_str())
+                .filter(|server| !server.is_empty())
+                .collect();
             let run = going.iter().find(|run| run.file == id).map(|run| run.state);
-            names.push(json!({ "id": id, "name": name, "run": run }));
+            names.push(json!({ "id": id, "name": name, "run": run, "servers": servers }));
         }
         Ok(names)
     }
@@ -559,6 +636,22 @@ impl Program for Plugin {
     fn is_open_to_other_servers(&self) -> bool {
         true
     }
+
+    /// Only for steps, see `Plugin::given`.
+    fn is_open_to_programs(&self) -> bool {
+        true
+    }
+
+    fn link(&self) -> Option<&Link> {
+        Some(&self.link)
+    }
+}
+
+fn unknown_step() -> No {
+    No::new(
+        "Another server can only give this one a single step",
+        "Its dashboard may be newer than this one.",
+    )
 }
 
 /// The text, changed to say what `made` says.

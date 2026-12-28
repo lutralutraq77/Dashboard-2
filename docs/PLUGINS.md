@@ -94,7 +94,7 @@ is one request, one line of JSON, and gets one line back.
 {"ok": false, "error": "No such note.", "field": "id", "hint": "Load the list again."}
 ```
 
-- `user` and `by` come from the dashboard, never from the page. `by.kind` is `person` or `agent`.
+- `user` and `by` come from the dashboard, never from the page. `by.kind` is `person`, `agent`, or `plugin` for the same plugin on another server.
   Check it where only a person may do something.
 - `via` is there only when a person asks from the dashboard of another server that is linked to this
   one: `{"server": "main", "allow": false}`. The kit refuses such a request unless the program returns true from
@@ -187,12 +187,40 @@ dashboard.opened((what) => {});                          // "nas/n1" for a tile 
 - The Action log is written on the server where something is done, as alex by way of `server main`. A request with `do: "move-part"` is not
   logged, for sending something large in pieces.
 
+### Without a page
+
+With the permission `link`, the program itself can ask the same plugin on a linked server, also when nobody has a page
+open. The dashboard keeps one connection to the program for this and passes on what it sends. The program never
+sees a key or an address.
+
+```rust
+fn link(&self) -> Option<&Link> { Some(&self.link) }     // in your Program; Link::default() is enough
+
+link.servers()                                 // [{name, up, allow}], empty while no dashboard is connected
+link.is_connected()                            // false while the dashboard starts again
+link.ask("nas", json!({ "get": "all" }))?      // waits for the answer of the program there
+let events = link.events("nas", since)?;       // then events.next(time), until a refusal says that they ended
+```
+
+- There, `by.kind` is `plugin` and `by.name` is the id of the plugin. The kit refuses it unless the program returns
+  true from `is_open_to_programs`. Name the few requests that it may make, and refuse the rest.
+- **It never speaks for the person.** `via.allow` is always false. What needs a person's yes waits until they give it on the
+  page, with `dashboard.ask(…, "nas")`.
+- A refusal can have a `code`. After `server_offline` or `no_answer` the request may still have been done, so give it an id
+  of your own and send the same one again. Without a code it is a no.
+- Events that are taken too slowly end. Open them again with the number of the last one.
+- A server that has not been heard since the dashboard started is in the list as not `up`, because nobody knows yet whether
+  its key allows this.
+- Four requests of one program run at a time, and 64 can wait.
+- The Action log there says `plugin on main`.
+
 ## Permissions
 
 | Name | What it allows |
 | --- | --- |
 | `tiles` | Fill its own tiles on people's dashboards |
 | `notify` | Show short notes in the corner of the page |
+| `link` | Ask the same plugin on linked servers, also by itself. See [Without a page](#without-a-page) |
 
 More will follow when the dashboard has them to give, such as asking for an action. Until then a
 plugin cannot restart a service or do anything else that needs root.
