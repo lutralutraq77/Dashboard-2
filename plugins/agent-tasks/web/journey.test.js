@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Halted, cancel, carry, moveSays, waysOut } from "./journey.js";
+import { Halted, cancel, carry, haltSays, moveSays, waysOut } from "./journey.js";
 
 const FILE = "0123456789";
 const PART = 4;
@@ -172,4 +172,14 @@ test("before a move the page says what goes along", () => {
   assert.match(says({ agent: { ...agent, limit: 20 } }).Limits, /\$5\.00 more at most, and work 60 minutes/);
   assert.match(says({ agent: { ...agent, minutes: 90 } }).Limits, /60 minutes/);
   assert.equal(says({ agent: { ...agent, limit: 20 }, from: nas, to: main }).Limits, undefined);
+});
+
+test("a move that ended early says where the agent is, or when that can be seen", () => {
+  const away = Object.assign(new Error("nas does not answer."), { hint: "The network says no.", answer: { code: "server_offline" } });
+  const full = Object.assign(new Error("The disk of nas is full."), { hint: "Make room first." });
+  const nas = { name: "nas", loaded: true, down: false, problem: "" };
+  const says = (error, sure, more) => haltSays(new Halted(error, sure), { title: "Tidy up", from: { ...nas, ...more }, sure });
+  assert.equal(says(full, true), "The disk of nas is full. Make room first. Tidy up stays on nas.");
+  assert.equal(says(away, false), "nas does not answer. It is not certain yet whether Tidy up moved. Open it to see what you can do.");
+  assert.equal(says(away, false, { down: true }), "nas does not answer. It is not certain yet whether Tidy up moved. Open it when nas answers again to see what you can do.");
 });

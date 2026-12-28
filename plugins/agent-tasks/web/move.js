@@ -3,7 +3,7 @@
 
 import { ask as confirm, h, toast } from "/dom.js";
 import { dashboard } from "/kit.js";
-import { Halted, cancel, carry, moveSays, waysOut } from "./journey.js";
+import { Halted, cancel, carry, haltSays, moveSays, waysOut } from "./journey.js";
 import { optionsOf } from "./pick.js";
 import { pageId, route } from "./servers.js";
 import { chosen, draw, fetchAgent, home, reachable, select, send, sideOf, state, tell } from "./store.js";
@@ -220,7 +220,7 @@ export async function go() {
     toast(`${title} now works on ${to.name}.${asleep ? ` It does not go on by itself: ${asleep}` : ""}`);
   } catch (error) {
     const sure = !(error instanceof Halted) || error.sure;
-    toast(`${wordsOf(error)} ${sure ? `${title} stays on ${from.name}.` : `It is not certain yet whether ${title} moved. Open it to see what you can do.`}`);
+    toast(haltSays(error, { title, from, sure }));
     if (sure) {
       if (state.selected === move.now || !chosen()) select(move.id, state.view);
       if (on) tell({ do: "continue", id: move.id });

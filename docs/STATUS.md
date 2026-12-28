@@ -171,6 +171,11 @@ A comparison with the mock-up, page by page, and a list of what stays different.
 
 - Two copies of the program with a real browser: both sides, one of them, changing places, the other one stopped and
   started again, its container details, Admin, edit mode, and phone width.
+- Agents over a real link: two copies of the dashboard on one computer, and a relay between them that could cut
+  the connection, make it break often, or stay silent. An agent was started on the other server and a command there
+  allowed once. An agent moved both ways with a 6 MB file, and to the other server with one of 40 MB. In eight
+  moves that were cut in the middle, the agent was on one server afterwards or waited for a choice, and never
+  worked on both. The model was a stand-in.
 
 ## Not checked
 
