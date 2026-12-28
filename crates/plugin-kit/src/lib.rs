@@ -342,6 +342,23 @@ mod tests {
     }
 
     #[test]
+    fn a_program_that_says_nothing_is_closed_to_other_servers() {
+        struct Plain;
+        impl Program for Plain {
+            fn answer(&self, _: &Caller, _: Value) -> Answer {
+                Ok(json!({}))
+            }
+        }
+        let mut caller = Caller::person("alex");
+        assert!(let_in(&caller, &Plain).is_ok());
+        caller.via = Some(Via {
+            server: "main".into(),
+            allow: true,
+        });
+        assert!(let_in(&caller, &Plain).is_err());
+    }
+
+    #[test]
     fn another_server_gets_in_only_where_the_program_says_so() {
         let from = |kind: &str, request: Value| {
             json!({ "user": "alex", "by": { "kind": kind, "name": "x" }, "request": request,
