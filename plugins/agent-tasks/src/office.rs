@@ -5,7 +5,7 @@ use std::{
     collections::{BTreeMap, HashMap},
     path::{Path, PathBuf},
     process::Command,
-    sync::{Arc, Condvar, Mutex, MutexGuard, atomic::AtomicBool},
+    sync::{Arc, Condvar, Mutex, MutexGuard, RwLock, atomic::AtomicBool},
     thread,
     time::{Duration, Instant},
 };
@@ -21,7 +21,6 @@ use crate::{
     local::{self, Local},
     memory,
     models::Known,
-    moves,
     once::Answered,
     record::{Agent, Choice, FileChange, From, Level, Queued, RoleCopy, Status, StepStatus},
     settings::{EFFORTS, HIGHEST_LIMIT, MOST_MINUTES, MOST_TRIES, WAITS},
@@ -114,6 +113,8 @@ pub struct Office {
     pub learning: Mutex<()>,
     /// What was answered to requests that may come twice.
     pub answered: Answered,
+    /// Held by everything that changes an agent, and alone while one is packed.
+    pub changing: RwLock<()>,
     /// Held while a part of an arriving agent is written.
     pub arriving: Mutex<()>,
     /// Held while several tries of one task divide their money.
@@ -164,6 +165,7 @@ impl Office {
         Arc::new(Self {
             desks: Mutex::new(desks.collect()),
             answered: Answered::open(&files),
+            changing: RwLock::default(),
             arriving: Mutex::default(),
             files,
             events: Events::default(),
@@ -236,8 +238,13 @@ impl Office {
         view["live"] = state.live.is_some().into();
         view["stopping"] = state.live.as_ref().is_some_and(|l| l.why.is_some()).into();
         view["memory"] = self.memory(&state.agent);
-        view["trusted"] = self.files.trusted().contains(&state.agent.folder).into();
+        view["trusted"] = self.trusts(&state.agent).into();
         view
+    }
+
+    /// Whether the project's own rules count for an agent.
+    pub fn trusts(&self, agent: &Agent) -> bool {
+        !agent.foreign && self.files.trusted().contains(&agent.folder)
     }
 
     /// How much an agent remembers now, and what follows from the size of that memory.
@@ -480,8 +487,6 @@ impl Office {
         }
         let desk = self.desk(id)?;
         let mut state = desk.lock();
-        // It could have been packed a moment ago, and then this message would be lost
-        moves::stays(&state.agent)?;
         let with = with.unwrap_or_else(|| state.agent.with.clone());
         self.check_choice(&with)?;
         state.agent.with = with.clone();
@@ -972,5 +977,6 @@ pub fn blank(id: String, with: Choice, t: u64) -> Agent {
         signed: String::new(),
         moving: None,
         moved: String::new(),
+        foreign: false,
     }
 }

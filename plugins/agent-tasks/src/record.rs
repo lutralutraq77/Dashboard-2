@@ -289,6 +289,10 @@ pub struct Agent {
     /// What the agent hears about its move with its next message.
     #[serde(default)]
     pub moved: String,
+    /// Its branch came from another server, where anyone could have changed the project's own
+    /// rules. They stay off until a person trusts the folder again.
+    #[serde(default)]
+    pub foreign: bool,
 }
 
 /// One line, not too long.
@@ -725,6 +729,7 @@ pub mod tests {
             signed: String::new(),
             moving: None,
             moved: String::new(),
+            foreign: false,
         }
     }
 

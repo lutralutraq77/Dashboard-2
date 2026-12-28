@@ -164,7 +164,7 @@ impl Office {
             with: &next.with,
             session: &agent.session,
             resume: agent.begun,
-            trusted: self.files.trusted().contains(&agent.folder),
+            trusted: self.trusts(&agent),
             own_copy: agent.branch.is_some(),
             left,
             tools: &config,
@@ -181,7 +181,6 @@ impl Office {
         state.agent.used = agent.used;
         state.agent.light = agent.light;
         state.agent.log = agent.log;
-        state.agent.moved.clear();
         if state.live.as_ref().is_some_and(|l| l.why.is_some()) {
             return Err(String::new());
         }
@@ -191,6 +190,7 @@ impl Office {
             live.note = agent.pin;
         }
         state.agent.begun = true;
+        state.agent.moved.clear();
         self.changed(&mut state);
         Ok(Some(child))
     }

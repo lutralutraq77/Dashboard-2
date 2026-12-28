@@ -30,6 +30,11 @@ impl Program for Api {
     fn events(&self) -> Option<&Events> {
         Some(&self.0.events)
     }
+
+    /// `link.rs` says what they may do.
+    fn is_open_to_other_servers(&self) -> bool {
+        true
+    }
 }
 
 /// What a request can carry. Each request uses some of these.
@@ -127,9 +132,6 @@ impl Office {
                 false => self.answer_request(caller, request),
             };
         }
-        if caller.via.is_some() && !caller.is_person() {
-            return Err(no("Only a person can use the agents of another server."));
-        }
         if let Some(tile) = request["tile"].as_str() {
             return self.tile(tile, &request["settings"]);
         }
@@ -202,7 +204,10 @@ impl Office {
 
     fn act(self: &Arc<Self>, caller: &Caller, what: &str, f: Fields) -> Answer {
         let id = f.id.as_str();
-        if !(id.is_empty() || what.starts_with("move-") || what == "seen") {
+        let moves = what.starts_with("move-");
+        // Nothing changes while an agent is packed, or that change would be lost
+        let _open = (!moves).then(|| self.changing.read().unwrap_or_else(|e| e.into_inner()));
+        if !(id.is_empty() || moves || what == "seen") {
             self.stays(id)?;
         }
         let step = f.step.clone().unwrap_or_default();
@@ -211,14 +216,20 @@ impl Office {
                 let (ways, role) = self.ways(&f)?;
                 let limit = role.as_ref().map_or(LIMIT, |r| r.limit);
                 let minutes = role.as_ref().map_or(MINUTES, |r| r.minutes);
+                let (mut limit, mut minutes) =
+                    (f.limit.unwrap_or(limit), f.minutes.unwrap_or(minutes));
+                if caller.via.is_some() {
+                    // A role can bring more than another server may give
+                    (limit, minutes) = (limit.min(LIMIT), minutes.min(MINUTES));
+                }
                 let ids = self.create(New {
                     task: f.text,
                     title: f.title,
                     folder: f.folder,
                     own_copy: f.own_copy || ways.len() > 1,
                     ways,
-                    limit: f.limit.unwrap_or(limit),
-                    minutes: f.minutes.unwrap_or(minutes),
+                    limit,
+                    minutes,
                 })?;
                 return Ok(json!({ "id": ids[0], "ids": ids }));
             }
@@ -318,6 +329,9 @@ impl Office {
                 let folder = self.folder(&f.folder)?;
                 let saved = self.files.trust(&folder.to_string_lossy(), f.on);
                 saved.map_err(|e| sentence(e.to_string()))?;
+                if f.on {
+                    self.trust_arrived(&folder);
+                }
                 self.tell_all();
             }
             "model-add" => self.try_local(Local {

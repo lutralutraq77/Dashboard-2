@@ -80,6 +80,9 @@ pub const MOVE_PART: usize = 400_000;
 /// The most that an agent can take along, and how many can be arriving at the same time.
 pub const MOST_MOVED: u64 = 256 * 1024 * 1024;
 pub const MOST_ARRIVING: usize = 3;
+/// The most that comes along of what waits, and of the files of one step.
+pub const MOST_WAITING: usize = 100;
+pub const MOST_FILES: usize = 1000;
 /// What an unfinished move left behind goes after this long.
 pub const MOVE_KEPT: Duration = Duration::from_secs(3600);
 /// How many answers are kept for requests that may come twice.

@@ -34,7 +34,7 @@ fn two() -> (Place, Place) {
 }
 
 impl Place {
-    fn from_main(&self, request: Value) -> Value {
+    fn as_main(&self, request: Value) -> Value {
         plugin_kit::to_json(self.office.answer_request(&linked(false), request))
     }
 
@@ -59,9 +59,9 @@ impl Place {
             let part = self.ok(json!({ "get": "move-part", "id": id, "move": journey, "at": at }));
             let data = part["data"].clone();
             let put = json!({ "do": "move-part", "move": journey, "at": at, "data": data });
-            let got = there.from_main(put.clone());
+            let got = there.as_main(put.clone());
             // The same part again changes nothing
-            assert_eq!(there.from_main(put)["have"], got["have"]);
+            assert_eq!(there.as_main(put)["have"], got["have"]);
             at = got["have"].as_u64().unwrap();
             if at >= part["size"].as_u64().unwrap() {
                 break;
@@ -70,7 +70,7 @@ impl Place {
     }
 
     fn land(&self, journey: &str, size: u64) -> Value {
-        self.from_main(json!({
+        self.as_main(json!({
             "do": "move-in", "move": journey, "size": size, "folder": self.project,
         }))
     }
@@ -83,7 +83,7 @@ impl Place {
         assert_eq!(landed["ok"], true, "{landed}");
         self.ok(json!({ "do": "move-done", "id": id, "move": journey }));
         let new = landed["id"].as_str().unwrap().to_string();
-        let go = there.from_main(json!({ "do": "move-go", "id": new, "move": journey }));
+        let go = there.as_main(json!({ "do": "move-go", "id": new, "move": journey }));
         assert_eq!(go["ok"], true, "{go}");
         new
     }
@@ -607,16 +607,6 @@ fn another_server_may_only_do_what_is_on_the_list() {
     let waiting = wish();
     assert_eq!(allow(true, "no")["ok"], true);
     assert_eq!(waiting.join().unwrap()["behavior"], "deny");
-
-    // An agent of the other server does nothing here
-    let mut robot = linked(true);
-    robot.by.kind = Kind::Agent;
-    for request in [
-        json!({ "get": "everything" }),
-        json!({ "command": "state" }),
-    ] {
-        assert_eq!(by(&robot, request)["ok"], false);
-    }
     place.go();
 }
 
@@ -627,4 +617,216 @@ fn a_request_that_comes_twice_starts_one_agent() {
     let first = place.ok(new.clone());
     assert_eq!(place.ok(new)["id"], first["id"]);
     assert_eq!(place.office.desks().len(), 1);
+}
+
+#[test]
+fn a_branch_from_elsewhere_brings_no_rules_until_a_person_trusts_it() {
+    let (main, nas) = two();
+    let folder = nas.project.display().to_string();
+    let trust = json!({ "do": "trust", "folder": folder, "on": true });
+    nas.ok(trust.clone());
+    let id = main.start("Hello", true);
+    main.is(&id, "done");
+    let new = main.move_to(&id, &nas);
+    let hello = |times: usize| {
+        nas.ok(json!({ "do": "send", "id": new, "text": "Hello" }));
+        nas.until(&new, "done", |_| nas.texts(&new).len() == 2 + 2 * times);
+        nas.is(&new, "done");
+        nas.file("args")
+    };
+    assert_eq!(nas.agent(&new)["trusted"], false);
+    assert!(!hello(1).contains("project,local"));
+    nas.ok(trust);
+    assert_eq!(nas.agent(&new)["trusted"], true);
+    assert!(hello(2).contains("project,local"));
+}
+
+#[test]
+fn a_role_gives_another_server_no_more_than_the_usual_limits() {
+    let place = Place::new();
+    place.ok(json!({ "do": "role-save", "name": "Big", "text": "Think", "limit": 100.0, "minutes": 600 }));
+    let new = json!({ "do": "start", "text": "Hi", "folder": place.project, "role": "Big" });
+    let there = place.as_main(new.clone())["id"].clone();
+    let agent = place.agent(there.as_str().unwrap());
+    assert_eq!(
+        (&agent["limit"], &agent["minutes"]),
+        (&json!(5.0), &json!(60))
+    );
+    let here = place.ok(new)["id"].clone();
+    let agent = place.agent(here.as_str().unwrap());
+    assert_eq!(
+        (&agent["limit"], &agent["minutes"]),
+        (&json!(100.0), &json!(600))
+    );
+}
+
+#[test]
+fn everything_that_a_merge_brings_is_shown() {
+    let (main, nas) = two();
+    // Only the first server has this commit
+    fs::write(main.project.join("own.txt"), "x\n").unwrap();
+    crate::git::commit(&main.project, "Not sent", "").unwrap();
+    let id = main.start("write it", true);
+    main.is(&id, "done");
+    let new = main.move_to(&id, &nas);
+    let files = nas.agent(&new)["branch"]["files"].clone();
+    let paths: Vec<_> = files
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| &f["path"])
+        .collect();
+    assert_eq!(paths, ["new.txt", "own.txt"]);
+}
+
+#[test]
+fn a_merged_agent_can_work_and_merge_again_after_a_cancelled_move() {
+    let (main, nas) = two();
+    let id = main.start("write it", true);
+    main.is(&id, "done");
+    main.ok(json!({ "do": "merge", "id": id }));
+    let (journey, _) = main.pack_for(&id, &nas);
+    main.ok(json!({ "do": "move-cancel", "id": id, "move": journey }));
+    main.ok(json!({ "do": "send", "id": id, "text": "Hi" }));
+    main.until(&id, "done", |_| main.texts(&id).len() == 4);
+    let agent = main.is(&id, "done");
+    assert_eq!(agent["branch"]["merged"], json!(null));
+    main.ok(json!({ "do": "merge", "id": id }));
+}
+
+#[test]
+fn a_move_can_be_cancelled_without_the_name_of_the_agent() {
+    let (main, nas) = two();
+    let id = main.start("Hello", true);
+    main.is(&id, "done");
+    let (journey, size) = main.pack_for(&id, &nas);
+    main.carry_to(&id, &nas, &journey);
+    assert_eq!(nas.land(&journey, size)["ok"], true);
+    nas.ok(json!({ "do": "move-cancel", "move": journey }));
+    assert_eq!(nas.office.desks().len(), 0);
+    assert!(!nas.branches().contains("hello"));
+}
+
+#[test]
+fn a_large_record_is_cut_and_what_waits_can_be_taken_back() {
+    let (main, nas) = two();
+    let id = main.start("Hello", false);
+    main.is(&id, "done");
+    let long = "x".repeat(100_001);
+    let wide = "x".repeat(5_000);
+    let landed = main.land_changed(&id, &nas, |pack| {
+        let agent = &mut pack["agent"];
+        agent["task"] = long.clone().into();
+        agent["summary"] = long.clone().into();
+        let step = json!({ "id": "s1", "title": wide, "goal": wide, "status": "queued",
+            "by": "agent", "progress": null, "about": wide, "note": wide, "files": [],
+            "start": null, "end": null });
+        agent["steps"] = vec![step; 100].into();
+        agent["log"] = vec![json!({ "t": 1, "level": "info", "text": wide }); 300].into();
+        let waits = json!({ "id": "m1", "text": long, "with": agent["with"], "answer": true });
+        agent["queue"] = vec![waits; 101].into();
+        agent["status"] = "paused".into();
+    });
+    let new = landed["id"].as_str().unwrap();
+    let agent = nas.agent(new);
+    assert_eq!(agent["task"].as_str().unwrap().len(), 100_000);
+    assert_eq!(agent["summary"].as_str().unwrap().len(), 100_000);
+    assert_eq!(agent["steps"].as_array().unwrap().len(), 60);
+    assert!(agent["steps"].to_string().len() < 600_000);
+    assert_eq!(agent["log"].as_array().unwrap().len(), 200);
+    assert!(agent["log"].to_string().len() < 100_000);
+    assert_eq!(agent["queue"].as_array().unwrap().len(), 100);
+    assert_eq!(agent["queue"][0]["text"].as_str().unwrap().len(), 100_000);
+
+    let journey = agent["moving"]["id"].clone();
+    nas.ok(json!({ "do": "move-go", "id": new, "move": journey }));
+    nas.ok(json!({ "do": "clear", "id": new }));
+    assert_eq!(nas.agent(new)["queue"], json!([]));
+}
+
+#[test]
+fn a_move_that_cannot_end_can_be_tried_again() {
+    let (main, nas) = two();
+    let id = main.start("Hello", false);
+    let chat = main.is(&id, "done")["chat"].as_str().unwrap().to_string();
+    let (journey, size) = main.pack_for(&id, &nas);
+    main.carry_to(&id, &nas, &journey);
+    let new = nas.land(&journey, size)["id"].clone();
+    // The chat cannot be written to, and the agent leaves all the same
+    let file = main.office.files.state.join(format!("chats/{chat}.jsonl"));
+    fs::remove_file(&file).unwrap();
+    fs::create_dir(&file).unwrap();
+    main.ok(json!({ "do": "move-done", "id": id, "move": journey }));
+
+    let go = json!({ "do": "move-go", "id": new, "move": journey, "on": true });
+    nas.office.files.set_key("").unwrap();
+    assert!(nas.refused(go.clone()).contains("API key"));
+    nas.office.files.set_key("a-key-for-tests").unwrap();
+    nas.ok(go);
+    nas.is(new.as_str().unwrap(), "done");
+}
+
+#[test]
+fn an_agent_is_packed_when_nothing_else_changes_it() {
+    let (main, _) = two();
+    let id = main.start("Hello", false);
+    main.is(&id, "done");
+    thread::scope(|s| {
+        let change = main.office.changing.read().unwrap();
+        let pack = json!({ "do": "move-pack", "id": id, "server": "nas" });
+        let packed = s.spawn(|| main.ok(pack));
+        thread::sleep(Duration::from_millis(100));
+        assert_eq!(main.agent(&id)["moving"], json!(null));
+        drop(change);
+        packed.join().unwrap();
+    });
+    assert_eq!(main.agent(&id)["moving"]["server"], "nas");
+}
+
+#[test]
+fn an_agent_hears_about_its_move_also_if_the_first_run_fails() {
+    let (main, nas) = two();
+    let id = main.start("Hello", false);
+    main.is(&id, "done");
+    let new = main.move_to(&id, &nas);
+    let program = nas.bin.join("claude");
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o644)).unwrap();
+    nas.ok(json!({ "do": "send", "id": new, "text": "Hi" }));
+    nas.is(&new, "failed");
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+    nas.ok(json!({ "do": "send", "id": new, "text": "Hi" }));
+    nas.is(&new, "done");
+    assert!(nas.file("prompts").contains("You were moved here"));
+}
+
+#[test]
+fn a_move_presses_no_buttons_for_work_that_was_done_before() {
+    let (main, nas) = two();
+    let button = json!({ "do": "button-save", "name": "Look", "text": "Look at it", "auto": true });
+    main.ok(button.clone());
+    nas.ok(button);
+    let id = main.start("write it", true);
+    main.until(&id, "done with the button", |_| main.texts(&id).len() == 4);
+    main.is(&id, "done");
+    let new = main.move_to(&id, &nas);
+    fs::write(nas.bin.join("claude"), CLAUDE.replace("*write*", "*never*")).unwrap();
+    nas.ok(json!({ "do": "send", "id": new, "text": "Hi" }));
+    nas.until(&new, "done", |_| nas.texts(&new).len() >= 6);
+    nas.is(&new, "done");
+    assert_eq!(nas.texts(&new)[4..], ["Hi", "Hello there"]);
+}
+
+#[test]
+fn what_is_being_sent_is_not_old() {
+    let (main, nas) = two();
+    let id = main.start("Hello", false);
+    main.is(&id, "done");
+    let (journey, _) = main.pack_for(&id, &nas);
+    let file = main.office.files.leaving().join(format!("{journey}.pack"));
+    let old = std::time::SystemTime::now() - Duration::from_secs(61 * 60);
+    let opened = fs::File::options().write(true).open(&file).unwrap();
+    opened.set_modified(old).unwrap();
+    main.carry_to(&id, &nas, &journey);
+    main.office.tidy_moves();
+    assert!(file.exists());
 }

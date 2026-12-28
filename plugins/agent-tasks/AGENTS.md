@@ -66,7 +66,8 @@ told the real size, or a long chat would fail instead of being shortened.
   `update.rs` is held during every run.
 - **Another server is another computer.** A request from it has `via`, and only what `link.rs` names is
   done. What it sends of an agent goes through `welcome()` in `moves.rs`: no permissions, no paths, and
-  nothing that Git could read as an option.
+  nothing that Git could read as an option. The project's own rules in its branch stay off until a person
+  here trusts the folder again.
 - **An agent never works on two servers.** From `move-pack` until `move-go` it rests on both.
 - **No sample data.** What an agent did not report is left out.
 

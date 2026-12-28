@@ -15,6 +15,7 @@ use std::{
     io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     sync::Arc,
+    time::SystemTime,
 };
 
 use plugin_kit::{Answer, Refusal};
@@ -25,10 +26,13 @@ use crate::{
     files::{Chat, Message, is_id, new_id, now},
     git,
     office::{Done, Office, State, blank, message, no, sentence},
-    record::{Agent, Branch, Choice, From, Level, Moving, Queued, RoleCopy, Status, line},
+    record::{
+        Agent, Branch, Choice, From, Level, LogLine, Moving, Queued, RoleCopy, Status, Step, line,
+    },
     settings::{
-        HIGHEST_LIMIT, LIMIT, LONGEST_NOTE, LONGEST_ROLE, MINUTES, MOST_AGENTS, MOST_ARRIVING,
-        MOST_MINUTES, MOST_MOVED, MOVE_KEPT, MOVE_PART,
+        HIGHEST_LIMIT, LIMIT, LOG_LINES, LONGEST_MESSAGE, LONGEST_NOTE, LONGEST_ROLE, MINUTES,
+        MOST_AGENTS, MOST_ARRIVING, MOST_FILES, MOST_MINUTES, MOST_MOVED, MOST_STEPS, MOST_WAITING,
+        MOVE_KEPT, MOVE_PART,
     },
 };
 
@@ -82,16 +86,6 @@ fn is_server(name: &str) -> bool {
     !name.trim().is_empty() && name.len() <= 60 && !name.chars().any(char::is_control)
 }
 
-/// Refuses if an agent is on its way.
-pub fn stays(agent: &Agent) -> Done {
-    let Some(moving) = &agent.moving else {
-        return Ok(());
-    };
-    let way = if moving.arrived { "from" } else { "to" };
-    let words = format!("This agent is being moved {way} {}.", moving.server);
-    Err(no(words).hint("Wait until that is over, or cancel the move."))
-}
-
 /// Why an agent cannot leave now, if so.
 fn stops(state: &State) -> Option<Refusal> {
     if state.agent.attempt.is_some() {
@@ -117,7 +111,7 @@ fn welcome(sent: Agent, new: &Arrival, folder: &Path, with: Choice) -> Agent {
     };
     let mut agent = Agent {
         title: line(&sent.title),
-        task: sent.task,
+        task: clip(&sent.task, LONGEST_MESSAGE),
         folder: folder.display().to_string(),
         limit: limit.clamp(0.01, HIGHEST_LIMIT),
         minutes: minutes.clamp(1, MOST_MINUTES),
@@ -126,10 +120,18 @@ fn welcome(sent: Agent, new: &Arrival, folder: &Path, with: Choice) -> Agent {
             status => status,
         },
         worked: sent.worked,
-        summary: sent.summary,
-        steps: sent.steps,
+        summary: clip(&sent.summary, LONGEST_MESSAGE),
+        steps: sent.steps.into_iter().take(MOST_STEPS).map(plain).collect(),
         next_step: sent.next_step,
-        log: sent.log,
+        log: sent
+            .log
+            .into_iter()
+            .take(LOG_LINES)
+            .map(|l| LogLine {
+                text: line(&l.text),
+                ..l
+            })
+            .collect(),
         tokens: sent.tokens,
         cost,
         // Its conversation is on the other server, so it gets a new one with the last part
@@ -137,9 +139,10 @@ fn welcome(sent: Agent, new: &Arrival, folder: &Path, with: Choice) -> Agent {
         plan_changed: sent.plan_changed,
         role: sent.role.map(|role| RoleCopy {
             name: line(&role.name),
-            text: role.text.chars().take(LONGEST_ROLE).collect(),
+            text: clip(&role.text, LONGEST_ROLE),
         }),
-        pin: sent.pin.chars().take(LONGEST_NOTE).collect(),
+        pin: clip(&sent.pin, LONGEST_NOTE),
+        due: sent.due,
         tests: line(&sent.tests),
         moving: Some(Moving {
             id: new.journey.into(),
@@ -151,13 +154,34 @@ fn welcome(sent: Agent, new: &Arrival, folder: &Path, with: Choice) -> Agent {
     agent.queue = sent
         .queue
         .into_iter()
+        .take(MOST_WAITING)
         .map(|message| Queued {
             id: new_id('m'),
+            text: clip(&message.text, LONGEST_MESSAGE),
             with: with.clone(),
+            // So that a person here can take it back
+            answer: false,
             ..message
         })
         .collect();
     agent
+}
+
+fn clip(text: &str, most: usize) -> String {
+    text.chars().take(most).collect()
+}
+
+/// A step with texts of a usual length.
+fn plain(step: Step) -> Step {
+    Step {
+        id: line(&step.id),
+        title: line(&step.title),
+        goal: line(&step.goal),
+        about: clip(&step.about, LONGEST_ROLE),
+        note: clip(&step.note, LONGEST_ROLE),
+        files: step.files.into_iter().take(MOST_FILES).collect(),
+        ..step
+    }
 }
 
 /// Leaves out the commits of steps that are not in the project here.
@@ -174,7 +198,14 @@ fn forget_commits(agent: &mut Agent, is_here: impl Fn(&str) -> bool) {
 impl Office {
     /// Refuses to touch an agent that is on its way.
     pub fn stays(&self, id: &str) -> Done {
-        stays(&self.desk(id)?.lock().agent)
+        match &self.desk(id)?.lock().agent.moving {
+            None => Ok(()),
+            Some(moving) => {
+                let way = if moving.arrived { "from" } else { "to" };
+                let words = format!("This agent is being moved {way} {}.", moving.server);
+                Err(no(words).hint("Wait until that is over, or cancel the move."))
+            }
+        }
     }
 
     /// What the other server has to know to say whether an agent fits there.
@@ -246,6 +277,7 @@ impl Office {
         let desk = self.desk(id)?;
         let journey = new_id('v');
         let agent = {
+            let _alone = self.changing.write().unwrap_or_else(|e| e.into_inner());
             let mut state = desk.lock();
             if let Some(refusal) = stops(&state) {
                 return Err(refusal);
@@ -333,7 +365,11 @@ impl Office {
     /// One part of what leaves, from byte `at`.
     pub fn part(&self, id: &str, journey: &str, at: u64) -> Answer {
         self.moving(id, journey, false)?;
-        let mut file = fs::File::open(self.leaving(journey)).map_err(failed)?;
+        let mut open = fs::File::options();
+        let file = open.read(true).write(true).open(self.leaving(journey));
+        let mut file = file.map_err(failed)?;
+        // Still in use, see `tidy_moves`
+        let _ = file.set_modified(SystemTime::now());
         let size = file.metadata().map_err(failed)?.len();
         file.seek(SeekFrom::Start(at)).map_err(failed)?;
         let mut data = Vec::new();
@@ -382,12 +418,8 @@ impl Office {
             return Err(no("Say which server it comes from.").field("server"));
         }
         let _turn = self.arriving.lock().unwrap_or_else(|e| e.into_inner());
-        let is_it = |m: &Moving| m.arrived && m.id == new.journey;
-        for desk in self.desks() {
-            let state = desk.lock();
-            if state.agent.moving.as_ref().is_some_and(is_it) {
-                return Ok(arrived(&state.agent));
-            }
+        if let Some(agent) = self.landed(new.journey) {
+            return Ok(arrived(&agent));
         }
         if fs::metadata(&path).map_or(0, |m| m.len()) != new.size {
             return Err(no("Not all of it is here yet.").hint("Send the parts that are missing."));
@@ -422,19 +454,20 @@ impl Office {
             with.effort = effort.clone();
         }
         self.check_choice(&with)?;
-        let (old_chat, from) = (
-            agent.chat.clone(),
-            agent.branch.as_ref().map(|b| b.from.clone()),
-        );
+        let old_chat = agent.chat.clone();
+        let (had_branch, signed) = (agent.branch.is_some(), agent.signed.clone());
         let mut agent = welcome(agent, new, folder, with);
         let mut came_along = "You have no branch of your own here.";
-        if let Some(from) = from {
+        if had_branch {
             let found = git::repository(folder);
             agent.branch = match (&work, found) {
                 (Some(work), Some((repo, base))) => {
                     came_along = "Your branch came along with your changes.";
+                    // The buttons have seen what is in it
+                    agent.signed = line(&signed);
+                    agent.foreign = true;
                     let bundle = work.bundled.then_some(bundle);
-                    Some(self.bring(&agent, &repo, &base, &from, &work.head, bundle)?)
+                    Some(self.bring(&agent, &repo, &base, &work.head, bundle)?)
                 }
                 (Some(_), None) => {
                     return Err(no("This folder has no Git project for the agent's branch.")
@@ -510,7 +543,6 @@ impl Office {
         agent: &Agent,
         repo: &Path,
         base: &str,
-        from: &str,
         head: &str,
         bundle: Option<&Path>,
     ) -> Done<Branch> {
@@ -518,13 +550,39 @@ impl Office {
         git::take(repo, &name, head, bundle).map_err(|e| {
             sentence(e).hint("Is it the same project? The agent can also go there without it.")
         })?;
-        let from = git::shared(repo, from, &name, base);
+        let from = git::shared(repo, &name, base);
         let made =
             from.and_then(|from| self.own_branch_named(agent, repo, base, &from, name.clone()));
         made.map_err(|problem| {
             let _ = git::delete_branch(repo, &name);
             sentence(problem)
         })
+    }
+
+    /// The agent that arrived with a move, if it is still held.
+    fn landed(&self, journey: &str) -> Option<Agent> {
+        let is_it = |m: &Moving| m.arrived && m.id == journey;
+        let agents = self.desks().into_iter().map(|d| d.lock().agent.clone());
+        let mut held = agents.filter(|a| a.moving.as_ref().is_some_and(is_it));
+        held.next()
+    }
+
+    /// Deletes an agent that arrived and is still held. The first one is where it was.
+    fn send_back(&self, agent: &Agent) -> Done {
+        self.take_off(&agent.id, true)?;
+        self.forget_chats(agent);
+        Ok(())
+    }
+
+    /// A person here trusts a folder, and with it the branches that came from elsewhere.
+    pub fn trust_arrived(&self, folder: &Path) {
+        for desk in self.desks() {
+            let mut state = desk.lock();
+            if state.agent.foreign && Path::new(&state.agent.folder) == folder {
+                state.agent.foreign = false;
+                self.changed(&mut state);
+            }
+        }
     }
 
     fn forget_chats(&self, agent: &Agent) {
@@ -547,12 +605,19 @@ impl Office {
             From::Agent,
             &format!("Moved to {server}. It goes on there."),
         );
-        self.files.say(&agent.chat, &words).map_err(failed)
+        // The move is over, so this must not look as if it failed
+        if let Err(error) = self.files.say(&agent.chat, &words) {
+            eprintln!("could not write to a chat: {error}");
+        }
+        Ok(())
     }
 
     /// Lets an agent that arrived work here. With `on` it goes on at once.
     pub fn move_go(self: &Arc<Self>, id: &str, journey: &str, on: bool) -> Done {
-        self.moving(id, journey, true)?;
+        let agent = self.moving(id, journey, true)?;
+        if on {
+            self.check_choice(&agent.with)?;
+        }
         let desk = self.desk(id)?;
         let mut state = desk.lock();
         state.agent.moving = None;
@@ -574,12 +639,12 @@ impl Office {
         if id.is_empty() {
             let _turn = self.arriving.lock().unwrap_or_else(|e| e.into_inner());
             let _ = fs::remove_file(arriving);
-            return Ok(());
+            // The answer to move-in may have been lost, and with it the agent's name
+            let landed = self.landed(journey);
+            return landed.map_or(Ok(()), |agent| self.send_back(&agent));
         }
         if let Ok(agent) = self.moving(id, journey, true) {
-            self.take_off(id, true)?;
-            self.forget_chats(&agent);
-            return Ok(());
+            return self.send_back(&agent);
         }
         self.moving(id, journey, false)?;
         let desk = self.desk(id)?;
@@ -623,13 +688,20 @@ fn arrived(agent: &Agent) -> Value {
 /// Commits what is open in the agent's own copy, and packs what the other server lacks.
 fn bundle_up(branch: &Branch, have: &[String], file: &Path) -> Result<Work, String> {
     let (repo, tree) = (Path::new(&branch.repo), Path::new(&branch.tree));
-    if !tree.exists() {
-        // It was merged before
+    let was_merged = !tree.exists();
+    if was_merged {
         git::add_tree(repo, tree, &branch.name, &branch.from)?;
     }
-    let head = git::commit(tree, "Work that was not finished", "")?;
-    let bundled = git::bundle(tree, file, have)?;
-    Ok(Work { head, bundled })
+    let head = git::commit(tree, "Work that was not finished", "");
+    let work = head.and_then(|head| {
+        let bundled = git::bundle(tree, file, have)?;
+        Ok(Work { head, bundled })
+    });
+    if was_merged {
+        // `workplace` makes it again if the agent stays
+        git::remove_tree(repo, tree)?;
+    }
+    work
 }
 
 /// Reads the first line of what arrived, and puts the rest in a file of its own.

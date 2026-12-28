@@ -227,18 +227,10 @@ pub fn take(repo: &Path, name: &str, head: &str, bundle: Option<&Path>) -> Resul
     Ok(())
 }
 
-/// Where a branch that came along began: at the same commit as before, if that is in it, or
-/// else where it left the branch that it will be merged into.
-pub fn shared(repo: &Path, from: &str, branch: &str, base: &str) -> Result<String, String> {
-    let branch = format!("refs/heads/{branch}");
-    let is_in = |c: &str| git(repo, &["merge-base", "--is-ancestor", c, &branch]).is_ok();
-    match is_commit(from) && is_in(from) {
-        true => Ok(from.into()),
-        false => one_line(
-            repo,
-            &["merge-base", &branch, &format!("refs/heads/{base}")],
-        ),
-    }
+/// Where a branch left the one that it will be merged into. Everything after that is new here.
+pub fn shared(repo: &Path, branch: &str, base: &str) -> Result<String, String> {
+    let of = |name: &str| format!("refs/heads/{name}");
+    one_line(repo, &["merge-base", &of(branch), &of(base)])
 }
 
 /// `to` is a commit, or None for the files as they are now.
