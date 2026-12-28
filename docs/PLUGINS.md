@@ -196,7 +196,7 @@ sees a key or an address.
 ```rust
 fn link(&self) -> Option<&Link> { Some(&self.link) }     // in your Program; Link::default() is enough
 
-link.servers()                                 // [{name, up}], empty while no dashboard is connected
+link.servers()                                 // [{name, up, allow}], empty while no dashboard is connected
 link.ask("nas", json!({ "get": "all" }))?      // waits for the answer of the program there
 let events = link.events("nas", since)?;       // then events.next(time), until a refusal says that they ended
 ```

@@ -11,7 +11,7 @@ use mainlib_workflow::{
     store::Store,
     workflow::{parse, schema},
 };
-use plugin_kit::Events;
+use plugin_kit::{Events, Link};
 
 /// How often time limits and schedules are looked at.
 const TICK: Duration = Duration::from_secs(5);
@@ -59,11 +59,13 @@ fn run() -> Result<(), String> {
     let tell = events.clone();
     let store = Store::open(&home.join(".local/state/mainlib/workflow.db"))?;
     let tell = Box::new(move |kind: &str, data| tell.push(kind, data));
-    let engine = Engine::new(store, Arc::new(Server::new(&home)), tell)?;
+    let link = Arc::<Link>::default();
+    let engine = Engine::linked(store, Arc::new(Server::new(&home)), link.clone(), tell)?;
     repeat(&engine, TICK, |engine| engine.tick());
     repeat(&engine, WATCH, |engine| engine.watch());
     repeat(&engine, CLEAN, |engine| engine.delete_old().map(drop));
-    plugin_kit::run(Arc::new(Plugin::new(Files::new(&home), engine, events)))
+    let plugin = Plugin::new(Files::new(&home), engine, events).with_link(link);
+    plugin_kit::run(Arc::new(plugin))
 }
 
 /// Does something again and again, each on its own thread so that a slow one delays no other.

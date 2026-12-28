@@ -17,7 +17,7 @@ const LONGEST_TEXT: usize = 4000;
 const FURTHEST: f64 = 100_000.0;
 
 /// The settings of a card, in the order they are written.
-pub const CARD_KEYS: [&str; 15] = [
+pub const CARD_KEYS: [&str; 16] = [
     "id",
     "type",
     "name",
@@ -27,6 +27,7 @@ pub const CARD_KEYS: [&str; 15] = [
     "direction",
     "controls",
     "model",
+    "server",
     "runs_on",
     "settings",
     "to",
@@ -54,6 +55,9 @@ pub struct Card {
     pub controls: Vec<String>,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub model: String,
+    /// The linked server that does it. Empty for the one that the workflow is on.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub server: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub runs_on: String,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -121,10 +125,23 @@ impl Card {
         self.card_type().changes && !self.has(crate::cards::READ_ONLY)
     }
 
-    /// Whether someone on another server needs a yes for each start of it. That is more than what
-    /// changes the server: these two run programs that whoever wrote the workflow chose.
-    pub fn needs_yes_from_afar(&self) -> bool {
+    /// Whether a start of it from another server needs a yes. That is more than what changes the
+    /// server: these two run programs that whoever wrote the workflow chose.
+    pub fn needs_yes(&self) -> bool {
         self.changes_server() || matches!(self.kind.as_str(), "test" | "render")
+    }
+
+    /// Whether someone on another server needs a yes for each start of it here. A step on a linked
+    /// server is asked about there, whoever started the run.
+    pub fn needs_yes_from_afar(&self) -> bool {
+        self.server.is_empty() && self.needs_yes()
+    }
+
+    /// What it runs on, with the server in front if that is another one.
+    pub fn place(&self) -> String {
+        let parts = [self.server.as_str(), self.runs_on.as_str()];
+        let named = parts.into_iter().filter(|part| !part.is_empty());
+        named.collect::<Vec<_>>().join("/")
     }
 
     /// The card as it is written in the file, without anything that is left out.
@@ -430,7 +447,7 @@ fn card(item: &Item, taken: &mut HashSet<String>) -> Result<(Card, Ends), Mistak
         let only = match key.name.as_str() {
             "who" | "direction" | "controls" if !step => "steps have",
             "model" if kind.kind != Kind::Ai => "AI steps have",
-            "runs_on" if kind.kind != Kind::System => "system steps have",
+            "runs_on" | "server" if kind.kind != Kind::System => "system steps have",
             "size" if kind.kind != Kind::Area => "groups and notes have",
             "text" if kind.name != "note" => "notes have",
             _ => "",
@@ -454,6 +471,13 @@ fn card(item: &Item, taken: &mut HashSet<String>) -> Result<(Card, Ends), Mistak
             "who" => card.who = line_of_text(key, value, LONGEST_NAME)?,
             "model" => card.model = line_of_text(key, value, LONGEST_NAME)?,
             "runs_on" => card.runs_on = line_of_text(key, value, LONGEST_NAME)?,
+            "server" => {
+                card.server = line_of_text(key, value, LONGEST_NAME)?;
+                if !card.server.is_empty() && !rules::servers::is_server_name(&card.server) {
+                    let words = "server: use the name of a linked server, such as nas";
+                    return Err(Mistake::new(value.line, words));
+                }
+            }
             "edited_by" => card.edited_by = line_of_text(key, value, LONGEST_NAME)?,
             "direction" => {
                 card.direction = one_of(key, value, &DIRECTIONS)?;

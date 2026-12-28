@@ -33,6 +33,9 @@ pub struct Server {
     pub name: String,
     /// Whether it answers now.
     pub up: bool,
+    /// Whether the person may allow changes there from here, one at a time.
+    #[serde(default)]
+    pub allow: bool,
 }
 
 /// What a program wants from the dashboard. `id` is a number that it never used before.
@@ -340,7 +343,11 @@ mod tests {
 
     fn nas(up: bool) -> Vec<Server> {
         let name = "nas".into();
-        vec![Server { name, up }]
+        vec![Server {
+            name,
+            up,
+            allow: false,
+        }]
     }
 
     fn connect(link: &Arc<Link>, up: bool) -> BufReader<UnixStream> {

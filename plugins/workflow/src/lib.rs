@@ -3,6 +3,7 @@
 pub mod advice;
 pub mod cards;
 pub mod commands;
+pub mod elsewhere;
 pub mod engine;
 pub mod files;
 pub mod order;

@@ -66,7 +66,11 @@ async fn until(what: &str, test: impl Fn() -> bool) {
 
 fn nas(up: bool) -> Vec<Server> {
     let name = "nas".into();
-    vec![Server { name, up }]
+    vec![Server {
+        name,
+        up,
+        allow: false,
+    }]
 }
 
 /// Both have it. The first is the one on main.
@@ -87,7 +91,12 @@ async fn ask(here: &Arc<Helper>, request: Value) -> Answer {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_program_asks_itself_on_the_other_server() {
     let (two, here, there) = both(" --agents --allow-once", false).await;
-    until("the link", || here.link.servers() == nas(true)).await;
+    until("the link", || {
+        here.link.servers().first().is_some_and(|nas| nas.up)
+    })
+    .await;
+    // The person may, on the page.
+    assert!(here.link.servers()[0].allow);
     let forged = json!({ "do": "add", "id": "n1", "via": { "allow": true }, "program": false });
     let answer = ask(&here, forged.clone()).await.unwrap();
     // It is never taken for the person, and cannot allow anything, whatever the key says.

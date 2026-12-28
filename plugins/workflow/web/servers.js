@@ -49,7 +49,10 @@ export function shown(sides, show) {
 /** Every workflow of these servers. `open` stays in the list, whatever is shown. */
 export function filesOf(sides, show, open) {
   const on = shown(sides, show);
-  const all = on.flatMap((side) => side.files.map((file) => ({ ...file, server: side.id })));
+  const only = show === "this" ? HERE : show;
+  // One with a step on the chosen server is about that server too
+  const isAbout = (side, file) => on.includes(side) || (isUp(side) && on.some(({ id }) => id === only) && file.servers?.includes(only));
+  const all = [...sides.values()].flatMap((side) => side.files.filter((file) => isAbout(side, file)).map((file) => ({ ...file, server: side.id })));
   if (!open?.id || all.some((file) => isSame(file, open))) return all;
   const file = sides.get(open.server)?.files.find(({ id }) => id === open.id);
   return file ? [...all, { ...file, server: open.server }] : all;

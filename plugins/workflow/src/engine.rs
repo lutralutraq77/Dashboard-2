@@ -12,7 +12,8 @@ use serde_json::{Value, json};
 
 use crate::{
     cards::DAYS,
-    run::{Answer, Obstacle, Run, RunState, Start, obstacles},
+    elsewhere::{self, Alone, Given, Servers},
+    run::{Answer, Far, Obstacle, Run, RunState, Start, obstacles},
     steps::{Call, Health, Outcome, Steps},
     store::{Brief, LocalTime, Store, TurnedOn},
     workflow::{Card, Workflow},
@@ -24,10 +25,15 @@ pub type Tell = Box<dyn Fn(&str, Value) + Send + Sync>;
 pub struct Engine {
     store: Store,
     steps: Arc<dyn Steps>,
+    pub(crate) servers: Arc<dyn Servers>,
     /// Runs that are not over, by number.
     live: Mutex<BTreeMap<i64, Run>>,
     /// How each container or service was when an alert last looked.
     seen: Mutex<HashMap<String, Health>>,
+    /// When another server last asked about a step that it gave this one.
+    heard: Mutex<HashMap<String, u64>>,
+    /// Since when a linked server is away that a step here waits for, by the key of the step.
+    away: Mutex<HashMap<String, u64>>,
     tell: Tell,
 }
 
@@ -58,14 +64,27 @@ fn key(run: i64, card: &str, attempt: u64) -> String {
 }
 
 impl Engine {
-    /// Carries on with every run that was not over when the program ended.
+    /// An engine that knows no other server, see `linked`.
     pub fn new(store: Store, steps: Arc<dyn Steps>, tell: Tell) -> Result<Arc<Self>, String> {
+        Self::linked(store, steps, Arc::new(Alone), tell)
+    }
+
+    /// Carries on with every run that was not over when the program ended.
+    pub fn linked(
+        store: Store,
+        steps: Arc<dyn Steps>,
+        servers: Arc<dyn Servers>,
+        tell: Tell,
+    ) -> Result<Arc<Self>, String> {
         let unfinished = store.unfinished()?;
         let engine = Arc::new(Self {
             store,
             steps,
+            servers,
             live: Mutex::default(),
             seen: Mutex::default(),
+            heard: Mutex::default(),
+            away: Mutex::default(),
             tell,
         });
         let mut live = engine.live();
@@ -103,7 +122,9 @@ impl Engine {
     }
 
     pub fn obstacles(&self, workflow: &Workflow) -> Vec<Obstacle> {
-        obstacles(workflow, &self.missing())
+        let mut found = obstacles(workflow, &self.missing());
+        found.extend(elsewhere::obstacles(workflow, &self.servers.list()));
+        found
     }
 
     /// Starts a run, or lets it wait if the same workflow is running. Only one can wait.
@@ -176,13 +197,10 @@ impl Engine {
         self.told(run);
         if let Some(card) = run
             .waits_for()
-            .filter(|card| asked.as_ref() != Some(&card.id))
+            // Who gave this step asks the person
+            .filter(|card| run.given.is_none() && asked.as_ref() != Some(&card.id))
         {
-            let text = format!("{} needs you: {}", run.workflow.name, card.title());
-            (self.tell)(
-                "notify",
-                json!({ "file": run.file, "level": "warning", "text": text }),
-            );
+            self.asks_for(run, card);
         }
         for card in run
             .workflow
@@ -208,6 +226,14 @@ impl Engine {
             }
             self.start_next(live, &file);
         }
+    }
+
+    fn asks_for(&self, run: &Run, card: &Card) {
+        let text = format!("{} needs you: {}", run.workflow.name, card.title());
+        (self.tell)(
+            "notify",
+            json!({ "file": run.file, "level": "warning", "text": text }),
+        );
     }
 
     fn told(&self, run: &Run) {
@@ -240,6 +266,13 @@ impl Engine {
     }
 
     fn step(self: &Arc<Self>, run: i64, start: Start) {
+        if !start.card.server.is_empty() {
+            let known = self.live().get(&run).cloned();
+            if let Some(run) = known {
+                self.step_elsewhere(&run, &start);
+            }
+            return;
+        }
         let id = start.card.id.clone();
         let call = Call {
             key: key(run, &id, start.attempt),
@@ -259,6 +292,151 @@ impl Engine {
         self.go_on(&mut live, run);
     }
 
+    /// Whether someone still waits for this try of a step.
+    pub(crate) fn is_open(&self, run: i64, card: &str, attempt: u64) -> bool {
+        let live = self.live();
+        let step = live.get(&run).and_then(|run| run.steps.get(card));
+        step.is_some_and(|step| step.is_open(attempt))
+    }
+
+    /// Keeps where a step runs, and whether it waits there for a yes.
+    pub(crate) fn is_elsewhere(
+        self: &Arc<Self>,
+        run: i64,
+        card: &str,
+        attempt: u64,
+        far: Far,
+        asks: bool,
+    ) {
+        let mut live = self.live();
+        let Some(one) = live.get_mut(&run) else {
+            return;
+        };
+        let known = |run: &Run| {
+            let step = run.steps.get(card)?;
+            Some((step.state, step.far.clone()))
+        };
+        let (old, asked) = (known(one), one.waits_for().is_some());
+        if !one.is_elsewhere(card, attempt, far, asks, now()) || known(one) == old {
+            return;
+        }
+        let waits = one.waits_for().filter(|_| asks && !asked);
+        if let Some(card) = waits {
+            self.asks_for(one, card);
+        }
+        self.go_on(&mut live, run);
+    }
+
+    /// Remembers that a linked server is away, or is back.
+    pub(crate) fn is_away(&self, run: i64, card: &str, attempt: u64, since: Option<u64>) {
+        let key = key(run, card, attempt);
+        let mut away = self.away.lock().unwrap();
+        let old = match since {
+            Some(since) => away.insert(key, since),
+            None => away.remove(&key),
+        };
+        drop(away);
+        if old != since
+            && let Some(run) = self.live().get(&run)
+        {
+            self.told(run);
+        }
+    }
+
+    /// The steps of a run that wait for a linked server that is away, and since when.
+    pub fn away(&self, run: &Run) -> BTreeMap<String, u64> {
+        let away = self.away.lock().unwrap();
+        let open = run
+            .steps
+            .iter()
+            .filter(|(_, step)| step.is_open(step.tries));
+        open.filter_map(|(id, step)| Some((id.clone(), *away.get(&key(run.id, id, step.tries))?)))
+            .collect()
+    }
+
+    /// Takes how a step on a linked server ended.
+    pub(crate) fn over(
+        self: &Arc<Self>,
+        run: i64,
+        card: &str,
+        attempt: u64,
+        is: Given,
+        text: String,
+    ) {
+        self.away.lock().unwrap().remove(&key(run, card, attempt));
+        let mut live = self.live();
+        if let Some(run) = live.get_mut(&run) {
+            match is {
+                Given::Done => run.finish(card, attempt, Ok(text), now()),
+                Given::Declined => run.declined(card, attempt, now()),
+                Given::Unknown => run.unknown(card, attempt, now()),
+                Given::Stopped => {
+                    run.finish(card, attempt, Err("it was stopped there".into()), now());
+                }
+                _ => run.finish(card, attempt, Err(text), now()),
+            }
+        }
+        self.go_on(&mut live, run);
+    }
+
+    /// Starts a run for a step of another server, unless there is one for it already.
+    pub(crate) fn give(
+        self: &Arc<Self>,
+        file: &str,
+        workflow: Workflow,
+        by: &str,
+        input: String,
+        most: usize,
+    ) -> Result<(), Refusal> {
+        let found = self.obstacles(&workflow);
+        let mut live = self.live();
+        if !self.store.latest(file)?.is_empty() {
+            return Ok(());
+        }
+        if !found.is_empty() {
+            return Err(Refusal::Obstacles(found));
+        }
+        if live.values().filter(|run| run.given.is_some()).count() >= most {
+            return Err("too many steps of other servers are going on here".into());
+        }
+        let id = self.store.new_run(file, now())?;
+        let mut run = Run::new(id, file, workflow, by, now());
+        (run.asks, run.given) = (true, Some(input));
+        self.store.save(&run)?;
+        live.insert(id, run);
+        self.go_on(&mut live, id);
+        Ok(())
+    }
+
+    /// The run for a step of another server.
+    pub(crate) fn given_run(&self, file: &str) -> Result<Option<Run>, String> {
+        match self.store.latest(file)?.first() {
+            Some(brief) => self.run(brief.id),
+            None => Ok(None),
+        }
+    }
+
+    pub(crate) fn heard(&self, file: &str) {
+        self.heard.lock().unwrap().insert(file.into(), now());
+    }
+
+    /// Ends steps that wait for a yes that nobody will give, because whoever gave them is gone.
+    fn forget(self: &Arc<Self>) {
+        let mut heard = self.heard.lock().unwrap();
+        let given = self.going_with(|run| run.given.is_some());
+        heard.retain(|file, _| given.iter().any(|run| run.file == *file));
+        let old = given.into_iter().filter(|run| {
+            // After a restart the time begins anew
+            let heard = heard.entry(run.file.clone()).or_insert_with(now);
+            elsewhere::is_forgotten(run, *heard, now())
+        });
+        let old: Vec<_> = old.map(|run| run.id).collect();
+        drop(heard);
+        for id in old {
+            let _ = self.stop(id, "this server, because nobody asked about it any more");
+        }
+    }
+
     /// One run, whether or not it is over.
     pub fn run(&self, id: i64) -> Result<Option<Run>, String> {
         let live = self.live().get(&id).cloned();
@@ -270,9 +448,15 @@ impl Engine {
         self.store.latest(file)
     }
 
-    /// The runs that are going on, waiting for a person first.
+    /// The runs of this person's workflows that are going on, waiting for a person first. Steps of
+    /// other servers are not among them: they show up there.
     pub fn going(&self) -> Vec<Run> {
-        let mut runs: Vec<_> = self.live().values().cloned().collect();
+        self.going_with(|run| run.given.is_none())
+    }
+
+    fn going_with(&self, which: impl Fn(&Run) -> bool) -> Vec<Run> {
+        let live = self.live();
+        let mut runs: Vec<_> = live.values().filter(|run| which(run)).cloned().collect();
         runs.sort_by_key(|run| run.state != RunState::NeedsYou);
         runs
     }
@@ -326,10 +510,16 @@ impl Engine {
         let mut live = self.live();
         let run = live.get_mut(&id).ok_or("this run is over")?;
         let running = run.stop(by, now());
+        let run = run.clone();
         self.go_on(&mut live, id);
         drop(live);
         for (card, attempt) in running {
-            self.end(id, &card, attempt);
+            match run.workflow.card(&card) {
+                Some(one) if !one.server.is_empty() => {
+                    self.end_elsewhere(&run, &card, attempt, &one.server);
+                }
+                _ => self.end(id, &card, attempt),
+            }
         }
         Ok(())
     }
@@ -411,6 +601,7 @@ impl Engine {
             self.go_on(&mut live, id);
         }
         drop(live);
+        self.forget();
         let time = self.store.local_time()?;
         for mut one in self.store.turned_on()? {
             if is_due(&one, &time) {

@@ -36,6 +36,7 @@ fn servers_of(app: &App, user: &str) -> Vec<Server> {
         (theirs || about.is_null()).then(|| Server {
             name: far.server.name.clone(),
             up,
+            allow: about["agents"]["allow"] == true,
         })
     })
     .collect()

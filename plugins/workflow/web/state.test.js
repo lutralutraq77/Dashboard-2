@@ -242,3 +242,45 @@ test("one that was open comes back with its server", async () => {
   await servers();
   assert.equal(where(), "nas/other");
 });
+
+const FAR_RUN = { id: 7, workflow: { cards: [{ id: "a", server: "nas" }] }, steps: { a: { state: "asks_first", tries: 1, far: { server: "nas", file: "@main/k", run: 3 } } } };
+
+test("a step that waits on another server is answered there, once", async () => {
+  await servers();
+  await state.open("nightly");
+  app.run = structuredClone(FAR_RUN);
+  const [card] = app.run.workflow.cards;
+  // The first one gets lost
+  away.add("nas");
+  await state.answerThere(card, "allow");
+  assert.equal(state.isAnswered(app.run, card), false);
+  assert.match(said.at(-1), /offline/);
+  away.clear();
+  disk.nas["@main/k"] = { name: "", version: "1" };
+  await state.answerThere(card, "allow");
+  await state.answerThere(card, "allow");
+  assert.equal(state.isAnswered(app.run, card), true);
+  const answers = sent.filter(([, request]) => request.do === "answer");
+  assert.equal(answers.length, 2);
+  assert.deepEqual(answers[1], ["nas", { do: "answer", id: "@main/k", run: 3, card: "a", answer: "allow" }]);
+  // The next try of the step asks anew
+  app.run.steps.a.tries = 2;
+  assert.equal(state.isAnswered(app.run, card), false);
+});
+
+test("a workflow that moves takes its steps along", async () => {
+  await servers();
+  await state.open("nightly");
+  app.flow.cards = [{ id: "a", type: "command", server: "nas" }];
+  await state.moveTo("nas", app.file);
+  const made = sent.find(([, request]) => request.do === "create")[1];
+  assert.deepEqual(made.workflow.cards, [{ id: "a", type: "command" }]);
+});
+
+test("a workflow stays open while the server of one of its steps is chosen", async () => {
+  await servers();
+  app.sides.get("").files[0].servers = ["nas"];
+  await state.open("nightly");
+  await servers({ show: "nas" });
+  assert.equal(where(), "/nightly");
+});
