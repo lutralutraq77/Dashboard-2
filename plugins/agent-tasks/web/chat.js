@@ -24,7 +24,7 @@ export function messages(list, agent, live = null) {
 function draw(message, steps, live) {
   // A finished element is kept as it is, so it never shares a key with one that still changes
   const key = `${message.id}-${live ? "live" : steps.length}`;
-  if (message.from === "person") return h("div", { class: "mine", "data-key": key }, message.parts.map((part) => h("p", {}, part.text)));
+  if (message.from === "person") return h("div", { class: "mine", "data-key": key }, message.parts.map((part) => h("p", {}, part.text)), message.auto && h("small", { class: "muted" }, "Sent by itself, because the job is finished"));
   const parts = [];
   // Tools and thoughts that follow each other become one block that can be opened
   for (const part of message.parts) {

@@ -10,7 +10,10 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use crate::files::write;
+use crate::{
+    files::write,
+    lists::{by_hand, change},
+};
 
 /// How the choice of a local model starts, before its name.
 pub const PREFIX: &str = "local:";
@@ -27,6 +30,9 @@ pub struct Local {
     /// Whether it can think before it answers.
     #[serde(default)]
     pub think: bool,
+    /// How much it can remember, in tokens. Also called the context size.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory: Option<u64>,
 }
 
 #[derive(Default, Deserialize)]
@@ -39,20 +45,20 @@ struct Settings {
 
 const START: &str = "\
 # Local models for the Agents page. The page adds and removes them here, and you can too.
-# version must stay 1. think: true gives the model a switch for thinking.
+# version must stay 1. think: true gives the model a switch for thinking. memory is how much the
+# model can remember, in tokens (its context size), as its own program is set.
 version: 1
 models:
 ";
 
+/// What is wrong in a YAML file, and where, without the lines of the file.
+pub fn first_line(error: serde_saphyr::Error) -> String {
+    let words = error.without_snippet().to_string();
+    words.lines().next().unwrap_or("").to_string()
+}
+
 pub fn parse(text: &str) -> Result<Vec<Local>, String> {
-    let settings: Settings = serde_saphyr::from_str(text).map_err(|e| {
-        e.without_snippet()
-            .to_string()
-            .lines()
-            .next()
-            .unwrap_or("")
-            .to_string()
-    })?;
+    let settings: Settings = serde_saphyr::from_str(text).map_err(first_line)?;
     if settings.version != 1 {
         return Err("version: use 1".into());
     }
@@ -78,6 +84,12 @@ fn check(model: &Local) -> Result<(), String> {
     let plain = |text: &str| !text.trim().is_empty() && !text.chars().any(char::is_control);
     if !plain(&model.name) || model.name.len() > 100 || model.name.starts_with('-') {
         return Err("name: use the name of the model on its server".into());
+    }
+    if model
+        .memory
+        .is_some_and(|m| !(1..=100_000_000).contains(&m))
+    {
+        return Err("memory: use the size in tokens, such as 32768".into());
     }
     parts(&model.url).map(drop)
 }
@@ -179,37 +191,45 @@ pub fn add(file: &Path, model: &Local) -> Result<(), String> {
     if !text.ends_with('\n') {
         text.push('\n');
     }
+    text.push_str(&lines(model));
+    keep(file, &text, &want)
+}
+
+fn lines(model: &Local) -> String {
     // Text in JSON's quotes is YAML too
     let quoted = |text: &str| serde_json::Value::from(text).to_string();
-    text.push_str(&format!(
-        "  - name: {}\n    via: {}\n    url: {}\n    think: {}\n",
+    let memory = model.memory.map(|m| format!("    memory: {m}\n"));
+    format!(
+        "  - name: {}\n    via: {}\n    url: {}\n    think: {}\n{}",
         quoted(&model.name),
         quoted(&model.via),
         quoted(&model.url),
-        model.think
-    ));
-    keep(file, &text, &want)
+        model.think,
+        memory.unwrap_or_default()
+    )
+}
+
+/// Sets how much a model can remember.
+pub fn set_memory(file: &Path, name: &str, memory: u64) -> Result<(), String> {
+    let mut want = read(file)?;
+    let at = place_of(&want, name)?;
+    want[at].memory = Some(memory);
+    check(&want[at])?;
+    let text = fs::read_to_string(file).map_err(|e| e.to_string())?;
+    keep(file, &change(&text, at, &lines(&want[at])), &want)
+}
+
+fn place_of(models: &[Local], name: &str) -> Result<usize, String> {
+    let at = models.iter().position(|m| m.name == name);
+    at.ok_or_else(|| format!("there is no model {name}"))
 }
 
 pub fn remove(file: &Path, name: &str) -> Result<(), String> {
     let mut want = read(file)?;
-    let at = want.iter().position(|m| m.name == name);
-    let at = at.ok_or_else(|| format!("there is no model {name}"))?;
+    let at = place_of(&want, name)?;
     want.remove(at);
     let text = fs::read_to_string(file).map_err(|e| e.to_string())?;
-    let mut item = None;
-    let mut kept = String::new();
-    for line in text.lines() {
-        let inside = line.starts_with([' ', '-']) && !line.trim_start().starts_with('#');
-        if inside && line.trim_start().starts_with("- ") {
-            item = Some(item.map_or(0, |n| n + 1));
-        }
-        if !(inside && item == Some(at)) {
-            kept.push_str(line);
-            kept.push('\n');
-        }
-    }
-    keep(file, &kept, &want)
+    keep(file, &change(&text, at, ""), &want)
 }
 
 /// Saves the text only if it says exactly what was wanted.
@@ -217,10 +237,7 @@ fn keep(file: &Path, text: &str, want: &[Local]) -> Result<(), String> {
     if parse(text).is_ok_and(|got| got == want) {
         return write(file, text).map_err(|e| format!("{}: {e}", file.display()));
     }
-    Err(format!(
-        "{} is written in a way that this cannot change. Change it by hand",
-        file.display()
-    ))
+    Err(by_hand(file))
 }
 
 #[cfg(test)]
@@ -234,6 +251,7 @@ mod tests {
             via: "Ollama".into(),
             url: url.into(),
             think: true,
+            memory: None,
         }
     }
 
@@ -273,6 +291,28 @@ mod tests {
             text.starts_with("version: 1\nmodels:\n  # Mine\n  - name: \"b\"\n"),
             "{text}"
         );
+    }
+
+    #[test]
+    fn the_memory_of_a_model_is_set_and_changed() {
+        let file = files().settings;
+        let text = "version: 1\nmodels:\n  # Big\n  - name: a\n    url: http://localhost:1\n  - name: b\n    url: http://localhost:2\n";
+        write(&file, text).unwrap();
+        set_memory(&file, "a", 8_192).unwrap();
+        set_memory(&file, "a", 32_768).unwrap();
+        let models = read(&file).unwrap();
+        assert_eq!((models[0].memory, models[1].memory), (Some(32_768), None));
+        let text = fs::read_to_string(&file).unwrap();
+        assert!(
+            text.contains("  # Big\n") && text.contains("- name: b\n"),
+            "{text}"
+        );
+        assert!(set_memory(&file, "c", 8_192).is_err());
+        assert!(set_memory(&file, "a", 0).unwrap_err().contains("in tokens"));
+        let mut new = model("c", "http://localhost:3");
+        new.memory = Some(4_096);
+        add(&file, &new).unwrap();
+        assert_eq!(read(&file).unwrap()[2], new);
     }
 
     #[test]

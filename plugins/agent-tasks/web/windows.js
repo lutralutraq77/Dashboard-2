@@ -1,28 +1,24 @@
-// The windows behind More, and the past chats. Each one is a function that opens it.
+// The windows behind More, and the past chats. Each one is a function that opens it. The one for
+// local models is in models.js, those for roles, buttons and the pinned note are in lists.js.
 
 import { ask, askText, h, openDialog } from "/dom.js";
 import { dashboard } from "/kit.js";
 import { messages } from "./chat.js";
-import { patch } from "./patch.js";
-import { button } from "./side.js";
 import { act, chosen, select, state, tell, tellForm } from "./store.js";
 import { ago, count, dollars, sentWith } from "./words.js";
-
-/** Where the programs that run local models usually listen. */
-const RUNNERS = { Ollama: "http://localhost:11434", "LM Studio": "http://localhost:1234", "llama.cpp": "http://localhost:8080", Other: "" };
 
 /** Redraws an open window when something changes on the server. */
 const open = new Set();
 export const redrawWindows = () => open.forEach((redraw) => redraw());
 
-function keep(dialog, redraw) {
+export function keep(dialog, redraw) {
   open.add(redraw);
   dialog.addEventListener("close", () => open.delete(redraw));
   redraw();
 }
 
-const field = (label, input, about) => h("div", { class: "field" }, h("label", { for: input.id }, label), input, about && h("small", { class: "muted" }, about));
-const input = (id, more = {}) => h("input", { id, class: "input", autocomplete: "off", spellcheck: "false", ...more });
+export const field = (label, input, about) => h("div", { class: "field" }, h("label", { for: input.id }, label), input, about && h("small", { class: "muted" }, about));
+export const input = (id, more = {}) => h("input", { id, class: "input", autocomplete: "off", spellcheck: "false", ...more });
 
 export async function rename() {
   const agent = chosen();
@@ -92,37 +88,6 @@ export function key() {
       h("footer", {}, state.key && h("button", { type: "button", class: "button danger", onclick: () => save("") }, "Remove the key"), h("button", { type: "button", class: "button", onclick: close }, "Cancel"), h("button", { class: "button main" }, "Save")),
     );
   });
-}
-
-export function models() {
-  const list = h("div", { class: "have" });
-  const says = h("p", { class: "bad", role: "status" });
-  const via = h("select", { id: "via" }, Object.keys(RUNNERS).map((name) => h("option", {}, name)));
-  const name = input("name", { maxlength: "100", placeholder: "qwen3:8b" });
-  const url = input("url", { inputmode: "url", value: RUNNERS.Ollama });
-  const think = h("input", { type: "checkbox", id: "think" });
-  via.addEventListener("change", () => {
-    if (!url.value.trim() || Object.values(RUNNERS).includes(url.value.trim())) url.value = RUNNERS[via.value];
-  });
-  const add = async (event) => {
-    event.preventDefault();
-    says.textContent = "";
-    const request = { do: "model-add", name: name.value.trim(), via: via.value, url: url.value.trim(), think: think.checked };
-    if (await tellForm(request, (words) => (says.textContent = words))) name.value = "";
-  };
-  const { dialog } = openDialog("Local models", () => [
-    h("p", { class: "muted" }, "Models that run on this server or on your own network. They work with servers that understand Anthropic's messages, such as Ollama, LM Studio and llama.cpp."),
-    list,
-    h("form", { class: "fields", onsubmit: add }, field("Runs with", via), field("Model name", name, "As that program calls it."), field("Address", url, "localhost is the server that runs this dashboard."), h("label", { class: "check" }, think, "This model can think"), says, h("footer", {}, h("button", { class: "button main" }, "Try and add"))),
-  ]);
-  keep(dialog, () =>
-    patch(
-      list,
-      state.locals_problem && h("p", { class: "message" }, state.locals_problem),
-      state.locals.map((model) => h("div", { class: "row line", "data-key": model.name }, h("div", { class: "wide-text" }, h("b", {}, model.name), h("small", {}, `${model.via}, ${model.url}${model.think ? "" : ", cannot think"}`)), button("Remove", "model-remove", { "data-name": model.name, "aria-label": `Remove ${model.name}` }))),
-      Object.entries(state.tries).map(([name, problem]) => h("p", { class: problem ? "message" : "muted", "data-key": `try-${name}` }, problem || `Trying ${name}. It has to read a file, which can take a few minutes the first time.`)),
-    ),
-  );
 }
 
 export function commands() {

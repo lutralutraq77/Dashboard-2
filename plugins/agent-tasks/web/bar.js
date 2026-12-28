@@ -3,7 +3,8 @@
 
 import { h } from "/dom.js";
 import { act, chosen, draw, loadChat, state, tell } from "./store.js";
-import { LEVELS, firstNeed, isLocal, localId, localName, readsLikeQuestion } from "./words.js";
+import { optionsOf } from "./pick.js";
+import { LEVELS, firstNeed, isLocal, localName, modelChoices, readsLikeQuestion } from "./words.js";
 
 const HIGHEST = 180;
 
@@ -94,8 +95,7 @@ export function makeBar({ begin, models }) {
     const now = JSON.stringify(wanted);
     if (select.dataset.has !== now) {
       select.dataset.has = now;
-      const option = ([id, name, disabled]) => h("option", { value: id, disabled }, name);
-      select.replaceChildren(...wanted.map((group) => (Array.isArray(group) ? option(group) : h("optgroup", { label: group.label }, group.list.map(option)))));
+      select.replaceChildren(...optionsOf(wanted));
     }
     select.value = value;
   }
@@ -114,7 +114,7 @@ export function makeBar({ begin, models }) {
     }
     const words = { new: ["Task for a new agent", "What should the new agent do?"], answer: ["Your answer to the agent", "Type your answer, or ask about the question"], ask: ["Message to the agent", "Ask or tell the agent something"] }[now];
     label.textContent = words[0];
-    box.placeholder = words[1];
+    box.placeholder = now === "ask" && state.view === "compare" ? `Ask or tell try ${agent.attempt?.letter} something` : words[1];
     fresh.textContent = state.view === "new" ? "Cancel new agent" : "New agent";
     fresh.setAttribute("aria-pressed", String(state.view === "new"));
     fresh.hidden = !state.agents.length;
@@ -122,19 +122,14 @@ export function makeBar({ begin, models }) {
     kind.value = now;
 
     const sentWith = choice();
-    model.hidden = how.hidden = now === "answer" || !sentWith;
+    // Each try of a task has its own model, in the form
+    model.hidden = how.hidden = now === "answer" || !sentWith || (now === "new" && state.fresh.ways > 1);
     if (sentWith) {
       const local = isLocal(sentWith.model);
       const mine = state.locals.find((one) => one.name === localName(sentWith.model));
-      const gone = local && !mine ? [[sentWith.model, localName(sentWith.model)]] : [];
-      options(
-        model,
-        [
-          { label: state.key ? "Claude" : "Claude, needs an API key", list: state.models.map((one) => [one.id, one.name, !state.key]) },
-          { label: "Local", list: [...gone, ...state.locals.map((one) => [localId(one.name), one.name]), ["+", state.locals.length ? "Add or remove…" : "Add a local model…"]] },
-        ],
-        sentWith.model,
-      );
+      const [claude, locals] = modelChoices(state, sentWith.model);
+      locals.list.push(["+", state.locals.length ? "Add or remove…" : "Add a local model…"]);
+      options(model, [claude, locals], sentWith.model);
       how.setAttribute("aria-label", local ? "Thinking" : "Effort");
       if (local) {
         how.hidden ||= !mine?.think;

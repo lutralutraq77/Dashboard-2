@@ -28,7 +28,7 @@ const fn c(
     }
 }
 
-const COMMANDS: [Command; 32] = [
+const COMMANDS: [Command; 41] = [
     c("help", "get help", "", "List every command"),
     c(
         "state",
@@ -54,8 +54,8 @@ const COMMANDS: [Command; 32] = [
     c(
         "start",
         "do start",
-        "text* folder* title model effort limit minutes own_copy",
-        "Start an agent. own_copy=true gives it its own Git branch",
+        "text* folder* title role model effort limit minutes own_copy tries",
+        "Start an agent. own_copy=true gives it its own Git branch. tries=\"model,model\" starts one with each model, to compare",
     ),
     c(
         "send",
@@ -133,6 +133,18 @@ const COMMANDS: [Command; 32] = [
         "Merge the branch of an agent that is done",
     ),
     c(
+        "keep",
+        "do keep",
+        "id*",
+        "Merge one of several tries, and remove the others with their branches",
+    ),
+    c(
+        "pin",
+        "do pin",
+        "id* text*",
+        "Pin a note that the agent keeps hearing. An empty text removes it",
+    ),
+    c(
         "remove",
         "do remove",
         "id* branch_too",
@@ -167,8 +179,50 @@ const COMMANDS: [Command; 32] = [
     c(
         "model-add",
         "do model-add",
-        "name* url* via think",
-        "Try a local model, and add it if it works",
+        "name* url* via think memory",
+        "Try a local model, and add it if it works. memory is its size in tokens, such as 32k",
+    ),
+    c(
+        "model-memory",
+        "do model-memory",
+        "name* memory*",
+        "Set how much a local model remembers",
+    ),
+    c(
+        "model-ask",
+        "do model-ask",
+        "name* url* via",
+        "Ask the server of a local model how much it remembers",
+    ),
+    c(
+        "fit",
+        "get fit",
+        "memory*",
+        "What an agent gets with a memory of this size",
+    ),
+    c(
+        "role-save",
+        "do role-save",
+        "name* was text model effort limit minutes",
+        "Add a role, or change one. was is its old name. state lists the roles",
+    ),
+    c(
+        "role-remove",
+        "do role-remove",
+        "name*",
+        "Delete a role. Agents that have it keep it",
+    ),
+    c(
+        "button-save",
+        "do button-save",
+        "name* was text auto",
+        "Add a button, or change one. auto=true also sends it by itself",
+    ),
+    c(
+        "button-remove",
+        "do button-remove",
+        "name*",
+        "Delete a button",
     ),
     c(
         "model-remove",
@@ -212,7 +266,8 @@ pub fn read(text: &str) -> Done<Value> {
         let value = match field {
             "limit" | "minutes" | "question" => serde_json::from_str(value)
                 .map_err(|_| no(format!("{field} is a number.")).field(field))?,
-            "own_copy" | "all" | "on" | "thinking" | "think" | "branch_too" => match value {
+            "own_copy" | "all" | "on" | "thinking" | "think" | "auto" | "branch_too" => match value
+            {
                 "true" | "yes" => true.into(),
                 "false" | "no" => false.into(),
                 _ => return Err(no(format!("{field} is true or false.")).field(field)),

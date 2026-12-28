@@ -2,11 +2,14 @@
 //! as that person. AGENTS.md in this folder says where things are.
 
 mod api;
+mod auto;
 mod claude;
 mod commands;
 mod files;
 mod git;
+mod lists;
 mod local;
+mod memory;
 mod office;
 mod record;
 mod run;
@@ -16,6 +19,7 @@ mod stream;
 #[cfg(test)]
 mod testing;
 mod tools;
+mod tries;
 #[cfg(test)]
 mod whole_tests;
 
@@ -25,13 +29,18 @@ const HELP: &str = "The program of the dashboard's Agents plugin.
 
   mainlib-agents        answers the dashboard (systemd starts this)
   mainlib-agents step   runs one AI step: JSON in on standard input, one line of JSON out
-  mainlib-agents mcp    the tools an agent reports with (Claude's program starts this)";
+  mainlib-agents mcp    the tools an agent reports with (Claude's program starts this)
+  mainlib-agents note   tells an agent its pinned note while it works (the same)";
 
 fn main() -> ExitCode {
     let result = match env::args().nth(1).as_deref() {
         None => serve(),
         Some("mcp") => {
             tools::serve();
+            Ok(())
+        }
+        Some("note") => {
+            tools::note(env::args().nth(2).as_deref().unwrap_or_default());
             Ok(())
         }
         Some("step") => step::command(),

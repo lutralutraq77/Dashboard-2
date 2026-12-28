@@ -17,11 +17,11 @@ use crate::{
     claude,
     files::{Chat, Files, Message, Part, PartKind, new_id, new_session, now},
     git::{self, Merged},
+    lists::{self, Button, Role},
     local::{self, Local},
-    record::{
-        Agent, Branch, Choice, FileChange, From, Level, Queued, Status, StepStatus, title_of,
-    },
-    settings::{EFFORTS, HIGHEST_LIMIT, MODELS, MOST_AGENTS, MOST_MINUTES},
+    memory,
+    record::{Agent, Choice, FileChange, From, Level, Queued, RoleCopy, Status, StepStatus},
+    settings::{EFFORTS, HIGHEST_LIMIT, MODELS, MOST_MINUTES, MOST_TRIES},
 };
 
 /// Why a run is stopped before its end.
@@ -41,9 +41,22 @@ pub struct Live {
     pub stopping: Option<Instant>,
     pub message: Message,
     /// Tools that run now: their place in the message, and the words for when they are done.
-    pub tools: HashMap<String, (Option<usize>, String, bool)>,
+    pub tools: HashMap<String, Doing>,
     /// What people decided, by the id of what was asked.
     pub answers: HashMap<String, Value>,
+    /// US dollars set aside for this run, if other tries share the limit.
+    pub held: f64,
+    /// The pinned note as the agent knows it, and how many tools it used since it heard it.
+    pub note: String,
+    pub since_note: u32,
+}
+
+/// A tool that runs now.
+pub struct Doing {
+    /// Its place in the message, and the words for when it is done.
+    pub part: Option<usize>,
+    pub done: String,
+    pub name: String,
 }
 
 pub struct State {
@@ -91,6 +104,8 @@ pub struct Office {
     desks: Mutex<BTreeMap<String, Arc<Desk>>>,
     /// Local models that are being tried, and what came of it.
     tries: Mutex<BTreeMap<String, String>>,
+    /// Held while several tries of one task divide their money.
+    pub till: Mutex<()>,
 }
 
 /// What a person fills in for a new agent.
@@ -99,9 +114,15 @@ pub struct New {
     pub title: String,
     pub folder: String,
     pub own_copy: bool,
-    pub with: Choice,
+    /// One for each agent that tries it.
+    pub ways: Vec<Way>,
     pub limit: f64,
     pub minutes: u32,
+}
+
+pub struct Way {
+    pub with: Choice,
+    pub role: Option<RoleCopy>,
 }
 
 pub type Done<T = ()> = Result<T, Refusal>;
@@ -136,6 +157,7 @@ impl Office {
             program,
             own_program,
             tries: Mutex::default(),
+            till: Mutex::default(),
         })
     }
 
@@ -196,7 +218,25 @@ impl Office {
         let mut view = json!(state.agent);
         view["live"] = state.live.is_some().into();
         view["stopping"] = state.live.as_ref().is_some_and(|l| l.why.is_some()).into();
+        view["memory"] = self.memory(&state.agent);
         view["trusted"] = self.files.trusted().contains(&state.agent.folder).into();
+        view
+    }
+
+    /// How much an agent remembers now, and what follows from the size of that memory.
+    fn memory(&self, agent: &Agent) -> Value {
+        let locals = match agent.with.model.starts_with(local::PREFIX) {
+            true => self.locals(),
+            false => Vec::new(),
+        };
+        let fit = memory::of(&agent.with.model, &locals);
+        let mut view = json!(fit);
+        view["known"] = memory::known(&agent.with.model, &locals).is_some().into();
+        view["used"] = match agent.used {
+            0 => fit.start.min(fit.size),
+            used => used.min(fit.size),
+        }
+        .into();
         view
     }
 
@@ -210,12 +250,24 @@ impl Office {
             json!({ "id": id, "name": name, "usual": crate::settings::usual_effort(id) })
         });
         let locals = local::read(&self.files.settings);
+        let with_fit = locals.iter().flatten().map(|model| {
+            let mut view = json!(model);
+            view["fit"] = json!(model.memory.map(memory::fit));
+            view
+        });
+        let roles = lists::read::<Role>(&self.files.roles());
+        let buttons = lists::read::<Button>(&self.files.buttons());
         json!({
             "agents": self.desks().iter().map(|d| self.view(&d.lock())).collect::<Vec<_>>(),
             "models": models,
             "efforts": EFFORTS,
-            "locals": locals.as_ref().map(Vec::as_slice).unwrap_or_default(),
+            "locals": with_fit.collect::<Vec<_>>(),
             "locals_problem": locals.as_ref().err(),
+            "roles": roles.as_ref().map(Vec::as_slice).unwrap_or_default(),
+            "roles_problem": roles.as_ref().err(),
+            "buttons": buttons.as_ref().map(Vec::as_slice).unwrap_or_default(),
+            "buttons_problem": buttons.as_ref().err(),
+            "ways": MOST_TRIES,
             "tries": *self.tries.lock().unwrap(),
             "key": self.files.key().is_some(),
             "claude": self.program.is_some(),
@@ -230,10 +282,14 @@ impl Office {
         self.events.push("again", Value::Null);
     }
 
-    fn check_choice(&self, with: &Choice) -> Done {
+    pub fn check_choice(&self, with: &Choice) -> Done {
         if let Some(name) = with.model.strip_prefix(local::PREFIX) {
-            if !self.locals().iter().any(|m| m.name == name) {
-                return Err(no("That local model is not in the list.").field("model"));
+            let locals = self.locals();
+            let model = locals.iter().find(|m| m.name == name);
+            let model =
+                model.ok_or_else(|| no("That local model is not in the list.").field("model"))?;
+            if let Some(size) = model.memory.filter(|m| memory::fit(*m).small) {
+                return Err(sentence(memory::too_small(size, &model.via)).field("model"));
             }
         } else if !MODELS.iter().any(|(id, _)| *id == with.model) {
             return Err(no("That model is not known here.").field("model"));
@@ -255,7 +311,7 @@ impl Office {
         Ok(())
     }
 
-    fn check_limits(limit: f64, minutes: u32) -> Done {
+    pub fn check_limits(limit: f64, minutes: u32) -> Done {
         if !(0.01..=HIGHEST_LIMIT).contains(&limit) {
             let words = format!("The spending limit is from 0.01 to {HIGHEST_LIMIT} US dollars.");
             return Err(no(words).field("limit"));
@@ -283,79 +339,19 @@ impl Office {
         }
     }
 
-    pub fn create(self: &Arc<Self>, new: New) -> Done<String> {
-        if new.task.trim().is_empty() {
-            return Err(no("Say what the agent should do.").field("task"));
+    /// Gives new agents their desks, and starts them once all are there.
+    pub fn settle_in(self: &Arc<Self>, agents: Vec<Agent>) {
+        let desks: Vec<_> = agents.into_iter().map(Desk::new).collect();
+        for desk in &desks {
+            let id = desk.lock().agent.id.clone();
+            self.desks.lock().unwrap().insert(id, desk.clone());
         }
-        self.check_choice(&new.with)?;
-        Self::check_limits(new.limit, new.minutes)?;
-        if self.desks.lock().unwrap().len() >= MOST_AGENTS {
-            return Err(no(format!("There are {MOST_AGENTS} agents already."))
-                .hint("Remove one that is done."));
+        for desk in &desks {
+            let mut state = desk.lock();
+            self.save_chat(&state.agent);
+            self.changed(&mut state);
         }
-        let folder = self.folder(&new.folder)?;
-        let title = match new.title.trim() {
-            "" => title_of(&new.task),
-            title => title_of(title),
-        };
-        let id = new_id('a');
-        let branch = match new.own_copy {
-            false => None,
-            true => {
-                let found = git::repository(&folder);
-                let (repo, base) = found.ok_or_else(|| {
-                    no("This folder has no Git branch with a commit.")
-                        .field("folder")
-                        .hint("Start it without its own branch, or make a first commit.")
-                })?;
-                let from = git::head(&repo).map_err(sentence)?;
-                let name = git::free_branch(&repo, &title);
-                let tree = self.files.tree_of(&id);
-                git::add_tree(&repo, &tree, &name, &from).map_err(sentence)?;
-                Some(Branch {
-                    name,
-                    base,
-                    from,
-                    repo: repo.display().to_string(),
-                    tree: tree.display().to_string(),
-                    files: Vec::new(),
-                    commits: 0,
-                    merged: None,
-                    conflicts: Vec::new(),
-                })
-            }
-        };
-        let t = now();
-        let agent = Agent {
-            title,
-            task: new.task.trim().to_string(),
-            folder: folder.display().to_string(),
-            branch,
-            limit: new.limit,
-            minutes: new.minutes,
-            queue: vec![Queued {
-                id: new_id('m'),
-                text: new.task.trim().to_string(),
-                with: new.with.clone(),
-                answer: false,
-            }],
-            ..blank(id.clone(), new.with, t)
-        };
-        self.settle_in(agent);
-        Ok(id)
-    }
-
-    fn settle_in(self: &Arc<Self>, agent: Agent) {
-        let desk = Desk::new(agent);
-        let mut state = desk.lock();
-        self.desks
-            .lock()
-            .unwrap()
-            .insert(state.agent.id.clone(), desk.clone());
-        self.save_chat(&state.agent);
-        self.changed(&mut state);
-        drop(state);
-        self.start(&desk);
+        desks.iter().for_each(|desk| self.start(desk));
     }
 
     pub fn save_chat(&self, agent: &Agent) {
@@ -368,6 +364,8 @@ impl Office {
             with: agent.with.clone(),
             session: agent.session.clone(),
             spent: agent.session_cost,
+            used: agent.used,
+            light: agent.light,
             created,
             changed: now(),
         };
@@ -436,6 +434,7 @@ impl Office {
             text: text.trim().to_string(),
             with,
             answer: false,
+            auto: false,
         };
         if matches!(state.agent.status, Status::Paused | Status::Failed) {
             state.agent.queue.insert(0, message);
@@ -510,7 +509,15 @@ impl Office {
             agent.limit = limit;
             agent.minutes = minutes;
             Ok(())
-        })
+        })?;
+        // Several tries have one limit together
+        let attempt = self.desk(id)?.lock().agent.attempt.clone();
+        for other in attempt.map_or(Vec::new(), |a| self.others(&a.group, id)) {
+            let mut state = other.lock();
+            state.agent.limit = limit;
+            self.changed(&mut state);
+        }
+        Ok(())
     }
 
     /// A desk whose agent does nothing now, so that its folder or chat can be changed.
@@ -552,6 +559,8 @@ impl Office {
             agent.session = chat.session.clone();
             agent.session_cost = spent;
             agent.begun = true;
+            agent.used = chat.used;
+            agent.light = chat.light;
         };
         if self.desk(&chat.agent).is_ok() {
             let desk = self.resting(&chat.agent)?;
@@ -570,7 +579,7 @@ impl Office {
         };
         take(&mut agent);
         let id = agent.id.clone();
-        self.settle_in(agent);
+        self.settle_in(vec![agent]);
         Ok(id)
     }
 
@@ -602,15 +611,25 @@ impl Office {
             }
         }
         state.gone = true;
+        let agent = state.agent.clone();
         drop(state);
         self.desks.lock().unwrap().remove(id);
         self.files.forget(id).map_err(|e| sentence(e.to_string()))?;
         self.events.push("gone", json!({ "id": id }));
+        self.regroup(&agent);
         Ok(())
     }
 
     /// Merges the branch into the project. Only when the agent is done, and all or nothing.
     pub fn merge(&self, id: &str) -> Done<Value> {
+        if self.desk(id)?.lock().agent.attempt.is_some() {
+            return Err(no("This is one of several tries.")
+                .hint("Compare them and keep one. That merges it."));
+        }
+        self.merge_branch(id)
+    }
+
+    pub fn merge_branch(&self, id: &str) -> Done<Value> {
         let desk = self.resting(id)?;
         let mut state = desk.lock();
         if state.agent.status != Status::Done {
@@ -751,7 +770,7 @@ impl Office {
     }
 
     /// Tries a local model: it must read a file and say what is in it. Only then is it added.
-    pub fn try_local(self: &Arc<Self>, model: Local) -> Done {
+    pub fn try_local(self: &Arc<Self>, mut model: Local) -> Done {
         let Some(program) = self.program.clone() else {
             return Err(no(
                 "Claude's program is not installed for you on this server.",
@@ -759,6 +778,9 @@ impl Office {
         };
         if self.locals().iter().any(|m| m.name == model.name) {
             return Err(no("That model is in the list already.").field("name"));
+        }
+        if let Some(size) = model.memory.filter(|m| memory::fit(*m).small) {
+            return Err(sentence(memory::too_small(size, &model.via)).field("memory"));
         }
         local::is_there(&model).map_err(|e| sentence(e).field("url"))?;
         let mut tries = self.tries.lock().unwrap();
@@ -771,7 +793,11 @@ impl Office {
         let office = self.clone();
         thread::spawn(move || {
             let tried = crate::run::try_model(&office, &program, &model);
-            let added = tried.and_then(|()| local::add(&office.files.settings, &model));
+            let added = tried.and_then(|()| {
+                // The model is loaded now, so its server knows the size of its memory
+                model = Self::with_memory(model.clone())?;
+                local::add(&office.files.settings, &model)
+            });
             let mut tries = office.tries.lock().unwrap();
             match added {
                 Ok(()) => tries.remove(&model.name),
@@ -783,12 +809,19 @@ impl Office {
         Ok(())
     }
 
-    pub fn claude(&self, with: &Choice) -> Result<Command, String> {
+    /// Claude's program, with the hook that reads an agent its pinned note.
+    pub fn claude(&self, with: &Choice, tools: &Path) -> Result<Command, String> {
         let program = self
             .program
             .as_ref()
             .ok_or("Claude's program is not installed")?;
-        claude::command(program, &self.path, &self.files, with, &self.locals())
+        let note = format!(
+            "{} note {}",
+            claude::quoted(&self.own_program),
+            claude::quoted(tools)
+        );
+        let locals = self.locals();
+        claude::command_with(program, &self.path, &self.files, with, &locals, Some(&note))
     }
 }
 
@@ -824,11 +857,12 @@ pub fn message(from: From, text: &str) -> Message {
         }],
         with: None,
         took: 0,
+        auto: false,
     }
 }
 
 /// An agent before anything is known about it.
-fn blank(id: String, with: Choice, t: u64) -> Agent {
+pub fn blank(id: String, with: Choice, t: u64) -> Agent {
     Agent {
         id,
         title: String::new(),
@@ -861,5 +895,15 @@ fn blank(id: String, with: Choice, t: u64) -> Agent {
         chat: new_id('c'),
         plan_changed: false,
         revived: 0,
+        used: 0,
+        light: false,
+        role: None,
+        pin: String::new(),
+        pin_told: false,
+        attempt: None,
+        tests: String::new(),
+        due: false,
+        touched: false,
+        signed: String::new(),
     }
 }
