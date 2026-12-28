@@ -27,7 +27,7 @@ export const state = {
   selected: "",
   /** What was on screen when its server went away: { id, view, instead }. It comes back with it. */
   away: null,
-  /** The question about moving an agent, and the move itself. See move.js. */
+  /** The question about moving an agent, and the move itself, or about working on both. See move.js. */
   move: null,
   /** now: what the agent is doing. chat: the conversation. new: the form for a new
    * agent. compare: the tries of one task beside each other. */
@@ -52,8 +52,8 @@ export const state = {
   menu: false,
   /** Options ticked in a question where several may be chosen. */
   ticked: new Set(),
-  /** The form for a new agent. */
-  fresh: { server: HERE, folder: "", about: null, problem: "", own_copy: true, limit: "", minutes: "", with: null, role: "", ways: 1, tries: [] },
+  /** The form for a new agent. `far`: its part on another server, see helper.js. */
+  fresh: { server: HERE, folder: "", about: null, problem: "", own_copy: true, limit: "", minutes: "", with: null, role: "", ways: 1, tries: [], far: null },
 };
 
 let drawing = false;
@@ -199,9 +199,10 @@ export function settle() {
     const problem = `${fresh.server} does not answer, so choose again where the agent works.`;
     Object.assign(fresh, { server: HERE, folder: "", about: null, problem, with: null, role: "", ways: 1, tries: [] });
   }
+  if (fresh.far && !isUp(sides.get(fresh.far.to) ?? blank(""))) Object.assign(fresh, { problem: `${fresh.far.to} does not answer, so the new agent works on ${home.name} only.`, far: null });
   // A new agent goes where the person is looking, unless its form is in use
   const looked = shown(sides, state.show)[0]?.id;
-  if (state.show !== null && state.view !== "new" && !fresh.folder && looked !== undefined && looked !== fresh.server) Object.assign(fresh, { server: looked, about: null, with: null, role: "", ways: 1, tries: [] });
+  if (state.show !== null && state.view !== "new" && !fresh.folder && !fresh.far && looked !== undefined && looked !== fresh.server) Object.assign(fresh, { server: looked, about: null, with: null, role: "", ways: 1, tries: [] });
   if (state.move && !state.move.running && !isUp(sides.get(state.move.to) ?? blank(""))) state.move = null;
   if (away && state.agents.some((agent) => agent.id === away.id)) {
     const untouched = state.selected === away.instead && state.view === away.after && !isTyping();

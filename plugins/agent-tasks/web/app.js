@@ -4,6 +4,7 @@
 //   side.js     the left side: the agent, plan, log, branch, More
 //   agents.js   the list of agents on all servers, move.js moving one to another server
 //   servers.js  which server something is on; journey.js how an agent travels (both tested)
+//   helper.js   an agent that works on two servers, both.js what is said about it (tested)
 //   now.js      the opening view, chat.js the conversation, fresh.js the form for a new agent
 //   compare.js  several tries of one task beside each other
 //   about.js    an agent's memory, role and pinned note, on the left side
@@ -21,6 +22,7 @@ import { makeBar } from "./bar.js";
 import { chat, fileView, waiting } from "./chat.js";
 import { compare } from "./compare.js";
 import * as form from "./fresh.js";
+import { giveUp } from "./helper.js";
 import * as lists from "./lists.js";
 import { models } from "./models.js";
 import * as move from "./move.js";
@@ -277,6 +279,7 @@ const ACTIONS = {
   "assign-no": move.leaveIt,
   "assign-yes": move.go,
   "way-out": move.wayOut,
+  "both-end": giveUp,
   server: ({ server }) => form.workOn(server),
 
   past: windows.pastChats,

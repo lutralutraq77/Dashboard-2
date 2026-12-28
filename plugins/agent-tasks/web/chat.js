@@ -24,7 +24,7 @@ export function messages(list, agent, live = null, side = here()) {
 function draw(message, steps, live, side) {
   // A finished element is kept as it is, so it never shares a key with one that still changes
   const key = `${message.id}-${live ? "live" : steps.length}`;
-  if (message.from === "person") return h("div", { class: "mine", "data-key": key }, message.parts.map((part) => h("p", {}, part.text)), message.auto && h("small", { class: "muted" }, "Sent by itself, because the job is finished"));
+  if (message.from === "person") return h("div", { class: "mine", "data-key": key }, message.parts.map((part) => h("p", {}, part.text)), message.by && h("small", { class: "muted" }, `From the other agent, on ${message.by}`), message.auto && h("small", { class: "muted" }, "Sent by itself, because the job is finished"));
   const parts = [];
   // Tools and thoughts that follow each other become one block that can be opened
   for (const part of message.parts) {
@@ -86,7 +86,7 @@ function queue(agent) {
     "div",
     { class: "queue", "data-key": "queue" },
     h("header", { class: "row" }, h("span", {}, `${held ? "On hold" : "Up next"}, ${count(agent.queue.length, "message")}`), held && button("Continue", "continue"), agent.queue.some((item) => !item.answer) && button("Clear", "clear")),
-    h("ul", {}, agent.queue.map((item) => h("li", { "data-key": item.id }, h("span", {}, item.text), h("small", { class: "muted" }, sentWith(item.with, side.models, side.locals, side.older)), !item.answer && button("Remove", "unqueue", { "data-id": item.id })))),
+    h("ul", {}, agent.queue.map((item) => h("li", { "data-key": item.id }, h("span", {}, item.text), item.by && h("small", { class: "muted" }, `From the other agent, on ${item.by}`), h("small", { class: "muted" }, sentWith(item.with, side.models, side.locals, side.older)), !item.answer && button("Remove", "unqueue", { "data-id": item.id })))),
   );
 }
 

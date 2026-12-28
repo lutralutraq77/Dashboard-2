@@ -6,7 +6,7 @@ import { messages } from "./chat.js";
 import { patch } from "./patch.js";
 import { forServer, pageId, route } from "./servers.js";
 import { chosen, fetchAgent, home, reachable, select, send, state, tell, tellForm } from "./store.js";
-import { ago, count, dollars, programSays, sentWith } from "./words.js";
+import { ago, count, dollars, programSays, sentWith, spentBy } from "./words.js";
 
 /** Redraws an open window when something changes on the server. */
 const open = new Set();
@@ -42,7 +42,7 @@ export function limits() {
     return h(
       "form",
       { class: "fields", onsubmit: save },
-      field("Spending limit in dollars, for everything this agent does", limit, `It has used ${dollars(agent.cost)} so far, by the estimate of Claude's program. Local models cost nothing here.`),
+      field("Spending limit in dollars, for everything this agent does", limit, `It has used ${dollars(spentBy(agent))}${agent.helper ? " with its helper" : ""} so far, by the estimate of Claude's program. Local models cost nothing here.`),
       field("Minutes for one message", minutes),
       says,
       h("footer", {}, h("button", { type: "button", class: "button", onclick: () => close() }, "Cancel"), h("button", { class: "button main" }, "Save")),
@@ -56,7 +56,7 @@ export async function remove() {
   const left = its && !its.merged && its.files.length > 0;
   const answers = [["Cancel", null], ["Remove", "keep", "danger"]];
   if (its) answers.push(["Remove with its branch", "branch", "danger"]);
-  const words = [`${agent.title} stops and leaves the list. Its chats stay under Chats.`, its && `Its own copy of the project is deleted. The branch ${its.name} is kept unless you remove it too.`, left && "That branch has changes that are not merged."].filter(Boolean).join(" ");
+  const words = [`${agent.title} stops and leaves the list. Its chats stay under Chats.`, agent.helper?.started && `Its helper on ${agent.helper.server} stops, and stays there as an agent of its own.`, its && `Its own copy of the project is deleted. The branch ${its.name} is kept unless you remove it too.`, left && "That branch has changes that are not merged."].filter(Boolean).join(" ");
   const answer = await ask("Remove this agent?", words, answers);
   if (answer) tell({ do: "remove", id: agent.id, branch_too: answer === "branch" });
 }

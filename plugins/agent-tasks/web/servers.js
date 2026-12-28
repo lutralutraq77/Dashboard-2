@@ -64,6 +64,8 @@ export const blank = (id, name) => ({
   roles_problem: null,
   buttons: [],
   buttons_problem: null,
+  /** The servers where its agents can have a helper: { name, up }. */
+  helpers: [],
   /** How many ways one task can be tried. */
   ways: 1,
   limit: 5,

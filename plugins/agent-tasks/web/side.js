@@ -2,10 +2,12 @@
 
 import { h, stateMark } from "/dom.js";
 import { about } from "./about.js";
+import { cutBy, helperSays, placeOfStep, stepThere } from "./both.js";
+import { helperId } from "./helper.js";
 import { place } from "./move.js";
-import { chosen, home, listed, reachable, state } from "./store.js";
+import { chosen, home, listed, reachable, sideOf, state } from "./store.js";
 import { changes } from "./text.js";
-import { ago, canMerge, count, currentStep, dollars, doneSteps, isFinished, isQuiet, lines, markOf, planOf, programSays, progressOf, time, tokens, triesOf, waitingSteps, wordOf } from "./words.js";
+import { ago, canMerge, count, currentStep, dollars, doneSteps, isFinished, isQuiet, lines, markOf, planOf, programSays, progressOf, spentBy, time, tokens, triesOf, waitingSteps, wordOf } from "./words.js";
 
 /** Under this width the two sides are below each other. The same number is in page.css. */
 export const narrow = matchMedia("(max-width: 719px)");
@@ -36,7 +38,9 @@ export function head() {
   const compared = state.view === "compare" ? triesOf(state.agents, agent) : [];
   // In the list of all agents, news has a mark of its own
   const inList = state.sides.size > 1 ? listed() : [];
-  const others = state.agents.filter((one) => one !== agent && (one.asks.length || (one.news && !compared.includes(one) && !inList.includes(one))));
+  // Its own helper is already named under its servers
+  const its = helperId(agent);
+  const others = state.agents.filter((one) => one !== agent && one.id !== its && (one.asks.length || (one.news && !compared.includes(one) && !inList.includes(one))));
   return [
     h(
       "div",
@@ -52,7 +56,7 @@ export function head() {
       percent !== null && h("span", {}, `${percent}%`),
       h("span", { title: "Time it has worked" }, time(agent.worked)),
       h("span", { title: "Added up over all messages" }, tokens(agent.tokens)),
-      agent.cost > 0 && h("span", { title: "An estimate made by Claude's program" }, `${dollars(agent.cost)} of ${dollars(agent.limit)}`),
+      spentBy(agent) > 0 && h("span", { title: `An estimate made by Claude's program${agent.helper ? ", with its helper" : ""}` }, `${dollars(spentBy(agent))} of ${dollars(agent.limit)}`),
     ),
     about(agent),
     others.map((one) => {
@@ -69,7 +73,7 @@ export function plan() {
   const open = openedStep(agent);
   return [
     !agent.steps.length && h("p", { class: "muted", "data-key": "none" }, agent.live ? "It has not made a plan yet." : "It has no plan."),
-    agent.steps.map((step) => [stepRow(step, step.id === open), step.id === open && stepMore(agent, step)]),
+    agent.steps.map((step) => [stepRow(agent, step, step.id === open), step.id === open && stepMore(agent, step)]),
     log(agent),
   ];
 }
@@ -77,7 +81,10 @@ export function plan() {
 /** The step the person opened, or else the one the agent is on. */
 const openedStep = (agent) => state.opened.get(agent.id) ?? currentStep(agent)?.id;
 
-function stepRow(step, open) {
+function stepRow(agent, step, open) {
+  const where = placeOfStep(agent, step, sideOf(agent).name);
+  // The agent may be busy with something else in the meantime
+  const there = step.status !== "done" && step.id === stepThere(agent);
   if (step.status === "skipped") {
     return h("div", { class: "step skipped", "data-key": step.id }, stateMark("cancelled"), h("span", {}, step.title, h("small", {}, "Skipped")), button("Put back", "skip", { "data-id": step.id, "data-on": "" }));
   }
@@ -85,8 +92,8 @@ function stepRow(step, open) {
   return h(
     "button",
     { type: "button", class: `step ${step.status}`, "data-key": step.id, "data-do": "step", "data-id": step.id, "aria-expanded": String(open) },
-    stateMark(step.status),
-    h("span", {}, step.title, changed && h("small", {}, count(step.files.length, "file"), " ", plusMinus(lines(step.files)))),
+    stateMark(there ? (cutBy(agent, state.sides) ? "queued" : "running") : step.status),
+    h("span", {}, step.title, where && h("i", { class: "onsrv" }, where), there && h("small", {}, helperSays(agent, cutBy(agent, state.sides))), changed && h("small", {}, count(step.files.length, "file"), " ", plusMinus(lines(step.files)))),
     step.status === "running" && step.progress !== null && h("em", {}, `${step.progress}%`),
   );
 }

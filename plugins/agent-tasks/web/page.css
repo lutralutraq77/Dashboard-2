@@ -67,6 +67,10 @@ button.agrow:hover { background: var(--tint); }
 .works > div { display: flex; flex-wrap: wrap; }
 .works .button { min-height: 30px; margin-left: -1px; padding: 3px 13px; border-radius: 0; }
 .works .button[aria-pressed="true"] { border-color: var(--text); background: var(--text); color: var(--card); }
+.onsrv { margin-left: 8px; padding: 0 6px; border: 1px solid var(--line); border-radius: 3px; color: var(--muted); font-size: 12px; font-style: normal; font-weight: 400; white-space: nowrap; }
+.head .warn { color: var(--warning); }
+.head .where { color: var(--muted); font-size: 14px; }
+.head .where b { color: var(--text); font-weight: 500; }
 .movebox { display: grid; gap: 8px; padding: 10px 12px; border: 1px solid var(--line); background: var(--plot); font-size: 14px; }
 .movebox h3 { margin: 0; color: var(--text); font-size: 15px; font-weight: 600; }
 .movebox dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 5px 14px; }

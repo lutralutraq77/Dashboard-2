@@ -1,8 +1,11 @@
 // On which server an agent works, and moving it to another one: the buttons, the question before
-// it moves, and what can be done when a move stopped halfway. journey.js does the moving.
+// it moves, and what can be done when a move stopped halfway. journey.js does the moving, and
+// helper.js has the questions about working on both.
 
 import { ask as confirm, h, toast } from "/dom.js";
 import { dashboard } from "/kit.js";
+import { bothChoices, bothWith, farOf, helperSides } from "./both.js";
+import { askAlone, askBoth, decide, pairOf } from "./helper.js";
 import { Halted, cancel, carry, haltSays, moveSays, waysOut } from "./journey.js";
 import { optionsOf } from "./pick.js";
 import { pageId, route } from "./servers.js";
@@ -21,39 +24,65 @@ const STOPS_WITHIN = 30_000;
 const bare = (id) => route({ id }).request.id;
 const wordsOf = (error) => [error.message, error.hint].filter(Boolean).join(" ");
 
-/** The buttons for the servers, as in the form for a new agent. */
-export const worksOn = (sides, now, what, off = () => false) =>
-  h("div", { class: "works", "data-key": "works", role: "group", "aria-label": "Works on" }, h("span", {}, "Works on"), h("div", {}, sides.map((side) => button(side.name, what, { "data-key": side.id || "this", "data-server": side.id, "aria-pressed": String(side.id === now), disabled: off(side) }))));
+/** The buttons for the servers as [choice, words], as in the form for a new agent. `off` gives why
+ * one cannot be chosen. */
+export const worksOn = (choices, now, what, off = () => "") =>
+  h("div", { class: "works", "data-key": "works", role: "group", "aria-label": "Works on" }, h("span", {}, "Works on"), h("div", {}, choices.map(([id, words]) => button(words, what, { "data-key": id || "this", "data-server": id, "aria-pressed": String(id === now), disabled: Boolean(off(id)), title: off(id) || null }))));
 
-/** Under the name of an agent. Nothing with one server. */
+/** The servers to choose from, and both. */
+export const choicesOf = (sides, far = helperSides(sides, home)) => [...sides.map((side) => [side.id, side.name]), ...bothChoices(far)];
+
+/** Under the name of an agent. Nothing with one server, unless it has a helper on another. */
 export function place(agent) {
   const sides = reachable();
   const { move } = state;
-  const mine = move && [move.id, move.now].includes(agent.id);
+  const mine = isAbout(agent, move);
   if (agent.moving && !mine) return halfway(agent);
-  if (sides.length < 2) return null;
-  const tries = Boolean(agent.attempt);
+  const { helper } = agent;
+  // Only its own server can take a helper away
+  if (agent.leads || (helper && sideOf(agent) !== home)) return pairOf(agent);
+  if (sides.length < 2 && !helper) return null;
+  const far = helperSides(sides, home);
+  if (helper && !far.some((side) => side.id === helper.server)) far.push({ id: helper.server, name: helper.server });
+  const now = helper ? bothWith(helper.server) : agent.server;
+  const away = agent.server !== home.id;
+  const off = (id) => {
+    if (id === now || (helper && id === agent.server)) return "";
+    if (agent.attempt) return "Keep one of the tries first";
+    if (mine && move.running) return "It is moving";
+    if (helper) return `Use ${home.name} only first`;
+    return away && farOf(id) ? `Move it to ${home.name} first` : "";
+  };
   return [
-    worksOn(sides, agent.server, "assign", (side) => side.id !== agent.server && (tries || Boolean(mine && move.running))),
-    tries && h("p", { class: "small muted", "data-key": "tries-stay" }, "Keep one of the tries first. That one can move."),
+    worksOn(choicesOf(sides, far), now, "assign", off),
+    agent.attempt && h("p", { class: "small muted", "data-key": "tries-stay" }, `Keep one of the tries first. That one can move${far.length ? " or work on both" : ""}.`),
+    away && far.length > 0 && !mine && h("p", { class: "small muted", "data-key": "away" }, `To let it work on both, move it to ${home.name} first.`),
+    pairOf(agent),
     mine && question(agent, move),
   ];
 }
 
+/** Whether the open question is about this agent, and still makes sense. */
+function isAbout(agent, move) {
+  if (!move || ![move.id, move.now].includes(agent.id)) return false;
+  return move.alone ? Boolean(agent.helper && !agent.helper.ending) : !agent.helper;
+}
+
 /** Whether the question before a move is on screen. */
-export const isAsked = (agent) => Boolean(agent && state.move?.id === agent.id && !state.move.running && !agent.moving && reachable().length > 1);
+export const isAsked = (agent) => Boolean(agent && isAbout(agent, state.move) && !state.move.running && !agent.moving && (state.move.alone || reachable().length > 1));
 
 function question(agent, move) {
+  if (move.alone) return askAlone(agent, move);
   const to = state.sides.get(move.to);
   if (move.running) return h("div", { class: "movebox", "data-key": "move", role: "status" }, h("h3", {}, `Moving it to ${move.name}`), h("p", { class: "muted" }, `${move.running}. Keep this page open.`));
+  const row = (name, ...what) => [h("dt", {}, name), h("dd", {}, what)];
+  if (move.both) return askBoth(agent, move, row(`Folder on ${to.name}`, ...folderOf(to, move)), (paid) => model(agent, to, move, paid));
   const from = sideOf(agent);
   const { fit, about } = move;
   lookAgain(agent, move);
   const says = moveSays({ agent, from, to, fit, limit: to.limit, minutes: to.minutes });
-  const row = (name, ...what) => [h("dt", {}, name), h("dd", {}, what)];
   const stops = about?.stops && !agent.live ? about.stops : null;
-  const input = h("input", { id: "move-folder", class: "input", list: "move-folders", autocomplete: "off", spellcheck: "false", placeholder: "~/my-project", "aria-label": `Folder on ${to.name}` });
-  const folder = move.problem || (fit ? (fit.same ? "The same Git project." : fit.base ? "Another Git project." : "Not a Git project.") : "The project folder that it goes on in.");
+  const project = fit && (fit.same ? "The same Git project." : fit.base ? "Another Git project." : "Not a Git project.");
   return h(
     "div",
     { class: "movebox", "data-key": "move", role: "group", "aria-label": "Change servers" },
@@ -62,7 +91,7 @@ function question(agent, move) {
       "dl",
       {},
       row(says[0][0], says[0][1]),
-      row("Folder", input, h("datalist", { id: "move-folders" }, move.offers.map((value) => h("option", { value }))), h("small", { class: move.problem ? "bad" : "muted", role: "status" }, folder)),
+      row("Folder", ...folderOf(to, move, project || "The project folder that it goes on in.")),
       says.slice(1).map(([name, words]) => row(name, words)),
       row("Model", ...model(agent, to, move)),
     ),
@@ -71,8 +100,15 @@ function question(agent, move) {
   );
 }
 
-function model(agent, to, move) {
-  const paid = `New costs are paid with the key on ${to.name}.`;
+function folderOf(to, move, says = "The project folder that the helper works in.") {
+  return [
+    h("input", { id: "move-folder", class: "input", list: "move-folders", autocomplete: "off", spellcheck: "false", placeholder: "~/my-project", "aria-label": `Folder on ${to.name}` }),
+    h("datalist", { id: "move-folders" }, move.offers.map((value) => h("option", { value }))),
+    h("small", { class: move.problem ? "bad" : "muted", role: "status" }, move.problem || says),
+  ];
+}
+
+function model(agent, to, move, paid = `New costs are paid with the key on ${to.name}.`) {
   if (!move.fit?.model_problem && !move.model) {
     const from = sideOf(agent);
     return [`${sentWith(agent.with, from.models, from.locals, from.older)}.${isLocal(agent.with.model) ? "" : ` ${paid}`}`];
@@ -126,16 +162,28 @@ export async function wayOut({ way }) {
   else select(leaves.id);
 }
 
-/** A server was pressed: asks before the agent goes there. */
+/** A server was pressed: asks before the agent goes there, or works on both, or no longer does. */
 export async function assign({ server }) {
   const agent = chosen();
   if (state.move?.running) return;
   state.move = null;
   draw();
+  const { helper } = agent;
+  if (helper) {
+    if (server === agent.server && !helper.ending) state.move = { id: agent.id, to: agent.server, alone: true, name: helper.server };
+    return;
+  }
   if (server === agent.server) return;
-  const move = { id: agent.id, to: server, folder: agent.folder.replace(/^\/(home\/[^/]+|root)(?=\/|$)/, "~"), about: null, fit: null, problem: "", model: "", running: "", offers: [], name: state.sides.get(server).name, seen: "" };
+  const both = farOf(server) !== "";
+  const to = both ? farOf(server) : server;
+  const move = { id: agent.id, to, both, folder: agent.folder.replace(/^\/(home\/[^/]+|root)(?=\/|$)/, "~"), about: null, fit: null, problem: "", model: "", running: "", offers: [], name: state.sides.get(to).name, seen: "" };
   state.move = move;
   draw();
+  if (both) {
+    // Its branch stays, so it does not matter whether that is the same project
+    move.about = { roots: [], model: agent.with.model };
+    return look(true);
+  }
   move.seen = seenOf(agent);
   move.about = await tell({ get: "moving", id: agent.id });
   if (state.move !== move) return;
@@ -197,6 +245,10 @@ export function fill() {
 export async function go() {
   const { move } = state;
   const agent = chosen();
+  if (move.both || move.alone) {
+    if ((await decide(agent, move)) && state.move === move) leaveIt();
+    return;
+  }
   const [from, to] = [sideOf(agent), state.sides.get(move.to)];
   const { title } = agent;
   const on = agent.live;

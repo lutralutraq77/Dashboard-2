@@ -1,6 +1,7 @@
 // The opening view: what the agent does right now, what it writes, and what is done.
 
 import { h, stateMark } from "/dom.js";
+import { cutBy, helperSays } from "./both.js";
 import { bar, plusMinus } from "./side.js";
 import { chosen, followFile, state } from "./store.js";
 import { changes } from "./text.js";
@@ -53,8 +54,8 @@ function working(agent, step) {
   const says = {
     blocked: "It cannot go on until you answer, below.",
     paused: "Nothing runs until you say continue.",
-    failed: agent.log.at(-1)?.text ?? "It stopped with an error.",
-    ready: agent.summary || "It has said what it had to say. Send a message to go on.",
+    failed: agent.log.findLast((line) => line.level === "error")?.text ?? "It stopped with an error.",
+    ready: (agent.helper?.job && helperSays(agent, cutBy(agent, state.sides))) || agent.summary || "It has said what it had to say. Send a message to go on.",
   }[agent.status];
   return [
     stateMark(markOf(agent)),
