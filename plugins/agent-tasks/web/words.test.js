@@ -102,6 +102,9 @@ test("a model that left the list keeps its name and its place in the choice", ()
   for (const now of ["", "claude-opus-6-1", "local:x"]) assert.deepEqual(claude(now), [["claude-opus-6-1", "Opus 6.1", false]]);
   assert.equal(words.sentWith({ model: "claude-opus-5-6", effort: "low" }, models, [], older), "Opus 5.6, low effort");
   assert.equal(words.claudeName("claude-odd", models), "claude-odd");
+  // A role that has it can still be chosen for a new agent
+  const can = (model, key = true) => words.canUse({ key, models, older, locals: [] }, model);
+  assert.deepEqual([can("claude-opus-5-6"), can("claude-opus-6-1"), can("claude-opus-4"), can("claude-opus-5-6", false)], [true, true, false, false]);
 });
 
 test("the page says how Claude's program is doing", () => {

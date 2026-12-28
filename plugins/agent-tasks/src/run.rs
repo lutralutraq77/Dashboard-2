@@ -4,14 +4,14 @@
 use std::{
     collections::HashMap,
     env,
-    io::{BufRead, BufReader, Read, Write},
+    io::{self, BufRead, BufReader, Read, Write},
     os::unix::{
         fs::PermissionsExt,
         net::{UnixListener, UnixStream},
         process::CommandExt,
     },
     path::Path,
-    process::{Child, Command, Stdio},
+    process::{Child, Command, ExitStatus, Stdio},
     sync::{Arc, mpsc},
     thread,
     time::{Duration, Instant},
@@ -82,7 +82,6 @@ impl Office {
     /// Works on one message from start to end. Every way out goes through `wrap_up`.
     pub fn run(self: &Arc<Self>, desk: &Arc<Desk>, next: Queued) {
         let began = Instant::now();
-        let _in_use = update::in_use(&self.files);
         let started = self.prepare(desk, &next);
         let ending = match started {
             Ok(None) => return,
@@ -977,17 +976,51 @@ pub fn output(
     input: String,
     longest: Duration,
 ) -> Result<(bool, String), String> {
-    let child = spawn(&mut command, place, input)?;
-    let pid = child.id();
-    let (send, receive) = mpsc::channel();
-    thread::spawn(move || send.send(child.wait_with_output()));
-    let Ok(out) = receive.recv_timeout(longest) else {
-        let _ = killpg(Pid::from_raw(pid as i32), Signal::SIGKILL);
+    let mut child = spawn(&mut command, place, input)?;
+    let group = Pid::from_raw(child.id() as i32);
+    let words = child.stdout.take().map(all_words);
+    let errors = child.stderr.take().map(all_words);
+    let mut ended = wait_for(&mut child, longest);
+    let late = matches!(ended, Ok(None));
+    if late {
+        // An installer puts back what it had moved, if it is given the time
+        let _ = killpg(group, Signal::SIGTERM);
+        ended = wait_for(&mut child, STOPPING);
+    }
+    // What it left running goes with it, and would keep its output open
+    let _ = killpg(group, Signal::SIGKILL);
+    if late {
+        let _ = child.wait();
         return Err(format!("It took longer than {} seconds", longest.as_secs()));
-    };
-    let out = out.map_err(|e| e.to_string())?;
-    let said = [out.stdout, out.stderr].map(|part| String::from_utf8_lossy(&part).into_owned());
-    Ok((out.status.success(), said.join("\n")))
+    }
+    let worked = ended
+        .map_err(|e| e.to_string())?
+        .is_some_and(|status| status.success());
+    let said = [words, errors].map(|part| {
+        let part = part.and_then(|part| part.join().ok()).unwrap_or_default();
+        String::from_utf8_lossy(&part).into_owned()
+    });
+    Ok((worked, said.join("\n")))
+}
+
+/// Waits for a program itself, whatever it left running. None if it takes longer.
+fn wait_for(child: &mut Child, longest: Duration) -> io::Result<Option<ExitStatus>> {
+    let began = Instant::now();
+    loop {
+        let ended = child.try_wait()?;
+        if ended.is_some() || began.elapsed() >= longest {
+            return Ok(ended);
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn all_words(mut from: impl Read + Send + 'static) -> thread::JoinHandle<Vec<u8>> {
+    thread::spawn(move || {
+        let mut all = Vec::new();
+        let _ = from.read_to_end(&mut all);
+        all
+    })
 }
 
 /// Collects the end of what a program says about its problems.
@@ -1193,6 +1226,19 @@ mod tests {
         let began = Instant::now();
         let late = say("sleep 15 & wait", 1).unwrap_err();
         assert!(late.contains("longer than 1 seconds"), "{late}");
+        // Something that it left running does not keep it
+        assert_eq!(
+            say("echo out; sleep 15 &", 20).unwrap(),
+            (true, "out\n\n".into())
+        );
+        // It is asked first, so that it can put things back
+        let kept = place.join("kept");
+        let tidy = format!(
+            "trap 'echo x >{}; exit' TERM; while :; do sleep 0.1; done",
+            kept.display()
+        );
+        say(&tidy, 1).unwrap_err();
+        assert!(kept.exists());
         assert!(began.elapsed() < Duration::from_secs(10));
     }
 

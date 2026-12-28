@@ -2,7 +2,7 @@
 //! where nobody else starts it, it would stay old, and so would its list of models.
 
 use std::{
-    fs::{self, File},
+    fs::{self, File, TryLockError},
     path::Path,
     sync::{Arc, atomic::Ordering},
     thread,
@@ -22,7 +22,11 @@ use crate::{
 
 /// Where the person and the server's administrator can turn updates off.
 const MANAGED: &str = "/etc/claude-code/managed-settings.json";
-const OFF: [&str; 2] = ["DISABLE_AUTOUPDATER", "DISABLE_UPDATES"];
+const OFF: [&str; 3] = [
+    "DISABLE_AUTOUPDATER",
+    "DISABLE_UPDATES",
+    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
+];
 
 fn lock_file(files: &Files) -> Option<File> {
     fs::create_dir_all(&files.state).ok()?;
@@ -37,6 +41,17 @@ pub fn in_use(files: &Files) -> Option<File> {
     let file = lock_file(files)?;
     file.lock_shared().ok()?;
     Some(file)
+}
+
+/// The same for who does not want to stand still: an error while the program is being updated.
+pub fn try_in_use(files: &Files) -> Result<Option<File>, TryLockError> {
+    let Some(file) = lock_file(files) else {
+        return Ok(None);
+    };
+    match file.try_lock_shared() {
+        Err(TryLockError::WouldBlock) => Err(TryLockError::WouldBlock),
+        _ => Ok(Some(file)),
+    }
 }
 
 fn turns_off(settings: &Value) -> bool {
@@ -200,6 +215,7 @@ mod tests {
             r#"{"env":{"DISABLE_AUTOUPDATER":"True"}}"#,
             r#"{"env":{"DISABLE_AUTOUPDATER":true}}"#,
             r#"{"env":{"DISABLE_UPDATES":1}}"#,
+            r#"{"env":{"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC":"1"}}"#,
         ] {
             assert!(!with(&own, off) && !with(&managed, off), "{off}");
         }
@@ -244,9 +260,11 @@ mod tests {
         let work = in_use(&files).unwrap();
         let more = in_use(&files).unwrap();
         let update = lock_file(&files).unwrap();
-        assert!(update.try_lock().is_err());
-        drop((work, more));
+        let third = try_in_use(&files).unwrap();
+        assert!(third.is_some() && update.try_lock().is_err());
+        drop((work, more, third));
         assert!(update.try_lock().is_ok());
+        assert!(try_in_use(&files).is_err());
         let waits = lock_file(&files).unwrap();
         assert!(waits.try_lock_shared().is_err());
     }

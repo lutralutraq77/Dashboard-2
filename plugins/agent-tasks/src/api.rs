@@ -125,8 +125,9 @@ impl Office {
                     return Err(no("Only a person can do that.").hint("Ask them."));
                 }
                 match what {
-                    "role-save" => self.save_role(fields, request),
+                    "role-save" => self.with_roles(|file| self.save_role(file, &fields, request)),
                     "button-save" => {
+                        let _turn = crate::local::turn();
                         self.save_item::<Button>(&self.files.buttons(), &fields, &request)
                     }
                     _ => self.act(what, fields),
@@ -267,9 +268,7 @@ impl Office {
                 }
             }
             "role-remove" => {
-                self.begin_roles()?;
-                let _turn = crate::local::turn();
-                lists::remove::<Role>(&self.files.roles(), &f.name).map_err(sentence)?;
+                self.with_roles(|file| lists::remove::<Role>(file, &f.name).map_err(sentence))?;
                 self.tell_all();
             }
             "button-remove" => {
@@ -332,18 +331,23 @@ impl Office {
         found.unwrap_or_else(|| wanted.into())
     }
 
-    /// The first change of the roles writes down those that the page shows.
-    fn begin_roles(&self) -> Done {
+    /// Changes the roles. The first change writes down those that the page shows. One that is
+    /// refused does not, so that they still get the newest models.
+    fn with_roles<A>(&self, change: impl FnOnce(&Path) -> Done<A>) -> Done<A> {
         let _turn = crate::local::turn();
+        let file = self.files.roles();
         let roles = self.roles(&Known::read(&self.files)).map_err(sentence)?;
-        lists::begin(&self.files.roles(), &roles).map_err(sentence)
+        let is_new = lists::begin(&file, &roles).map_err(sentence)?;
+        change(&file).inspect_err(|_| {
+            if is_new {
+                let _ = fs::remove_file(&file);
+            }
+        })
     }
 
     /// A new role gets the model that a new agent gets.
-    fn save_role(&self, fields: Fields, mut request: Value) -> Answer {
-        self.begin_roles()?;
-        let file = self.files.roles();
-        let roles = lists::read::<Role>(&file).map_err(sentence)?;
+    fn save_role(&self, file: &Path, fields: &Fields, mut request: Value) -> Answer {
+        let roles = lists::read::<Role>(file).map_err(sentence)?;
         let is_new = roles.iter().all(|r| r.name != fields.name.trim()) && fields.was.is_none();
         let model = match &fields.model {
             None if is_new => Some(Known::read(&self.files).first().to_string()),
@@ -355,13 +359,12 @@ impl Office {
             }
             request["model"] = model.into();
         }
-        self.save_item::<Role>(&file, &fields, &request)
+        self.save_item::<Role>(file, fields, &request)
     }
 
     /// Adds a role or a button, or changes the one with that name. What the request leaves out
-    /// stays as it was.
+    /// stays as it was. Hold `local::turn()`.
     fn save_item<T: Item>(&self, file: &Path, f: &Fields, request: &Value) -> Answer {
-        let _turn = crate::local::turn();
         let all: Vec<T> = lists::read(file).map_err(sentence)?;
         let was = f.was.as_deref().unwrap_or(f.name.trim());
         let old = all.iter().find(|item| item.name() == was);

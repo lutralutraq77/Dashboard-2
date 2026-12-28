@@ -248,13 +248,14 @@ fn lines<T: Item>(item: &T) -> String {
     text
 }
 
-/// Makes the file with these items, if there is none yet.
-pub fn begin<T: Item>(file: &Path, items: &[T]) -> Result<(), String> {
+/// Makes the file with these items, if there is none yet. True if it did.
+pub fn begin<T: Item>(file: &Path, items: &[T]) -> Result<bool, String> {
     if file.exists() {
-        return Ok(());
+        return Ok(false);
     }
     let items: String = items.iter().map(lines).collect();
-    write(file, &format!("{}{items}", T::HEAD)).map_err(|e| e.to_string())
+    write(file, &format!("{}{items}", T::HEAD)).map_err(|e| e.to_string())?;
+    Ok(true)
 }
 
 /// The file as it is, or as a new one would be. Call `read` first: it tells of a file that is

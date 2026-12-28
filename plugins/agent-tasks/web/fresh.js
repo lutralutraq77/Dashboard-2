@@ -6,7 +6,7 @@ import { dashboard } from "/kit.js";
 import { optionsOf } from "./pick.js";
 import { button } from "./side.js";
 import { draw, state, tell } from "./store.js";
-import { LEVELS, isLocal, localId, modelChoices, usable } from "./words.js";
+import { LEVELS, isLocal, localId, canUse, modelChoices, usable } from "./words.js";
 
 /** After the last key, before the folder is looked at. */
 const PAUSE = 300;
@@ -95,7 +95,7 @@ const effortOf = (model) => state.models.find((one) => one.id === model)?.usual 
  * empty fields, and the server uses them when nothing is typed. */
 function takeRole(to, name) {
   const role = roleOf(name);
-  if (role && usable(state).includes(role.model)) to.model = role.model;
+  if (role && canUse(state, role.model)) to.model = role.model;
   if (role) to.effort = role.effort;
 }
 

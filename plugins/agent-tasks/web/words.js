@@ -133,6 +133,9 @@ export function modelChoices({ key, models, older = [], locals }, now = "") {
 /** The models that can be used now, the best first. */
 export const usable = (state) => modelChoices(state).flatMap((group) => group.list.filter(([, , off]) => !off).map(([id]) => id));
 
+/** Whether a new agent can start with it. A model that left the list still works. */
+export const canUse = (state, model) => usable(state).includes(model) || (state.key && state.older.some((one) => one.id === model));
+
 /** What the page says about Claude's program: a line for the menu, and the details for its window. */
 export function programSays({ version, tried, problem, unread, updating, by_itself }, now) {
   const line = updating ? "Being updated" : problem || unread ? "Needs a look" : version ? `Version ${version}` : "Version not known";

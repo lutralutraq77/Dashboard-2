@@ -14,8 +14,8 @@ pub const MODELS: [(&str, &str); 4] = [
 /// How often Claude's program is looked at, and how often a newer one is looked for.
 pub const LOOK_FOR_PROGRAM: Duration = Duration::from_secs(60);
 pub const UPDATE_EVERY: Duration = Duration::from_secs(24 * 3600);
-/// How long an update may take.
-pub const UPDATE_FOR: Duration = Duration::from_secs(300);
+/// How long an update may take. The program is large, and a line can be slow.
+pub const UPDATE_FOR: Duration = Duration::from_secs(20 * 60);
 
 pub const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 
@@ -115,5 +115,8 @@ Changed files are committed for you. Never merge or push.
 If you need a decision from the person, end your answer with the question.";
 
 pub const GO_ON: &str = "Go on from where you stopped.";
+
+/// What an agent does while Claude's program is being updated.
+pub const WAITS: &str = "Waiting for an update of Claude Code";
 pub const RESTARTED: &str = "The server or this program was restarted while you worked. Check what \
 is there, then go on from where you stopped.";

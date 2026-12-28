@@ -112,9 +112,11 @@ impl Known {
         let all = self.all();
         let same = |m: &&Model| m.id == wanted || m.name.eq_ignore_ascii_case(wanted);
         let kind = |m: &&Model| kind_of(&m.id).0.eq_ignore_ascii_case(wanted);
+        // Of the same version, the plain one goes before one with [1m]
+        let newest = |m: &&Model| (kind_of(&m.id).1, !m.id.ends_with(']'));
         let found = all.iter().find(same);
         found
-            .or_else(|| self.models.iter().find(kind))
+            .or_else(|| self.models.iter().filter(kind).max_by_key(newest))
             .map(|m| m.id.clone())
     }
 
@@ -267,13 +269,11 @@ fn models_in(answer: &Value) -> Vec<Model> {
     models
 }
 
-/// It becomes an argument, so it must not look like an option. `default` is no model.
+/// It becomes an argument and goes into files. Short names such as `opus` are left out: they do
+/// not say which model it is.
 fn is_id(id: &str) -> bool {
     let plain = |c: char| c.is_ascii_alphanumeric() || "-._[]:/@".contains(c);
-    id != "default"
-        && !id.starts_with('-')
-        && (1..=100).contains(&id.len())
-        && id.chars().all(plain)
+    id.starts_with("claude-") && id.len() <= 100 && id.chars().all(plain)
 }
 
 #[cfg(test)]
@@ -317,7 +317,7 @@ mod tests {
 
     #[test]
     fn the_programs_answer_becomes_a_list() {
-        let long = "x".repeat(101);
+        let long = format!("claude-{}", "x".repeat(94));
         let answer = json!({ "models": [
             { "value": "default", "resolvedModel": "claude-opus-6-1", "displayName": "Default" },
             { "value": "opus", "resolvedModel": "claude-opus-6-1", "displayName": "Opus" },
@@ -325,14 +325,14 @@ mod tests {
             // Older versions only gave the short name
             { "value": "haiku", "displayName": "Haiku" },
             { "value": "default", "displayName": "Default" },
-            { "value": "--help" }, { "value": "a b" }, { "value": "" }, { "value": long }, 5,
+            { "value": "--help" }, { "value": "claude-a b" }, { "value": "" }, { "value": &long }, 5,
         ] });
         let models = models_in(&answer);
-        assert_eq!(ids(&models), ["claude-opus-6-1", "claude-saga", "haiku"]);
+        assert_eq!(ids(&models), ["claude-opus-6-1", "claude-saga"]);
         let names: Vec<_> = models.iter().map(|m| m.name.as_str()).collect();
-        assert_eq!(names, ["Opus 6.1", "Saga", "Haiku"]);
+        assert_eq!(names, ["Opus 6.1", "Saga"]);
         assert!(models_in(&json!({})).is_empty());
-        assert!(is_id(&"x".repeat(100)));
+        assert!(is_id(&long[..100]));
     }
 
     #[test]
@@ -380,6 +380,16 @@ mod tests {
         assert_eq!(find("sonnet"), None);
         assert_eq!(known.newest("claude-opus-5-6"), "claude-opus-7");
         assert_eq!(known.newest("claude-sonnet-5-6"), "claude-sonnet-5-6");
+
+        // Whatever the order of the program
+        let mixed = [
+            "claude-opus-7",
+            "claude-opus-7-1[1m]",
+            "claude-opus-7-1",
+            "claude-haiku-9",
+        ];
+        known.learn("3.0.2".into(), list(&mixed));
+        assert_eq!(known.find("opus").as_deref(), Some("claude-opus-7-1"));
     }
 
     #[test]

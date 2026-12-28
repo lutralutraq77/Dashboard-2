@@ -7,7 +7,7 @@ use std::{
     process::Command,
     sync::{Arc, Condvar, Mutex, MutexGuard, atomic::AtomicBool},
     thread,
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use plugin_kit::{Events, Refusal};
@@ -22,7 +22,8 @@ use crate::{
     memory,
     models::Known,
     record::{Agent, Choice, FileChange, From, Level, Queued, RoleCopy, Status, StepStatus},
-    settings::{EFFORTS, HIGHEST_LIMIT, MOST_MINUTES, MOST_TRIES},
+    settings::{EFFORTS, HIGHEST_LIMIT, MOST_MINUTES, MOST_TRIES, WAITS},
+    update,
 };
 
 /// Why a run is stopped before its end.
@@ -415,22 +416,36 @@ impl Office {
         drop(state);
         let (office, desk) = (self.clone(), desk.clone());
         thread::spawn(move || {
+            let mut waits = false;
             loop {
                 let mut state = desk.lock();
-                let next = if state.gone {
-                    None
-                } else {
-                    state.agent.take_next()
-                };
-                let Some(next) = next else {
+                if state.gone || !state.agent.has_next() {
                     state.busy = false;
                     desk.news.notify_all();
                     return;
+                }
+                let begins = |agent: &mut Agent, doing| {
+                    agent.status = Status::Running;
+                    agent.news = false;
+                    agent.heard = now();
+                    agent.now_doing(now(), doing);
                 };
-                state.agent.status = Status::Running;
-                state.agent.news = false;
-                state.agent.heard = now();
-                state.agent.now_doing(now(), "Starting");
+                let Ok(_in_use) = update::try_in_use(&office.files) else {
+                    // The message stays in the queue, where a restart keeps it
+                    if !waits {
+                        begins(&mut state.agent, WAITS);
+                        office.changed(&mut state);
+                    }
+                    waits = true;
+                    drop(state);
+                    thread::sleep(Duration::from_millis(100));
+                    continue;
+                };
+                waits = false;
+                let Some(next) = state.agent.take_next() else {
+                    continue;
+                };
+                begins(&mut state.agent, "Starting");
                 office.changed(&mut state);
                 drop(state);
                 office.run(&desk, next);

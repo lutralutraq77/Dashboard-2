@@ -3,7 +3,7 @@
 use std::sync::atomic::Ordering;
 
 use super::*;
-use crate::{files::now, models::Known, settings::UPDATE_EVERY};
+use crate::{files::now, models::Known, record::Status, settings::UPDATE_EVERY};
 
 /// Stands in front of the other stand-in: it says which models there are, and updates itself.
 const NEWER: &str = r##"#!/bin/bash
@@ -33,6 +33,17 @@ fn answer(version: &str, models: &[&str]) -> String {
 }
 
 impl Place {
+    /// Starts an update that lasts until the file `hold` is removed.
+    fn hold(&self) {
+        fs::write(self.bin.join("hold"), "").unwrap();
+        // The last run may hold on for a moment after its agent is ready
+        let until = Instant::now() + Duration::from_secs(20);
+        while self.ask(json!({ "do": "update" }))["ok"] != true {
+            assert!(Instant::now() < until);
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
     /// A place where the program knows these models.
     fn knowing(models: &[&str]) -> Self {
         let place = Self::new();
@@ -142,6 +153,10 @@ fn roles_have_the_newest_models_until_a_person_chooses() {
         "claude-haiku-5-5 medium",
     ];
     assert_eq!(models(), first);
+    // A change that is refused leaves them with the newest
+    place.refused(json!({ "do": "role-save", "name": "Reviewer", "limit": 0 }));
+    place.refused(json!({ "do": "role-remove", "name": "Nobody" }));
+    assert!(!place.office.files.roles().exists());
     place.known(|k| k.models.rotate_right(1));
     place.ok(json!({ "do": "role-save", "name": "Mine" }));
     place.ok(json!({ "do": "role-save", "name": "Other", "model": "opus", "effort": "low" }));
@@ -149,6 +164,7 @@ fn roles_have_the_newest_models_until_a_person_chooses() {
     let mut want = first.to_vec();
     want.extend(["claude-fable-6 high", "claude-opus-6-1 low"]);
     assert_eq!(models(), want);
+    place.refused(json!({ "do": "role-save", "name": "Mine", "limit": 0 }));
     // From now on the file counts
     place.known(|k| *k = Known::default());
     assert_eq!(models(), want);
@@ -256,13 +272,7 @@ fn an_update_waits_for_agents_and_agents_wait_for_it() {
     place.go();
     place.is(&id, "done");
 
-    fs::write(place.bin.join("hold"), "").unwrap();
-    // The last run may hold on for a moment after its agent is ready
-    let until = Instant::now() + Duration::from_secs(20);
-    while place.ask(json!({ "do": "update" }))["ok"] != true {
-        assert!(Instant::now() < until);
-        thread::sleep(Duration::from_millis(10));
-    }
+    place.hold();
     assert!(place.refused(json!({ "do": "update" })).contains("already"));
     let all = place.ok(json!({ "get": "everything" }));
     assert_eq!(all["program"]["updating"], true);
@@ -278,5 +288,43 @@ fn an_update_waits_for_agents_and_agents_wait_for_it() {
     fs::remove_file(place.bin.join("hold")).unwrap();
     place.is(&next, "done");
     assert_eq!(place.file("count").trim(), "2");
+    place.settled();
+}
+
+#[test]
+fn a_message_that_waits_for_an_update_is_not_lost() {
+    let place = Place::knowing(&NEW);
+    place.hold();
+    let id = place.start("Hello", false);
+    let waits = |id: &str| {
+        let until = Instant::now() + Duration::from_secs(20);
+        while place.agent(id)["doing"] != crate::settings::WAITS {
+            assert!(Instant::now() < until, "{}", place.agent(id));
+            thread::sleep(Duration::from_millis(10));
+        }
+    };
+    waits(&id);
+    assert_eq!(place.agent(&id)["queue"][0]["text"], "Hello");
+
+    // After a restart it is still the first message, and nothing was cut off
+    let mut kept = place.office.desk(&id).unwrap().lock().agent.clone();
+    assert!(!kept.revive(now()));
+    assert!(kept.queue.len() == 1 && kept.has_next());
+    assert_ne!(kept.status, Status::Running);
+
+    // Stop ends the waiting at once
+    place.ok(json!({ "do": "stop", "id": id }));
+    let desk = place.office.desk(&id).unwrap();
+    let until = Instant::now() + Duration::from_secs(20);
+    while desk.lock().busy {
+        assert!(Instant::now() < until, "it still waits");
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(place.agent(&id)["queue"].as_array().unwrap().len(), 1);
+    place.ok(json!({ "do": "continue", "id": id }));
+    waits(&id);
+    fs::remove_file(place.bin.join("hold")).unwrap();
+    place.is(&id, "done");
+    assert_eq!(place.file("count").trim(), "1");
     place.settled();
 }

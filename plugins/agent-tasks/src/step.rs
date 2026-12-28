@@ -131,6 +131,8 @@ fn perform(step: &Step, files: &Files, path: &str) -> Outcomes {
     if begun || !first {
         return failed(Outcome::Unknown, "This step was cut off before it was done");
     }
+    // An update can take minutes. A step that is given up until then has not begun
+    let _in_use = update::in_use(files);
     if let Err(error) = fs::write(&mark, "begun") {
         return failed(Outcome::Failed, format!("{}: {error}", mark.display()));
     }
@@ -162,7 +164,6 @@ fn model(wanted: &str, known: &Known) -> Result<String, String> {
 }
 
 fn attempt(step: &Step, files: &Files, path: &str) -> Result<Outcomes, String> {
-    let _in_use = update::in_use(files);
     let model = model(&step.model, &Known::read(files))?;
     let effort = if step.effort.is_empty() {
         usual_effort(&model)
@@ -332,6 +333,22 @@ mod tests {
         );
         assert_eq!(perform_in(&place, json!({ "prompt": "Other" })), first);
         assert_eq!(place.file("count").trim(), "1");
+    }
+
+    #[test]
+    fn a_step_that_waits_for_an_update_has_not_begun() {
+        let place = Place::new();
+        let files = &place.office.files;
+        let update = File::create(files.state.join("program.lock")).unwrap();
+        update.lock().unwrap();
+        thread::scope(|scope| {
+            let step = scope.spawn(|| perform_in(&place, json!({})));
+            thread::sleep(Duration::from_millis(300));
+            let mark = files.state.join("steps/run-1.begun");
+            assert_eq!(fs::read_to_string(mark).unwrap(), "");
+            update.unlock().unwrap();
+            assert_eq!(step.join().unwrap().status, Outcome::Done);
+        });
     }
 
     #[test]
