@@ -12,7 +12,7 @@ use crate::{
     files::File,
     order::Order,
     place::{self, Area},
-    requests::{AgentChange, No, Plugin, Reply, apply_fix},
+    requests::{AgentChange, No, Plugin, Reply, apply_fix, who},
     rewrite::rewrite,
     run::{Run, StepState},
     workflow::{CARD_KEYS, Card, Workflow, from_json, parse},
@@ -255,7 +255,7 @@ impl Input<'_> {
             .open
             .lock()
             .unwrap()
-            .get(&self.caller.by.name)
+            .get(&who(self.caller))
             .cloned();
         if let Some(id) = self.open.map(String::from).or(last)
             && let Ok(file) = files.read(&id)
@@ -277,7 +277,7 @@ impl Input<'_> {
 
     fn remember(&self, id: &str) {
         let mut open = self.plugin.open.lock().unwrap();
-        open.insert(self.caller.by.name.clone(), id.into());
+        open.insert(who(self.caller), id.into());
     }
 
     /// Changes the workflow and saves it. If `how` fails, nothing is saved.
@@ -555,7 +555,11 @@ fn describe(run: &Run) -> Value {
     json!({
         "run": run.id, "state": run.state, "started_by": run.by, "done": done, "steps": steps,
         "running": names(StepState::Running), "failed": failed,
-        "waiting_on": run.waits_for().map(|card| json!({ "card": card.title(), "person": card.who })),
+        "waiting_on": run.waits_for().map(|card| {
+            let state = run.steps.get(&card.id).map(|step| step.state);
+            json!({ "card": card.title(), "person": card.who,
+                "asks_first": state == Some(StepState::AsksFirst) })
+        }),
     })
 }
 
@@ -905,17 +909,14 @@ fn start(input: &mut Input) -> Reply {
             ));
         }
     }
-    let run = input
-        .plugin
-        .engine
-        .start(&file.id, workflow, &input.caller.by.name)?;
+    let run = input.plugin.start(input.caller, &file.id, workflow)?;
     Ok(describe(&input.plugin.find_run(run)?))
 }
 
 fn stop(input: &mut Input) -> Reply {
     let run = input.newest_run()?.id;
     input.nothing_else()?;
-    input.plugin.engine.stop(run, &input.caller.by.name)?;
+    input.plugin.engine.stop(run, &who(input.caller))?;
     Ok(describe(&input.plugin.find_run(run)?))
 }
 

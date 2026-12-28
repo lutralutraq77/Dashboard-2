@@ -90,7 +90,7 @@ export function showDashboards(root, server, ended) {
   const asked = h("b", { hidden: true });
   const screen = tool("screen", "View", "", () => leaveEditing().then((fine) => fine && view.menu(screen)));
   const look = tool("brush", "Style", "", themes);
-  const frames = createFrames(server.user, byNumber);
+  const frames = createFrames(server.user, byNumber, server.system.hostname, () => feed.servers, () => linked.draw());
   const account = accountButton(server, {
     security: () => openSecurity(page, signOut),
     log: openMyLog,
@@ -145,6 +145,10 @@ export function showDashboards(root, server, ended) {
   };
   const linked = createLinked(page, {
     board: () => (here?.id && here.layout && !plugin && !unreachable ? here : null),
+    plugin() {
+      const shown = plugin && frames.serversOf(plugin);
+      return shown && { ...shown, choose: (name) => (frames.choose(plugin, name), linked.draw()) };
+    },
     openThing: (of, its) => openThing(of, false, its),
     leaveEditing,
     refresh,
@@ -807,6 +811,7 @@ export function showDashboards(root, server, ended) {
       commands.setAttribute("aria-label", waiting ? `Commands, ${waiting} waiting for you` : "Commands");
     }
     alerts.update();
+    frames.tellServers();
     linked.update();
     setText(link, feed.last === 0 ? "Connecting" : stale() ? "Connection lost, trying again" : "");
     link.className = stale() && feed.last ? "lost" : "";

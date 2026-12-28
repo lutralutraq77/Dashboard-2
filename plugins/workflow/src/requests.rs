@@ -21,7 +21,7 @@ use crate::{
     place,
     rewrite::rewrite,
     run::{Answer, Run, RunState},
-    workflow::{Workflow, from_json, parse},
+    workflow::{Card, Workflow, from_json, parse},
 };
 
 /// A request that only reads. The name of its one key says which.
@@ -167,6 +167,14 @@ impl From<NotRun> for No {
     }
 }
 
+/// Who did something, for the log of a run. Someone on another server is told apart.
+pub fn who(caller: &Caller) -> String {
+    match &caller.via {
+        None => caller.by.name.clone(),
+        Some(via) => format!("{} from {}", caller.by.name, via.server),
+    }
+}
+
 pub type Reply = Result<Value, No>;
 
 /// A change an agent made to a file, so that it can be undone.
@@ -234,7 +242,8 @@ impl Plugin {
         if !caller.is_person() && !matches!(change, Change::Command { .. }) {
             return Err(No::new("Agents send commands", "Send help for the list."));
         }
-        let by = caller.by.name.as_str();
+        let by = &*who(caller);
+        let afar = caller.via.as_ref();
         match change {
             Change::Save {
                 id,
@@ -261,7 +270,7 @@ impl Plugin {
             }
             Change::Run { id, version } => {
                 let workflow = self.saved(&id, &version)?;
-                let run = self.engine.start(&id, workflow, by)?;
+                let run = self.start(caller, &id, workflow)?;
                 Ok(json!({ "run": self.find_run(run)? }))
             }
             Change::Answer {
@@ -271,6 +280,16 @@ impl Plugin {
                 answer,
             } => {
                 self.run_of(&id, run)?;
+                if let Some(via) = afar {
+                    if answer == Answer::Allow && !via.allow {
+                        return Err(No::new(
+                            "This can only be allowed on its own server",
+                            "Open the dashboard of that server.",
+                        ));
+                    }
+                    // What follows from this answer is not known to anyone on this server
+                    self.engine.ask_from_now_on(run)?;
+                }
                 self.engine.answer(run, &card, answer, by)?;
                 Ok(json!({ "run": self.find_run(run)? }))
             }
@@ -281,11 +300,24 @@ impl Plugin {
             }
             Change::Retry { id, run } => {
                 self.run_of(&id, run)?;
+                if afar.is_some() {
+                    self.engine.ask_from_now_on(run)?;
+                }
                 self.engine.retry(run, by)?;
                 Ok(json!({ "run": self.find_run(run)? }))
             }
             Change::TurnOn { id, version } => {
                 let workflow = self.saved(&id, &version)?;
+                let asks = |card: &&Card| card.needs_yes_from_afar();
+                if afar.is_some()
+                    && let Some(card) = workflow.cards.iter().find(asks)
+                {
+                    let words = format!(
+                        "This has to be turned on on its own server, because \"{}\" changes something there",
+                        card.title()
+                    );
+                    return Err(No::new(words, "Open the dashboard of that server."));
+                }
                 self.engine.turn_on(&id, &version, workflow)?;
                 self.view(&self.files.read(&id)?)
             }
@@ -297,6 +329,15 @@ impl Plugin {
                 commands::run(self, caller, &text, open.as_deref(), Allowed::Only(&id))
             }
         }
+    }
+
+    /// Starts a run. One that is started on another server asks before each change.
+    pub fn start(&self, caller: &Caller, file: &str, workflow: Workflow) -> Result<i64, No> {
+        let by = who(caller);
+        Ok(match caller.via {
+            None => self.engine.start(file, workflow, &by)?,
+            Some(_) => self.engine.start_asking(file, workflow, &by)?,
+        })
     }
 
     /// The action log names the workflow, so the run must be one of it.
@@ -462,6 +503,12 @@ impl Program for Plugin {
     fn events(&self) -> Option<&Events> {
         Some(&self.events)
     }
+
+    /// What someone on another server may not do is refused in `change`. Each step that changes
+    /// this server waits for a yes, see `Run::asks`.
+    fn is_open_to_other_servers(&self) -> bool {
+        true
+    }
 }
 
 /// The text, changed to say what `made` says.
@@ -589,6 +636,129 @@ pub mod tests {
             }
             panic!("the run never was {state}")
         }
+    }
+
+    /// alex, on the dashboard of the server "box".
+    fn afar(allow: bool) -> Caller {
+        let via = plugin_kit::Via {
+            server: "box".into(),
+            allow,
+        };
+        Caller {
+            via: Some(via),
+            ..caller(Kind::Person, "alex")
+        }
+    }
+
+    impl Bench {
+        fn from_afar(&self, allow: bool, request: Value) -> Value {
+            to_json(self.plugin.answer(&afar(allow), request))
+        }
+    }
+
+    #[test]
+    fn a_run_from_another_server_asks_before_each_change() {
+        let b = bench();
+        assert!(b.plugin.is_open_to_other_servers());
+        let text = "name: Two\ncards:\n  - {id: l, type: logs, runs_on: web, to: a}\n  \
+            - {id: a, type: command, settings: {command: ls}, to: b}\n  \
+            - {id: b, type: restart, runs_on: web}\n";
+        let made = b.from_afar(false, json!({ "do": "create", "text": text }));
+        let (id, version) = (&made["id"], &made["version"]);
+        let started = b.from_afar(false, json!({ "do": "run", "id": id, "version": version }));
+        let run = &started["run"]["id"];
+        let now = b.wait(run, "needs_you");
+        assert_eq!(now["by"], "alex from box");
+        assert_eq!(now["steps"]["l"]["state"], "done", "looking needs no yes");
+        assert_eq!(now["steps"]["a"]["state"], "asks_first");
+        let status = b.from_afar(
+            false,
+            json!({ "command": { "text": "status", "open": id } }),
+        );
+        assert_eq!(status["waiting_on"]["asks_first"], true, "{status}");
+
+        let yes = |card: &str| json!({ "do": "answer", "id": id, "run": run, "card": card, "answer": "allow" });
+        let refused = b.from_afar(false, yes("a"));
+        assert_eq!(refused["ok"], false, "{refused}");
+        let approve =
+            json!({ "do": "answer", "id": id, "run": run, "card": "a", "answer": "approve" });
+        assert_eq!(b.from_afar(true, approve)["ok"], false);
+        assert_eq!(
+            b.wait(run, "needs_you")["steps"]["a"]["state"],
+            "asks_first"
+        );
+        assert_eq!(b.from_afar(true, yes("a"))["ok"], true);
+        // One yes is for one step.
+        for _ in 0..1000 {
+            if b.wait(run, "needs_you")["steps"]["b"]["state"] == "asks_first" {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // On this server, a person can always say yes.
+        assert_eq!(b.good(yes("b"))["ok"], true);
+        assert_eq!(b.wait(run, "done")["steps"]["b"]["state"], "done");
+    }
+
+    #[test]
+    fn an_answer_from_another_server_allows_nothing_that_follows() {
+        let b = bench();
+        let made = b.good(json!({ "do": "create", "text": TEXT }));
+        let (id, version) = (&made["id"], &made["version"]);
+        let start =
+            || b.good(json!({ "do": "run", "id": id, "version": version }))["run"]["id"].clone();
+        let answer = |run: &Value, card: &str, what: &str| json!({ "do": "answer", "id": id, "run": run, "card": card, "answer": what });
+        let run = start();
+        b.wait(&run, "needs_you");
+        assert_eq!(b.from_afar(true, answer(&run, "p", "approve"))["ok"], true);
+        assert_eq!(
+            b.wait(&run, "needs_you")["steps"]["c"]["state"],
+            "asks_first"
+        );
+        assert_eq!(b.from_afar(false, answer(&run, "c", "decline"))["ok"], true);
+        b.wait(&run, "stopped");
+
+        // Nor does going on with one that ended.
+        let retry = json!({ "do": "retry", "id": id, "run": run });
+        assert_eq!(b.from_afar(true, retry)["ok"], true);
+        assert_eq!(
+            b.wait(&run, "needs_you")["steps"]["c"]["state"],
+            "asks_first"
+        );
+        assert_eq!(
+            b.from_afar(true, json!({ "do": "stop", "id": id, "run": run }))["ok"],
+            true
+        );
+        assert_eq!(b.wait(&run, "stopped")["steps"]["c"]["state"], "stopped");
+
+        // One of this server that nobody else touched does not ask.
+        let run = start();
+        b.wait(&run, "needs_you");
+        b.good(answer(&run, "p", "approve"));
+        b.wait(&run, "done");
+    }
+
+    #[test]
+    fn a_schedule_that_changes_something_is_only_turned_on_here() {
+        let b = bench();
+        let made = b.good(json!({ "do": "create", "text": TEXT }));
+        let on = json!({ "do": "turn_on", "id": made["id"], "version": made["version"] });
+        let refused = b.from_afar(true, on.clone());
+        assert!(
+            refused["error"].as_str().unwrap().contains("\"Clean up\""),
+            "{refused}"
+        );
+        assert_eq!(b.good(on)["on"], "this");
+        let off = json!({ "do": "turn_off", "id": made["id"] });
+        assert_eq!(b.from_afar(false, off)["on"], Value::Null);
+
+        let looks = TEXT.replace(
+            "command, name: Clean up, settings: {command: ls}",
+            "logs, runs_on: web",
+        );
+        let made = b.good(json!({ "do": "create", "text": looks }));
+        let on = json!({ "do": "turn_on", "id": made["id"], "version": made["version"] });
+        assert_eq!(b.from_afar(false, on)["on"], "this");
     }
 
     const TEXT: &str = "\

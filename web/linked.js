@@ -6,13 +6,14 @@ import { h, icon, toast } from "./dom.js";
 import { duration, moment } from "./format.js";
 import { openMenu } from "./menu.js";
 import { openPanel } from "./panel.js";
-import { choicesOf, serverOf, THIS } from "./servers.js";
+import { choicesOf, pluginChoices, serverOf, THIS } from "./servers.js";
 import { dotOf, listOf, pageLink, split } from "./things.js";
 import { openUpdates } from "./updates.js";
 
 /**
  * `ctx` holds what the dashboards offer:
  *   board()               { id, layout, show } on screen, or null while there is none to change
+ *   plugin()              { servers, show, choose(name) } of the plugin on screen, or null
  *   openThing(of, page)   shows one thing of a server in a window
  *   leaveEditing()        says whether it is fine to go on
  *   refresh()             looks at the files again
@@ -49,6 +50,7 @@ export function createLinked(page, ctx) {
       },
       openTerminal: undefined,
       openUpdates: (wanted) => openUpdates(far, wanted),
+      openPlugin: (id, what) => page.openPlugin(id, what && `${name}/${what}`),
       show: (of) => ctx.openThing(of, far),
       follow(click, place) {
         const [kind] = split(click);
@@ -98,11 +100,13 @@ export function createLinked(page, ctx) {
       toast(`${error.message} ${error.hint ?? ""}`);
     }
   }
-  const show = (name) => send(`show ${ctx.board().id} ${name ?? "all"}`);
+  const show = (name) => (ctx.plugin() ? ctx.plugin().choose(name) : send(`show ${ctx.board().id} ${name ?? "all"}`));
   const swap = () => send(`swap-servers ${ctx.board().id}`);
 
-  /** What can be chosen for the dashboard on screen, or null. */
+  /** What can be chosen for the dashboard or plugin on screen, or null. */
   function choices() {
+    const plugin = ctx.plugin();
+    if (plugin) return pluginChoices(plugin);
     const board = ctx.board();
     return board && choicesOf(board.layout, board.show, feed.servers);
   }
@@ -118,11 +122,12 @@ export function createLinked(page, ctx) {
 
   /** What the search can do with servers. */
   function commands() {
+    const about = ctx.plugin() ? "on this page" : "on this dashboard";
     const { choices: all, swap: able } = choices() ?? { choices: [] };
     return [
       { name: "Servers", about: "system", icon: "rack", run: open },
-      ...all.filter((one) => !one.on).map((one) => ({ name: `Show ${one.show === null ? "all servers" : words(one.show)}`, about: "on this dashboard", icon: "rack", run: () => show(one.show) })),
-      ...(able ? [{ name: "Swap server positions", about: "on this dashboard", icon: "swap", run: swap }] : []),
+      ...all.filter((one) => !one.on).map((one) => ({ name: `Show ${one.show === null ? "all servers" : words(one.show)}`, about, icon: "rack", run: () => show(one.show) })),
+      ...(able ? [{ name: "Swap server positions", about, icon: "swap", run: swap }] : []),
       ...feed.servers.map(({ name, address }) => ({ name: `Open the dashboard of ${name}`, about: "server", icon: "out", address: `https://${address}` })),
     ];
   }
@@ -132,7 +137,7 @@ export function createLinked(page, ctx) {
     const now = choices();
     const label = down.length ? `${down.map(({ name }) => name).join(", ")} offline` : now ? words(now.choices.find((one) => one.on).show) : "Servers";
     const since = (one) => (one.heard ? `${one.name} has not answered since ${moment(one.heard)}. ` : `${one.name} does not answer. `);
-    const title = down.length ? `${down.map(since).join("")}Its part is hidden until it does.` : now ? "Choose which servers to show" : "This dashboard shows one server";
+    const title = down.length ? `${down.map(since).join("")}Its part is hidden until it does.` : now ? "Choose which servers to show" : "This page shows one server";
     const text = JSON.stringify([label, title, feed.servers.map(({ name, state }) => [name, state])]);
     if (text === shown) return;
     shown = text;

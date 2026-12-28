@@ -113,6 +113,26 @@ impl Engine {
         workflow: Workflow,
         by: &str,
     ) -> Result<i64, Refusal> {
+        self.begin(file, workflow, by, false)
+    }
+
+    /// The same for someone on another server: each step that changes this one asks first.
+    pub fn start_asking(
+        self: &Arc<Self>,
+        file: &str,
+        workflow: Workflow,
+        by: &str,
+    ) -> Result<i64, Refusal> {
+        self.begin(file, workflow, by, true)
+    }
+
+    fn begin(
+        self: &Arc<Self>,
+        file: &str,
+        workflow: Workflow,
+        by: &str,
+        asks: bool,
+    ) -> Result<i64, Refusal> {
         if !workflow.cards.iter().any(Card::is_step) {
             return Err("there is nothing to run yet; add a step first".into());
         }
@@ -127,7 +147,8 @@ impl Engine {
         }
         let busy = same().next().is_some();
         let id = self.store.new_run(file, now())?;
-        let run = Run::new(id, file, workflow, by, now());
+        let mut run = Run::new(id, file, workflow, by, now());
+        run.asks = asks;
         self.store.save(&run)?;
         live.insert(id, run);
         if busy {
@@ -268,6 +289,18 @@ impl Engine {
         run.answer(card, answer, by, now())?;
         self.go_on(&mut live, id);
         Ok(())
+    }
+
+    /// Lets each step of a run that changes this server ask first, from now on.
+    pub fn ask_from_now_on(&self, id: i64) -> Result<(), String> {
+        let mut live = self.live();
+        if let Some(run) = live.get_mut(&id) {
+            run.asks = true;
+            return self.store.save(run);
+        }
+        let mut run = self.store.run(id)?.ok_or("there is no such run")?;
+        run.asks = true;
+        self.store.save(&run)
     }
 
     pub fn stop(self: &Arc<Self>, id: i64, by: &str) -> Result<(), String> {

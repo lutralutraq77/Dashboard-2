@@ -121,6 +121,12 @@ impl Card {
         self.card_type().changes && !self.has(crate::cards::READ_ONLY)
     }
 
+    /// Whether someone on another server needs a yes for each start of it. That is more than what
+    /// changes the server: these two run programs that whoever wrote the workflow chose.
+    pub fn needs_yes_from_afar(&self) -> bool {
+        self.changes_server() || matches!(self.kind.as_str(), "test" | "render")
+    }
+
     /// The card as it is written in the file, without anything that is left out.
     pub fn entries(&self) -> Vec<(&'static str, Value)> {
         let Ok(Value::Object(mut map)) = serde_json::to_value(self) else {
@@ -655,6 +661,16 @@ cards:
         assert_eq!(look.limit("Time limit"), Some(5));
         assert_eq!(look.limit("Retry limit"), None);
         assert!(!look.changes_server(), "it is read-only");
+        let asks =
+            |kind: &str| crate::testing::flow(&format!("a:{kind}")).cards[0].needs_yes_from_afar();
+        for kind in [
+            "command", "restart", "update", "snapshot", "code", "test", "render",
+        ] {
+            assert!(asks(kind), "{kind}");
+        }
+        for kind in ["logs", "check", "index", "plan", "approve", "text", "sched"] {
+            assert!(!asks(kind), "{kind}");
+        }
         assert!(look.is_step() && !start.is_step() && !result.is_step());
         assert_eq!(result.id, "result", "an id is made from the name");
         assert_eq!(

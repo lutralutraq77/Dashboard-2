@@ -8,9 +8,11 @@ test("only messages that make sense are taken from a plugin's page", () => {
   assert.deepEqual(readMessage({ events: true }), ["events", null]);
   const ask = { id: 7, request: { read: "all" } };
   assert.deepEqual(readMessage(ask), ["request", ask]);
+  assert.deepEqual(readMessage({ ...ask, server: "nas" }), ["request", { ...ask, server: "nas" }]);
+  assert.deepEqual(readMessage({ servers: true }), ["servers", null]);
   assert.deepEqual(readMessage({ key: "3" }), ["key", "3"]);
   assert.equal(readMessage({ notify: "x".repeat(900) })[1].length, 200);
-  for (const odd of [null, undefined, "hello", 5, {}, { hello: "yes" }, { id: "7", request: {} }, { id: 7, request: "x" }, { id: 7, request: null }, { key: "e" }, { key: "12" }, { notify: " " }, { notify: {} }]) {
+  for (const odd of [null, undefined, "hello", 5, {}, { hello: "yes" }, { id: "7", request: {} }, { id: 7, request: "x" }, { id: 7, request: null }, { ...ask, server: { a: 1 } }, { servers: "yes" }, { key: "e" }, { key: "12" }, { notify: " " }, { notify: {} }]) {
     assert.equal(readMessage(odd), null, JSON.stringify(odd));
   }
 });

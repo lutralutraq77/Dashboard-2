@@ -28,6 +28,8 @@ pub enum StepState {
     Running,
     /// A person has to answer.
     NeedsYou,
+    /// A person has to allow it, this time only.
+    AsksFirst,
     Done,
     Failed,
     Declined,
@@ -52,6 +54,9 @@ pub struct Step {
     pub result: String,
     /// Why it failed.
     pub problem: String,
+    /// A person said yes to the next start.
+    #[serde(default)]
+    allowed: bool,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
@@ -103,6 +108,9 @@ pub struct Run {
     /// The notification cards whose note was shown.
     #[serde(default)]
     pub told: Vec<String>,
+    /// Someone on another server moved it on, so each step that changes this one asks first.
+    #[serde(default)]
+    pub asks: bool,
 }
 
 /// A step to start now.
@@ -118,6 +126,8 @@ pub struct Start {
 #[serde(rename_all = "snake_case")]
 pub enum Answer {
     Approve,
+    /// For a step that asks first.
+    Allow,
     Decline,
     /// An option, or the text of an ask or edit step.
     Text(String),
@@ -211,6 +221,7 @@ impl Run {
             until: None,
             result: String::new(),
             problem: String::new(),
+            allowed: false,
         };
         let cards = workflow.cards.iter().filter(|card| !card.is(Kind::Area));
         let steps = cards.map(|card| (card.id.clone(), step.clone())).collect();
@@ -226,6 +237,7 @@ impl Run {
             lessons: BTreeMap::new(),
             log: Vec::new(),
             told: Vec::new(),
+            asks: false,
             workflow,
         };
         let text = format!("{} started by {by}", run.workflow.name);
@@ -334,6 +346,13 @@ impl Run {
             step.ended = Some(now);
             let own = card.is(Kind::Data) && input.is_empty();
             step.result = if own { card.description.clone() } else { input };
+            return;
+        }
+        if self.asks && card.needs_yes_from_afar() && !std::mem::take(&mut step.allowed) {
+            step.state = StepState::AsksFirst;
+            step.result = input;
+            let text = format!("{}: waits until someone allows it", card.title());
+            self.say(now, "warning", text);
             return;
         }
         step.tries += 1;
@@ -472,7 +491,11 @@ impl Run {
             .unwrap_or_default();
         let step = self.steps.get_mut(id).ok_or("there is no such step")?;
         let (state, result, says) = match (step.state, answer) {
-            (StepState::NeedsYou, Answer::Decline) => (
+            (StepState::AsksFirst, Answer::Allow) => {
+                step.allowed = true;
+                (StepState::Waiting, None, format!("allowed once by {by}"))
+            }
+            (StepState::NeedsYou | StepState::AsksFirst, Answer::Decline) => (
                 StepState::Declined,
                 None,
                 format!("declined by {by}. Nothing after it runs"),
@@ -502,7 +525,7 @@ impl Run {
             (StepState::Unknown, Answer::Decline) => {
                 (StepState::Declined, None, format!("ended by {by}"))
             }
-            (StepState::NeedsYou | StepState::Unknown, _) => {
+            (StepState::NeedsYou | StepState::AsksFirst | StepState::Unknown, _) => {
                 return Err("that is not an answer to this step".into());
             }
             _ => return Err("this step is not waiting for an answer".into()),
@@ -527,12 +550,12 @@ impl Run {
     pub fn stop(&mut self, by: &str, now: u64) -> Vec<(String, u64)> {
         let mut running = Vec::new();
         for (id, step) in &mut self.steps {
-            use StepState::{NeedsYou, Running, Unknown, Waiting};
+            use StepState::{AsksFirst, NeedsYou, Running, Unknown, Waiting};
             if step.state == Running {
                 running.push((id.clone(), step.tries));
             }
             match step.state {
-                Running | NeedsYou | Unknown => {
+                Running | NeedsYou | AsksFirst | Unknown => {
                     step.state = StepState::Stopped;
                     step.ended = Some(now);
                 }
@@ -618,7 +641,7 @@ impl Run {
         let any = |state: StepState| self.steps.values().any(|step| step.state == state);
         self.state = if any(StepState::Running) {
             RunState::Running
-        } else if any(StepState::NeedsYou) || any(StepState::Unknown) {
+        } else if any(StepState::NeedsYou) || any(StepState::AsksFirst) || any(StepState::Unknown) {
             RunState::NeedsYou
         } else if self
             .steps
@@ -665,7 +688,9 @@ impl Run {
                 .iter()
                 .find(|card| self.is(&card.id, state))
         };
-        waits(StepState::Unknown).or_else(|| waits(StepState::NeedsYou))
+        waits(StepState::Unknown)
+            .or_else(|| waits(StepState::AsksFirst))
+            .or_else(|| waits(StepState::NeedsYou))
     }
 
     pub fn is_kept(&self) -> bool {
