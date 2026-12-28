@@ -412,8 +412,8 @@ struct Since {
 enum Follower {
     /// A page, by its session. The second is the linked server whose events these are.
     Page(String, Option<Arc<Far>>),
-    /// A linked server, by its key.
-    Server(HeaderMap),
+    /// A linked server, by its key. The second is the person whose program this is.
+    Server(HeaderMap, String),
 }
 
 impl Follower {
@@ -428,9 +428,11 @@ impl Follower {
                 let same = app.links.find(&far.server.name)?;
                 Arc::ptr_eq(&same, far).then_some(())
             }
-            Self::Server(headers) => {
+            Self::Server(headers, user) => {
                 let guest = app.guest(headers).ok()?;
-                app.plugins.for_person(id, app.agents_for(&guest)?)?;
+                // The key may be someone else's by now
+                let now = app.agents_for(&guest).filter(|now| now == user)?;
+                app.plugins.for_person(id, now)?;
                 Some(())
             }
         }
@@ -553,7 +555,7 @@ async fn far_events(
     let asker = Asker::from_server(&app, &headers).await?;
     let place = place_for(&app, format!("{id} for {}", asker.via()), asker.uid)?;
     let events = events_here(&app, &id, &asker, since).await?;
-    let follower = Follower::Server(headers);
+    let follower = Follower::Server(headers, asker.user.clone());
     Ok(follow(app, upgrade, id, follower, place, events))
 }
 
@@ -590,7 +592,7 @@ async fn forward(
                 match follower {
                     Follower::Page(..) => continue,
                     // A server takes silence for a lost connection.
-                    Follower::Server(_) => "{}".into(),
+                    Follower::Server(..) => "{}".into(),
                 }
             }
             message = socket.recv() => match message {

@@ -3,8 +3,8 @@
 import { ask, h, toast } from "/dom.js";
 import { duplicate, group, remove, showCard, stateName } from "./canvas.js";
 import { icon, typeIcon } from "./icons.js";
-import { after, before, connect, disconnect, find, inputs, isArea, isOver, lines, put, sentence, when } from "./model.js";
-import { app, change, moveTo, select, sideOf, titleOf, turn } from "./state.js";
+import { after, before, connect, disconnect, find, inputs, isArea, lines, put, sentence, when } from "./model.js";
+import { app, change, isGoing, moveTo, select, sideOf, titleOf, turn } from "./state.js";
 import { button, tabs } from "./parts.js";
 import { isUp } from "./servers.js";
 
@@ -167,16 +167,17 @@ function linePane({ from, to }) {
 
 /** Which server it is on. Only there if there is a choice. */
 function startsOn() {
-  const { server, id } = app.file;
+  const { file } = app;
+  const { server, id } = file;
   const up = [...app.sides.values()].filter(isUp);
   if (up.length < 2 || !isUp(sideOf(app.file))) return null;
-  const going = app.run && !isOver(app.run);
+  const going = isGoing();
   const pick = h("select", { class: "input", "data-key": "server", disabled: going, title: going ? "It is running" : null }, up.map((side) => h("option", { value: side.id, selected: side.id === server }, side.name)));
   pick.addEventListener("change", async () => {
-    const [to, from] = [app.sides.get(pick.value), sideOf(app.file)];
+    const [to, from] = [app.sides.get(pick.value), sideOf(file)];
     const words = `Its steps then work on ${to.name}, so check what they run on. The list of its past runs stays behind on ${from.name}, and it no longer starts by itself until you turn that on again.`;
     const sure = !id || (await ask(`Move ${app.flow.name} to ${to.name}?`, words, [["Keep it here", false], [`Move it to ${to.name}`, true, "main"]]));
-    if (sure) await moveTo(to.id);
+    if (sure) await moveTo(to.id, file);
     else pick.value = server;
   });
   return h("label", { class: "field" }, h("span", { class: "muted" }, "Starts on"), pick);

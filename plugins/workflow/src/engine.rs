@@ -284,23 +284,42 @@ impl Engine {
         answer: Answer,
         by: &str,
     ) -> Result<(), String> {
+        self.answer_as(id, card, answer, by, false)
+    }
+
+    /// The same for someone on another server. Each step that changes this one then asks first.
+    pub fn answer_from_afar(
+        self: &Arc<Self>,
+        id: i64,
+        card: &str,
+        answer: Answer,
+        by: &str,
+    ) -> Result<(), String> {
+        self.answer_as(id, card, answer, by, true)
+    }
+
+    fn answer_as(
+        self: &Arc<Self>,
+        id: i64,
+        card: &str,
+        answer: Answer,
+        by: &str,
+        afar: bool,
+    ) -> Result<(), String> {
         let mut live = self.live();
         let run = live.get_mut(&id).ok_or("this run is over")?;
         run.answer(card, answer, by, now())?;
+        // Only an answer that counted changes how the run goes on
+        run.asks |= afar;
         self.go_on(&mut live, id);
         Ok(())
     }
 
-    /// Lets each step of a run that changes this server ask first, from now on.
-    pub fn ask_from_now_on(&self, id: i64) -> Result<(), String> {
-        let mut live = self.live();
-        if let Some(run) = live.get_mut(&id) {
-            run.asks = true;
-            return self.store.save(run);
-        }
-        let mut run = self.store.run(id)?.ok_or("there is no such run")?;
-        run.asks = true;
-        self.store.save(&run)
+    /// Whether a run of this workflow is not over.
+    pub fn is_going(&self, file: &str) -> bool {
+        let live = self.live();
+        live.values()
+            .any(|run| run.file == file && !run.state.is_over())
     }
 
     pub fn stop(self: &Arc<Self>, id: i64, by: &str) -> Result<(), String> {
@@ -322,12 +341,22 @@ impl Engine {
     }
 
     pub fn retry(self: &Arc<Self>, id: i64, by: &str) -> Result<(), String> {
+        self.retry_as(id, by, false)
+    }
+
+    /// The same for someone on another server, see `answer_from_afar`.
+    pub fn retry_from_afar(self: &Arc<Self>, id: i64, by: &str) -> Result<(), String> {
+        self.retry_as(id, by, true)
+    }
+
+    fn retry_as(self: &Arc<Self>, id: i64, by: &str, afar: bool) -> Result<(), String> {
         let mut live = self.live();
         let mut run = self.store.run(id)?.ok_or("there is no such run")?;
         if live.values().any(|other| other.file == run.file) {
             return Err("this workflow is running already".into());
         }
         run.retry(by, now())?;
+        run.asks |= afar;
         live.insert(id, run);
         self.go_on(&mut live, id);
         Ok(())

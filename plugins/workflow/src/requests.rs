@@ -2,7 +2,7 @@
 //! `commands.rs` holds the typed commands.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     sync::{Arc, Mutex},
 };
 
@@ -71,6 +71,9 @@ enum Change {
         text: String,
         #[serde(default)]
         workflow: Option<Value>,
+        /// Any name. With the same one again, no second file is made.
+        #[serde(default)]
+        once: Option<String>,
     },
     Delete {
         id: String,
@@ -185,6 +188,16 @@ pub struct AgentChange {
     pub after: String,
 }
 
+/// A file that was added by a request with a name of its own.
+pub struct Made {
+    once: String,
+    file: String,
+    version: String,
+}
+
+/// How many of those are remembered.
+const MOST_MADE: usize = 100;
+
 pub struct Plugin {
     pub files: Files,
     pub engine: Arc<Engine>,
@@ -192,6 +205,7 @@ pub struct Plugin {
     /// The workflow each caller opened last.
     pub open: Mutex<HashMap<String, String>>,
     pub undo: Mutex<Vec<AgentChange>>,
+    pub made: Mutex<VecDeque<Made>>,
 }
 
 impl Plugin {
@@ -202,6 +216,7 @@ impl Plugin {
             events,
             open: Mutex::default(),
             undo: Mutex::default(),
+            made: Mutex::default(),
         }
     }
 
@@ -237,6 +252,31 @@ impl Plugin {
         }
     }
 
+    /// Adds a file. If the answer to an earlier try got lost, that try made it already.
+    fn create_once(&self, text: &str, once: Option<String>) -> Result<File, Problem> {
+        let Some(once) = once else {
+            return self.files.create(text);
+        };
+        let mut made = self.made.lock().unwrap();
+        let old = made.iter().position(|one| one.once == once);
+        let old = old.and_then(|at| made.remove(at));
+        // What someone changed or deleted since then is left alone
+        let same = old.and_then(|old| self.files.save(&old.file, &old.version, text).ok());
+        let file = match same {
+            Some(file) => file,
+            None => self.files.create(text)?,
+        };
+        if made.len() == MOST_MADE {
+            made.pop_front();
+        }
+        made.push_back(Made {
+            once,
+            file: file.id.clone(),
+            version: file.version.clone(),
+        });
+        Ok(file)
+    }
+
     fn change(&self, caller: &Caller, change: Change) -> Reply {
         // Agents use the commands, which mark what they change. The rest is for the page
         if !caller.is_person() && !matches!(change, Change::Command { .. }) {
@@ -256,13 +296,21 @@ impl Plugin {
                 self.changed(&file);
                 self.view(&file)
             }
-            Change::Create { text, workflow } => {
+            Change::Create {
+                text,
+                workflow,
+                once,
+            } => {
                 let text = with(text, workflow)?;
-                let file = self.files.create(&text)?;
+                let file = self.create_once(&text, once)?;
                 self.changed(&file);
                 self.view(&file)
             }
             Change::Delete { id } => {
+                // Nobody could answer or stop it any more
+                if self.engine.is_going(&id) {
+                    return Err(No::new("This workflow is running", "Stop its run first."));
+                }
                 let kept = self.files.delete(&id)?;
                 self.engine.turn_off(&id)?;
                 self.events.push("file", json!({ "id": id }));
@@ -288,9 +336,10 @@ impl Plugin {
                         ));
                     }
                     // What follows from this answer is not known to anyone on this server
-                    self.engine.ask_from_now_on(run)?;
+                    self.engine.answer_from_afar(run, &card, answer, by)?;
+                } else {
+                    self.engine.answer(run, &card, answer, by)?;
                 }
-                self.engine.answer(run, &card, answer, by)?;
                 Ok(json!({ "run": self.find_run(run)? }))
             }
             Change::Stop { id, run } => {
@@ -301,9 +350,10 @@ impl Plugin {
             Change::Retry { id, run } => {
                 self.run_of(&id, run)?;
                 if afar.is_some() {
-                    self.engine.ask_from_now_on(run)?;
+                    self.engine.retry_from_afar(run, by)?;
+                } else {
+                    self.engine.retry(run, by)?;
                 }
-                self.engine.retry(run, by)?;
                 Ok(json!({ "run": self.find_run(run)? }))
             }
             Change::TurnOn { id, version } => {
@@ -736,6 +786,60 @@ pub mod tests {
         b.wait(&run, "needs_you");
         b.good(answer(&run, "p", "approve"));
         b.wait(&run, "done");
+    }
+
+    #[test]
+    fn a_refused_answer_from_another_server_changes_nothing() {
+        let b = bench();
+        let made = b.good(json!({ "do": "create", "text": TEXT }));
+        let (id, version) = (&made["id"], &made["version"]);
+        let run = b.good(json!({ "do": "run", "id": id, "version": version }))["run"]["id"].clone();
+        b.wait(&run, "needs_you");
+        let answer = |card: &str| json!({ "do": "answer", "id": id, "run": run, "card": card, "answer": "approve" });
+        assert_eq!(b.ask_afar(true, answer("c"))["ok"], false);
+        let retry = json!({ "do": "retry", "id": id, "run": run });
+        assert_eq!(b.ask_afar(true, retry)["ok"], false);
+        // So nothing asks again after the yes of this server
+        b.good(answer("p"));
+        b.wait(&run, "done");
+    }
+
+    #[test]
+    fn a_running_workflow_is_not_deleted() {
+        let b = bench();
+        let made = b.good(json!({ "do": "create", "text": TEXT }));
+        let (id, version) = (&made["id"], &made["version"]);
+        let run = b.good(json!({ "do": "run", "id": id, "version": version }))["run"]["id"].clone();
+        b.wait(&run, "needs_you");
+        let delete = json!({ "do": "delete", "id": id });
+        assert_eq!(b.ask(delete.clone())["error"], "This workflow is running.");
+        b.good(json!({ "open": { "id": id } }));
+        b.good(json!({ "do": "stop", "id": id, "run": run }));
+        b.wait(&run, "stopped");
+        b.good(delete);
+    }
+
+    #[test]
+    fn a_repeated_request_makes_no_second_file() {
+        let b = bench();
+        let make =
+            |once: &str, text: &str| b.good(json!({ "do": "create", "once": once, "text": text }));
+        let one = make("x", TEXT);
+        // The page may have gone on meanwhile
+        let newer = TEXT.replace("Clean up", "Tidy up");
+        let again = make("x", &newer);
+        assert_eq!(again["id"], one["id"]);
+        assert!(again["text"].as_str().unwrap().contains("Tidy up"));
+        assert_ne!(make("y", TEXT)["id"], one["id"]);
+        // It never writes over what someone else changed
+        b.good(json!({ "do": "save", "id": one["id"], "version": again["version"], "text": TEXT }));
+        assert_ne!(make("x", &newer)["id"], one["id"]);
+        // The oldest are forgotten
+        for n in 0..MOST_MADE {
+            let made = make(&n.to_string(), TEXT);
+            b.good(json!({ "do": "delete", "id": made["id"] }));
+        }
+        assert_eq!(b.plugin.made.lock().unwrap().len(), MOST_MADE);
     }
 
     #[test]

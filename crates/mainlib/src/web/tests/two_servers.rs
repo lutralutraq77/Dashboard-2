@@ -608,6 +608,32 @@ async fn plugins_stay_closed_unless_the_key_and_the_program_open_them() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn events_end_when_the_key_is_given_to_someone_else() {
+    let (two, program) = with_notes(" --agents", true).await;
+    let settings = two.nas.app.plugins.places.settings_of("notes");
+    let both = fs::read_to_string(&settings).unwrap();
+    fs::write(&settings, both.replace("[alex]", "[alex, sam]")).unwrap();
+    two.nas.app.plugins.refresh();
+    let cookie = two.main.cookie("alex").await;
+    let path = "plugins/notes/events?since=0&server=nas";
+    let mut page = live(&two.main, &cookie, path).await;
+    read_until(&mut page, r#""type":"again""#).await;
+
+    let shared = two.nas.dir.join("shared.yaml");
+    let text = fs::read_to_string(&shared).unwrap();
+    assert!(text.contains("agents: alex"), "{text}");
+    fs::write(&shared, text.replace("agents: alex", "agents: sam")).unwrap();
+    two.nas.app.links.refresh();
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    program.0.push("note", json!({ "id": "secret of alex" }));
+    let mut said = Vec::new();
+    let rest = tokio::io::AsyncReadExt::read_to_end(&mut page, &mut said);
+    let ended = tokio::time::timeout(Duration::from_secs(10), rest).await;
+    assert!(ended.is_ok(), "the events went on");
+    assert!(!String::from_utf8_lossy(&said).contains("secret"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn events_of_a_plugin_come_from_both_servers() {
     let (mut two, program) = with_notes(" --agents", true).await;
     let cookie = two.main.cookie("alex").await;

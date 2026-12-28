@@ -55,6 +55,9 @@ export function filesOf(sides, show, open) {
   return file ? [...all, { ...file, server: open.server }] : all;
 }
 
+/** A name for a request that must not be done twice if it is sent again. */
+export const newName = () => `p-${crypto.randomUUID()}`;
+
 export const isSame = (one, other) => one?.id === other?.id && one?.server === other?.server;
 
 /** What a tile asks to open. From another server its name stands in front, such as "nas/nightly". */

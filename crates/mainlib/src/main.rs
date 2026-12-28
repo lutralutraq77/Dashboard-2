@@ -440,6 +440,15 @@ mod tests {
         assert_eq!(all.user.as_deref(), Some("i"));
         assert_eq!(all.rights.as_deref(), Some("j"));
         assert_eq!(all.rest, ["run", "state", "-"]);
+        assert_eq!((all.agents, all.allow_once), (None, false));
+        let share = read("server share box --agents alex --allow-once")
+            .ok()
+            .unwrap();
+        assert_eq!(
+            (share.agents.as_deref(), share.allow_once),
+            (Some("alex"), true)
+        );
+        assert_eq!(share.rest, ["server", "share", "box"]);
         assert!(read("--data").is_err_and(|error| error.contains("needs a value")));
         assert!(read("--what").is_err_and(|error| error.contains("unknown option")));
     }

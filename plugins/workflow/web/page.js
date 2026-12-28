@@ -249,7 +249,7 @@ addEventListener("keydown", (event) => {
 });
 
 async function show({ file, card, server = HERE }) {
-  if (file && !isSame(app.file, { id: file, server }) && !(await open(file, { server }))) return;
+  if (file && !isSame(app.file, { id: file, server }) && !(await open(file, { server, wanted: true }))) return;
   if (card && app.flow && find(app.flow, card)) {
     select([card]);
     showCard(card);

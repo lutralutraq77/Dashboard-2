@@ -194,7 +194,8 @@ const LINKED_HEAD: &str = "\
 # Servers whose readings this dashboard shows beside its own.
 # Add one with the line that this command prints on the other server:
 #   sudo mainlib server share NAME
-# The keys in this file only let someone look, but keep them to yourself.
+# Keep the keys in this file to yourself. Some also let their holder use someone's agents and
+# workflows on that server, which is nearly all that person can do there.
 version: 1
 servers:
 ";

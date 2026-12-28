@@ -121,7 +121,7 @@ export function drawTop(side, toggleSide) {
     const here = isSame({ id, server }, app.file);
     const words = here && app.flow ? app.flow.name : name;
     const state = run === "needs_you" ? h("span", { class: "dot needs", title: "Needs you" }) : run ? h("span", { class: "dot", title: "Running" }) : null;
-    return h("button", { "aria-current": here ? "true" : null, onclick: () => here || open(id, { server }) }, isLinked() ? h("span", { class: "on-server" }, app.sides.get(server).name) : null, words, state);
+    return h("button", { "aria-current": here ? "true" : null, onclick: () => here || open(id, { server }) }, isLinked() ? h("span", { class: "on-server" }, (app.sides.get(server)?.name ?? server)) : null, words, state);
   };
   const focused = [...files.children].indexOf(document.activeElement);
   files.replaceChildren(...list.map(tab), button("", "plus", makeNew, "quiet", "New workflow"));
