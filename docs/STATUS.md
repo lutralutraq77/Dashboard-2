@@ -4,13 +4,12 @@ Update this file when a milestone changes. The plan is in `PLAN.md`.
 
 ## Pieces of "two servers on one dashboard"
 
-2 of 3 done. Finished means that you can see two servers on one page, and that agents and workflows run on either
+3 of 3 done. Finished means that you can see two servers on one page, and that agents and workflows run on either
 one or on both.
 
 1. Done: the link, both servers on every dashboard, and hiding one that does not answer.
 2. Done: agents and workflows on either server, from one page.
-3. In progress: one agent or one workflow that works on both. Workflow is built and waits for the merge.
-   Agents is left.
+3. Done: one agent or one workflow that works on both.
 
 ## Done
 
@@ -76,8 +75,10 @@ one needs no new version of the plugin. Claude Code is updated once a day while 
 another server, with its chat, plan, pinned note, role, spending and queue. Its branch goes along if the
 folder there is the same Git project. A person there can use the agents here, within limits. The page lists the
 agents of all linked servers, starts one on either, and moves one after a question. A server that does not
-answer leaves the page by itself, with one line that says so. An agent on both
-servers at once, with a helper, is not there yet.
+answer leaves the page by itself, with one line that says so.
+
+**Agents on both servers.** An agent can lead on this server and give work to a helper on the other one. The plan shows
+where each step is done, both share one spending limit, and what waits for a server goes on when it is back.
 
 **The Blender plugin.** Blender without a display: a 3D view to move and change objects, scripts, a
 render queue and undo. Each job runs locked away from the person's other files and the network. Its
@@ -155,6 +156,8 @@ A comparison with the mock-up, page by page, and a list of what stays different.
   allowed once. An agent moved both ways with a 6 MB file, and to the other server with one of 40 MB. In eight
   moves that were cut in the middle, the agent was on one server afterwards or waited for a choice, and never
   worked on both. The model was a stand-in.
+- An agent on both servers in the same way: six at a time while connections broke, while answers got lost, and
+  while the plugin on either side started again in the middle. Each job was done once and its answer came once.
 - The second part of Agents with Claude's own program (2.1.358) against stand-ins for models that refuse
   what does not fit in their memory. It shortened chats close to the point that the page shows:
 
@@ -255,6 +258,8 @@ A comparison with the mock-up, page by page, and a list of what stays different.
   Claude's program cannot change the setup of a conversation.
 - **The button "Run the tests" does not send by itself until you say so**, because each message costs money.
 - **Several tries share one spending limit.** Each run gets a fair part of what is left.
+- **An agent on both servers is a lead and a helper**, each with its own files and branch. Only an agent on the main
+  server can lead, because its dashboard has the link. The branch of the helper stays on its server.
 - **Blender's jobs run as the person, but locked away**, instead of as a user of their own, so that
   projects stay ordinary files of the person. A job works on a copy.
 - **Scripts of agents in Blender wait for a person** unless the settings say otherwise.

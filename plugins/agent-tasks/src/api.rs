@@ -3,19 +3,20 @@
 
 use std::{fs, path::Path, sync::Arc};
 
-use plugin_kit::{Answer, Caller, Events, Program};
+use plugin_kit::{Answer, Caller, Events, Link, Program};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::{
     commands, git,
+    helpers::{Setup, hello},
     lists::{self, Button, Item, Role},
     local::Local,
     memory,
     models::Known,
     moves::Arrival,
     office::{Done, New, Office, Way, no, sentence, text_of},
-    record::{Choice, From, Level, Need, RoleCopy, Status, StepStatus},
+    record::{Choice, From, Helper, Level, Need, RoleCopy, Status, StepStatus},
     run::How,
     settings::{CHATS_SHOWN, LIMIT, LONGEST_MESSAGE, LONGEST_NOTE, MINUTES, usual_effort},
 };
@@ -29,6 +30,15 @@ impl Program for Api {
 
     fn events(&self) -> Option<&Events> {
         Some(&self.0.events)
+    }
+
+    fn link(&self) -> Option<&Link> {
+        Some(&self.0.courier.dashboard)
+    }
+
+    /// `helping.rs` says what they may do.
+    fn is_open_to_programs(&self) -> bool {
+        true
     }
 
     /// `link.rs` says what they may do.
@@ -51,7 +61,7 @@ pub struct Fields {
     thinking: Option<bool>,
     pub limit: Option<f64>,
     pub minutes: Option<u32>,
-    own_copy: bool,
+    own_copy: Option<bool>,
     ask: String,
     question: usize,
     all: bool,
@@ -85,11 +95,15 @@ pub struct Fields {
     size: u64,
     data: String,
     roots: Vec<String>,
+    /// For a new agent: a helper on another server.
+    help: Option<Setup>,
     have: Vec<String>,
 }
 
 /// What only a person may do. An agent that answers its own questions has no use for them.
-const ONLY_PEOPLE: [&str; 31] = [
+const ONLY_PEOPLE: [&str; 33] = [
+    "both",
+    "both-end",
     "answer",
     "allow",
     "merge",
@@ -125,6 +139,9 @@ const ONLY_PEOPLE: [&str; 31] = [
 
 impl Office {
     pub fn answer_request(self: &Arc<Self>, caller: &Caller, request: Value) -> Answer {
+        if caller.is_program() {
+            return self.answer_program(caller, request);
+        }
         if let Some(command) = request["command"].as_str() {
             let request = commands::read(command)?;
             return match request["get"] == "help" {
@@ -205,6 +222,7 @@ impl Office {
     fn act(self: &Arc<Self>, caller: &Caller, what: &str, f: Fields) -> Answer {
         let id = f.id.as_str();
         let moves = what.starts_with("move-");
+        let helper = self.asked_for_helper(caller, what, &f)?;
         // Nothing changes while an agent is packed, or that change would be lost
         let _open = (!moves).then(|| self.changing.read().unwrap_or_else(|e| e.into_inner()));
         if !(id.is_empty() || moves || what == "seen") {
@@ -226,10 +244,13 @@ impl Office {
                     task: f.text,
                     title: f.title,
                     folder: f.folder,
-                    own_copy: f.own_copy || ways.len() > 1,
+                    own_copy: f.own_copy == Some(true) || ways.len() > 1,
                     ways,
                     limit,
                     minutes,
+                    news: helper.as_ref().map(hello).unwrap_or_default(),
+                    helper,
+                    leads: None,
                 })?;
                 return Ok(json!({ "id": ids[0], "ids": ids }));
             }
@@ -257,14 +278,13 @@ impl Office {
                 self.allow(id, &f.ask, how)?;
             }
             "unqueue" => self.set(id, |agent| {
-                let at = agent.queue.iter().position(|m| m.id == f.item && !m.answer);
-                agent
-                    .queue
-                    .remove(at.ok_or("that message is not waiting any more")?);
-                Ok(())
+                match agent.unqueue(|m| m.id == f.item && !m.answer) {
+                    0 => Err("that message is not waiting any more".into()),
+                    _ => Ok(()),
+                }
             })?,
             "clear" => self.set(id, |agent| {
-                agent.queue.retain(|m| m.answer);
+                agent.unqueue(|m| !m.answer);
                 Ok(())
             })?,
             "step-add" => self.set(id, |agent| {
@@ -320,7 +340,16 @@ impl Office {
                 lists::remove::<Button>(&self.files.buttons(), &f.name).map_err(sentence)?;
                 self.tell_all();
             }
-            "remove" => self.remove(id, f.branch_too)?,
+            "remove" => {
+                let agent = self.desk(id)?.lock().agent.clone();
+                self.remove(id, f.branch_too)?;
+                self.dismiss(&agent);
+            }
+            "both" => {
+                let helper = helper.ok_or_else(|| no("Say on which server."))?;
+                self.give_helper(id, helper)?;
+            }
+            "both-end" => self.end_helper(id)?,
             "new-chat" => self.new_chat(id)?,
             "chat-open" => return Ok(json!({ "id": self.open_chat(&f.chat)? })),
             "chat-delete" => self.delete_chat(&f.chat)?,
@@ -387,6 +416,35 @@ impl Office {
             _ => return Err(no(format!("There is nothing called {what} to do."))),
         }
         Ok(json!({}))
+    }
+
+    /// The helper that a request is about. This asks the other server, which can take a while.
+    fn asked_for_helper(&self, caller: &Caller, what: &str, f: &Fields) -> Done<Option<Helper>> {
+        let (setup, lead) = match (what, &f.help) {
+            ("both", _) => {
+                let setup = Setup {
+                    server: f.server.clone(),
+                    folder: f.folder.clone(),
+                    model: f.model.clone(),
+                    effort: f.effort.clone(),
+                    own_copy: f.own_copy,
+                };
+                (setup, self.desk(&f.id)?.lock().agent.with.clone())
+            }
+            ("start", Some(setup)) => {
+                if !caller.is_person() || caller.via.is_some() {
+                    return Err(no("Only a person on this server can do that.").field("help"));
+                }
+                if !f.tries.is_null() {
+                    return Err(no("Several tries cannot have a helper.").field("help"));
+                }
+                let model = f.model.clone();
+                let model = model.unwrap_or_else(|| Known::read(&self.files).first().into());
+                (setup.clone(), choice(None, f, model))
+            }
+            _ => return Ok(None),
+        };
+        self.plan_helper(&setup, &lead).map(Some)
     }
 
     /// The id of a model that is asked for by its id, name or kind. `check_choice` refuses others.
@@ -611,6 +669,10 @@ impl Office {
         let word = |agent: &crate::record::Agent| match agent.status {
             Status::Running => "running",
             Status::Blocked => "blocked",
+            Status::Ready if agent.waits_for_helper() => match agent.helper_needs_you() {
+                true => "blocked",
+                false => "running",
+            },
             Status::Paused | Status::Ready => "queued",
             Status::Done => "done",
             Status::Failed => "failed",
@@ -691,7 +753,19 @@ fn says(agent: &crate::record::Agent) -> String {
         },
         Status::Done => agent.summary.clone(),
         Status::Paused => "Paused".into(),
-        Status::Failed => agent.log.last().map(|l| l.text.clone()).unwrap_or_default(),
+        Status::Failed => {
+            let why = agent.log.iter().rfind(|l| l.level == Level::Error);
+            why.map(|l| l.text.clone()).unwrap_or_default()
+        }
+        Status::Ready if agent.waits_for_helper() => {
+            let helper = agent.helper.as_ref().unwrap();
+            let how = match agent.helper_needs_you() {
+                _ if helper.away => "does not answer",
+                true => "needs you",
+                false => "works",
+            };
+            format!("Its helper on {} {how}", helper.server)
+        }
         _ => "Ready for your next message".into(),
     }
 }

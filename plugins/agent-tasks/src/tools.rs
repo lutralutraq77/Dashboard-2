@@ -24,7 +24,14 @@ pub struct Call {
 }
 
 /// The settings that tell Claude's program how to start the small process.
-pub fn config(program: &str, socket: &str, agent: &str, token: &str) -> Value {
+/// `helper` is the server of its helper, if it has one.
+pub fn config(
+    program: &str,
+    socket: &str,
+    agent: &str,
+    token: &str,
+    helper: Option<&str>,
+) -> Value {
     json!({ "mcpServers": { "dashboard": {
         "command": program,
         "args": ["mcp"],
@@ -32,17 +39,18 @@ pub fn config(program: &str, socket: &str, agent: &str, token: &str) -> Value {
             "MAINLIB_AGENTS_SOCKET": socket,
             "MAINLIB_AGENT": agent,
             "MAINLIB_AGENT_TOKEN": token,
+            "MAINLIB_AGENT_HELPER": helper.unwrap_or_default(),
         },
     }}})
 }
 
-fn list() -> Value {
+fn list(helper: &str) -> Value {
     let text = |about: &str| json!({ "type": "string", "description": about });
     let tool = |name: &str, about: &str, fields: Value, needed: &[&str]| {
         json!({ "name": name, "description": about, "inputSchema": {
             "type": "object", "properties": fields, "required": needed } })
     };
-    json!([
+    let mut all = vec![
         tool(
             "plan",
             "Set or change your plan. The answer lists the steps with their ids. Steps that are \
@@ -87,12 +95,30 @@ fn list() -> Value {
             json!({ "tool_name": text("The tool"), "input": { "type": "object" } }),
             &["tool_name", "input"],
         ),
-    ])
+    ];
+    if !helper.is_empty() {
+        all.push(tool(
+            "ask_helper",
+            &format!(
+                "Give work to your helper, an agent on the server {helper}. It works there, in a \
+                 folder of its own, and sees nothing of your files, your plan or this chat, so say \
+                 all that it needs to know. It remembers what you asked before. This returns at \
+                 once; the answer comes as a message. It does one thing at a time."
+            ),
+            json!({
+                "text": text("What it should do and what you want to hear back"),
+                "step": text("The step of your plan that this is for, if any, such as s2"),
+            }),
+            &["text"],
+        ));
+    }
+    all.into()
 }
 
 /// Answers one message of the protocol. None if it wants no answer.
 fn answer(
     message: &Value,
+    helper: &str,
     pass_on: &dyn Fn(&str, Value) -> Result<String, String>,
 ) -> Option<Value> {
     let id = message.get("id")?;
@@ -104,7 +130,7 @@ fn answer(
             "serverInfo": { "name": "dashboard", "version": env!("CARGO_PKG_VERSION") },
         }),
         Some("ping") => json!({}),
-        Some("tools/list") => json!({ "tools": list() }),
+        Some("tools/list") => json!({ "tools": list(helper) }),
         Some("tools/call") => {
             let name = params["name"].as_str().unwrap_or_default();
             let (text, failed) = match pass_on(name, params["arguments"].clone()) {
@@ -175,15 +201,16 @@ fn send(socket: &str, call: &Call) -> Result<String, String> {
 /// Runs until Claude's program closes its side. Calls run beside each other, because one that
 /// waits for a person can take long.
 pub fn serve() {
+    let helper: Arc<str> = env::var("MAINLIB_AGENT_HELPER").unwrap_or_default().into();
     let out = Arc::new(std::sync::Mutex::new(io::stdout()));
     for line in io::stdin().lock().lines() {
         let Ok(line) = line else { return };
         let Ok(message) = serde_json::from_str::<Value>(&line) else {
             continue;
         };
-        let out = out.clone();
+        let (out, helper) = (out.clone(), helper.clone());
         thread::spawn(move || {
-            if let Some(answer) = answer(&message, &pass_on) {
+            if let Some(answer) = answer(&message, &helper, &pass_on) {
                 let mut out = out.lock().unwrap();
                 let _ = writeln!(out, "{answer}").and_then(|()| out.flush());
             }
@@ -196,9 +223,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_an_agent_with_a_helper_can_ask_one() {
+        let ask = json!({ "id": 1, "method": "tools/list" });
+        let last = |helper: &str| {
+            let tools = answer(&ask, helper, &|_, _| Err(String::new())).unwrap();
+            let tools = tools["result"]["tools"].as_array().unwrap().clone();
+            tools.last().unwrap().clone()
+        };
+        assert_eq!(last("")["name"], "approve");
+        assert_eq!(last("nas")["name"], "ask_helper");
+        assert!(
+            last("nas")["description"]
+                .to_string()
+                .contains("the server nas.")
+        );
+    }
+
+    #[test]
     fn the_protocol_is_answered() {
         let ask = |message: Value| {
-            answer(&message, &|tool, input| match tool {
+            answer(&message, "", &|tool, input| match tool {
                 "plan" => Ok(format!("got {}", input["steps"])),
                 _ => Err("no".into()),
             })

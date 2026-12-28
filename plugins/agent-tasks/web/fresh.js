@@ -2,7 +2,9 @@
 // typed in the box below, and the model is chosen there too.
 
 import { h } from "/dom.js";
-import { worksOn } from "./move.js";
+import { bothWith, farOf } from "./both.js";
+import { farFields, farForm, farRequest, lookFar, typedFar } from "./helper.js";
+import { choicesOf, worksOn } from "./move.js";
 import { optionsOf } from "./pick.js";
 import { pageId } from "./servers.js";
 import { button } from "./side.js";
@@ -31,7 +33,7 @@ export function fresh() {
     h(
       "div",
       { class: "fields", "data-key": "fields" },
-      sides.length > 1 && worksOn(sides, form.server, "server"),
+      sides.length > 1 && worksOn(choicesOf(sides), form.far ? bothWith(form.far.to) : form.server, "server"),
       h(
         "div",
         { class: "field" },
@@ -42,11 +44,12 @@ export function fresh() {
       ),
       about?.branch && !many && h("label", { class: "check", "data-key": "copy" }, h("input", { type: "checkbox", id: "own-copy" }), "Work in its own copy, on its own branch"),
       about?.rules.length > 0 && rules(about),
+      form.far && farFields(form),
       h(
         "div",
         { class: "row ways", "data-key": "ways" },
         !many && h("div", { class: "field", "data-key": "role" }, h("label", { for: "role" }, "Role"), h("select", { id: "role" }, roleOptions())),
-        h("div", { class: "field", "data-key": "count" }, h("span", { id: "ways-label", class: "muted" }, "Ways to try it"), h("div", { class: "row", role: "group", "aria-labelledby": "ways-label" }, Array.from({ length: here().ways }, (_, i) => button(String(i + 1), "ways", { "data-n": i + 1, "aria-pressed": String(form.ways === i + 1) })))),
+        !form.far && h("div", { class: "field", "data-key": "count" }, h("span", { id: "ways-label", class: "muted" }, "Ways to try it"), h("div", { class: "row", role: "group", "aria-labelledby": "ways-label" }, Array.from({ length: here().ways }, (_, i) => button(String(i + 1), "ways", { "data-n": i + 1, "aria-pressed": String(form.ways === i + 1) })))),
         here() === home && h("button", { type: "button", class: "quiet small end", "data-do": "roles" }, "Edit roles"),
       ),
       many && tries(form),
@@ -81,9 +84,18 @@ function tries(form) {
   return h("div", { "data-key": "tries" }, form.tries.slice(0, form.ways).map(row), h("p", { class: noGit ? "small bad" : "small muted" }, "Each try is its own agent on its own branch, from the same starting point. This needs a project that uses Git. You compare them and keep one."));
 }
 
-/** Another server for the new agent. It has other folders, models and roles. */
-export function workOn(server) {
+/** Another server for the new agent, or both. It has other folders, models and roles. */
+export function workOn(choice) {
   const form = state.fresh;
+  const far = farOf(choice);
+  const server = far ? home.id : choice;
+  if (form.far?.to !== (far || undefined)) {
+    form.far = far ? farForm(far) : null;
+    // Tries are for one server
+    if (far) Object.assign(form, { ways: 1, tries: [] });
+    draw();
+    lookFar();
+  }
   if (form.server === server) return;
   Object.assign(form, { server, about: null, problem: "", with: null, role: "", ways: 1, tries: [] });
   draw();
@@ -147,6 +159,7 @@ function usual() {
 /** Typing in the form. Called for every input in it. */
 export function typed(input) {
   const form = state.fresh;
+  if (input.id === "far-folder" || input.id === "far-model") return typedFar(input);
   const [, at, what] = /^try-(\d)-(\w+)$/.exec(input.id) ?? [];
   if (at) {
     const one = form.tries[at];
@@ -188,6 +201,8 @@ export function fill() {
     const input = document.getElementById(id);
     if (input && input !== document.activeElement && input.value !== state.fresh[id]) input.value = state.fresh[id];
   }
+  const far = document.getElementById("far-folder");
+  if (far && far !== document.activeElement && far.value !== state.fresh.far.folder) far.value = state.fresh.far.folder;
   const pick = (id, value) => {
     const select = document.getElementById(id);
     if (select && select.value !== value) select.value = value;
@@ -195,6 +210,7 @@ export function fill() {
   // A role may have been removed in the meantime
   for (const one of [state.fresh, ...state.fresh.tries]) if (!roleOf(one.role)) one.role = "";
   pick("role", state.fresh.role);
+  pick("far-model", state.fresh.far?.model);
   state.fresh.tries.forEach((one, i) => ["role", "model", "effort"].forEach((what) => pick(`try-${i}-${what}`, one[what])));
 }
 
@@ -209,9 +225,11 @@ export async function begin(text) {
     draw();
     return null;
   }
+  const help = form.far ? farRequest(form) : undefined;
+  if (help === null) return null;
   const how = form.ways > 1 ? { own_copy: true, tries: form.tries.slice(0, form.ways) } : { own_copy: Boolean(form.about?.branch) && form.own_copy, role: form.role, ...form.with };
-  const answer = await tell({ do: "start", text, folder: form.folder.trim(), limit, minutes, ...how }, server);
+  const answer = await tell({ do: "start", text, folder: form.folder.trim(), limit, minutes, help, ...how }, server);
   if (!answer) return null;
-  Object.assign(form, { limit: "", minutes: "", role: "", ways: 1, tries: [] });
+  Object.assign(form, { limit: "", minutes: "", role: "", ways: 1, tries: [], far: null });
   return answer.ids.map((id) => pageId(server, id));
 }

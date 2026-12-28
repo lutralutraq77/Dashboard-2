@@ -15,7 +15,14 @@ const STATES = {
 };
 
 /** Another server may have a newer version, with a state that is not known here. */
-const stateOf = ({ status }) => (Object.hasOwn(STATES, status) ? STATES[status] : ["queued", status, status]);
+function stateOf(agent) {
+  const { status, helper } = agent;
+  // It has nothing to do itself, but its helper on another server has
+  if (helper?.job && status === "ready" && helper.away) return ["queued", `Waits for ${helper.server}`, `Waits until ${helper.server} answers`];
+  if (helper?.job && status === "ready" && helper.seen?.status === "paused") return ["blocked", "Helper is paused", `Its helper on ${helper.server} is paused`];
+  if (helper?.job && status === "ready") return helper.seen?.asks ? ["blocked", "Helper needs you", `Its helper on ${helper.server} needs you`] : ["running", "Helper works", `Its helper works on ${helper.server}`];
+  return Object.hasOwn(STATES, status) ? STATES[status] : ["queued", status, status];
+}
 export const markOf = (agent) => stateOf(agent)[0];
 export const wordOf = (agent) => stateOf(agent)[1];
 
@@ -30,7 +37,7 @@ export const doneSteps = (agent) => agent.steps.filter((step) => step.status ===
 /** The step an agent is on: the one that runs, or else the next one. */
 export function currentStep(agent) {
   if (agent.status === "done") return null;
-  return agent.steps.find((step) => step.status === "running") ?? waitingSteps(agent)[0] ?? null;
+  return agent.steps.find((step) => step.status === "running") ?? waitingSteps(agent).find((step) => step.id === agent.helper?.job?.step) ?? waitingSteps(agent)[0] ?? null;
 }
 
 /** Finished steps out of all steps in its own plan. Null without a plan. */
@@ -164,6 +171,9 @@ export function triesOf(agents, agent) {
   return agents.filter((one) => one.attempt?.group === group).sort((a, b) => a.attempt.letter.localeCompare(b.attempt.letter));
 }
 
+/** What an agent has cost, with its helpers on other servers. An older program does not count those. */
+export const spentBy = (agent) => agent.spent ?? agent.cost;
+
 /** What the tries cost together, with the ones that were removed. */
 export const costOf = (tries) => tries.reduce((sum, one) => sum + one.cost, tries[0]?.attempt.gone ?? 0);
 
@@ -176,7 +186,7 @@ export function keepSays(tries, kept) {
 
 /** An agent's branch can be merged when its work has ended and something was committed. */
 export const isFinished = (agent) => isResting(agent) && agent.status !== "paused";
-export const canMerge = (agent) => isFinished(agent) && agent.branch?.commits > 0;
+export const canMerge = (agent) => isFinished(agent) && !agent.helper?.job && agent.branch?.commits > 0;
 
 /** A name that is not in the list yet: "New role", then "New role 2". */
 export function freeName(list, name) {

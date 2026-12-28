@@ -43,6 +43,12 @@ pub struct Message {
     /// Sent by itself, by one of the person's buttons.
     #[serde(default)]
     pub auto: bool,
+    /// The server of the agent that sent it, if no person did.
+    #[serde(default)]
+    pub by: String,
+    /// It was only written into the chat, and never sent.
+    #[serde(default)]
+    pub note: bool,
 }
 
 /// What the list of past chats needs to know about one.
@@ -201,6 +207,10 @@ impl Files {
 
     pub fn arriving(&self) -> PathBuf {
         self.state.join("arriving")
+    }
+
+    pub fn farewells(&self) -> PathBuf {
+        self.state.join("farewells.json")
     }
 
     pub fn answered(&self) -> PathBuf {
@@ -439,6 +449,8 @@ pub mod tests {
             with: None,
             took: 0,
             auto: false,
+            by: String::new(),
+            note: false,
         };
         for (id, session, changed) in [("c1", "s1", 5), ("c2", "s1", 9), ("c3", "s3", 7)] {
             files.save_chat(&chat(id, session, changed)).unwrap();

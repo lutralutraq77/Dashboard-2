@@ -178,3 +178,34 @@ test("a state that only a newer version knows does not break the page", () => {
   assert.deepEqual([words.markOf(odd), words.wordOf(odd), words.headline(odd, 0), words.placeOf(odd)], ["queued", "dreaming", "dreaming", "dreaming"]);
   assert.equal(words.markOf(agent({ status: "constructor" })), "queued");
 });
+
+test("an agent whose helper works waits for it", () => {
+  const steps = [{ id: "s1", status: "done", title: "Look" }, { id: "s2", status: "queued", title: "Here" }, { id: "s3", status: "queued", title: "There" }];
+  const seen = (more) => ({ status: "running", doing: "", asks: false, ...more });
+  const agent = (helper, more) => ({ status: "ready", asks: [], steps, branch: { commits: 1 }, live: false, helper: { server: "nas", away: false, seen: seen(), job: { step: "s3" }, ...helper }, ...more });
+  assert.equal(words.wordOf(agent()), "Helper works");
+  assert.equal(words.markOf(agent()), "running");
+  assert.equal(words.currentStep(agent()).id, "s3");
+  assert.equal(words.wordOf(agent({ seen: seen({ asks: true }) })), "Helper needs you");
+  assert.equal(words.markOf(agent({ seen: seen({ asks: true }) })), "blocked");
+  assert.equal(words.wordOf(agent({ seen: seen({ status: "paused" }) })), "Helper is paused");
+  assert.equal(words.markOf(agent({ seen: seen({ status: "paused" }) })), "blocked");
+  assert.equal(words.wordOf(agent({ away: true, seen: seen({ asks: true }) })), "Waits for nas");
+  // It may be at work itself, or have nothing more to wait for
+  assert.equal(words.wordOf(agent({}, { status: "paused" })), words.wordOf({ ...agent(), helper: null, status: "paused" }));
+  assert.equal(words.wordOf(agent({ job: null })), words.wordOf({ ...agent(), helper: null }));
+  assert.equal(words.currentStep(agent({ job: null })).id, "s2");
+  assert.equal(words.currentStep(agent({ job: { step: null } })).id, "s2");
+});
+
+test("the branch can be merged when the helper is done too", () => {
+  const steps = [{ id: "s1", status: "done", title: "Look" }];
+  const agent = { status: "done", asks: [], steps, branch: { commits: 1 }, live: false };
+  assert.equal(words.canMerge({ ...agent, helper: { job: null } }), true);
+  assert.equal(words.canMerge({ ...agent, helper: { job: { step: null } } }), false);
+});
+
+test("what an agent has spent counts its helper", () => {
+  assert.equal(words.spentBy({ cost: 1, spent: 1.5 }), 1.5);
+  assert.equal(words.spentBy({ cost: 1 }), 1);
+});

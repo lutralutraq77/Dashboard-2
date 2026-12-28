@@ -201,6 +201,9 @@ Run the line it prints on `mainlib`. It takes the place of an earlier key. Only 
   workflow. AI steps, approvals, schedules and alerts stay on the server where the workflow starts.
 - If `nas` does not answer, its steps wait until it is back. The rest goes on.
 - A tile of a plugin can show the other server too, with `server: nas`.
+- An agent can work on **both**: choose that beside "Works on". It leads on `mainlib` and gives the part on `nas` to a helper
+  there, which is an agent of its own. The plan shows where each step is done. Both share the spending limit. The
+  plugin needs the permission `link` on `mainlib` for this. Adding a newer version asks for it.
 
 [What such a key lets the other server do](SECURITY.md#a-linked-server)
 

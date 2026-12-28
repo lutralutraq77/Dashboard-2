@@ -10,7 +10,7 @@ use crate::{
 };
 
 /// A person who asks from the dashboard of the other server.
-fn linked(allow: bool) -> Caller {
+pub fn linked(allow: bool) -> Caller {
     let via = Via {
         server: "main".into(),
         allow,
@@ -22,7 +22,7 @@ fn linked(allow: bool) -> Caller {
 }
 
 /// Two servers. The second one has a copy of the project of the first, with a commit of its own.
-fn two() -> (Place, Place) {
+pub fn two() -> (Place, Place) {
     let (main, mut nas) = (Place::new(), Place::new());
     let copy = nas.project.with_file_name("copy");
     let (from, to) = (main.project.to_str().unwrap(), copy.to_str().unwrap());
@@ -443,6 +443,32 @@ fn what_arrives_is_not_trusted() {
             .starts_with(trees.to_str().unwrap())
     );
     assert_eq!(agent["branch"]["from"].as_str().unwrap().len(), 40);
+}
+
+#[test]
+fn an_agent_that_had_a_helper_takes_along_what_that_did() {
+    let (main, nas) = two();
+    let id = main.start("Hello", false);
+    main.is(&id, "done");
+    let landed = main.land_changed(&id, &nas, |pack| {
+        let agent = &mut pack["agent"];
+        agent["limit"] = 900.0.into();
+        agent["cost"] = 1.0.into();
+        agent["helped"] = 2.0.into();
+        let with = agent["with"].clone();
+        agent["queue"] = json!([{ "id": "m1", "text": "Found it", "with": with, "by": "main\n" }]);
+        agent["steps"] = json!([{ "id": "s1", "title": "One", "goal": "", "status": "done",
+            "by": "agent", "progress": null, "about": "", "note": "", "files": [],
+            "start": null, "end": null, "on": "main\n" }]);
+    });
+    let agent = nas.agent(landed["id"].as_str().unwrap());
+    // What both spent counts, and the usual limit comes on top of that
+    assert_eq!(
+        (&agent["spent"], &agent["limit"]),
+        (&json!(3.0), &json!(8.0))
+    );
+    assert_eq!(agent["queue"][0]["by"], "main");
+    assert_eq!(agent["steps"][0]["on"], "main");
 }
 
 #[test]
