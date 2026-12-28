@@ -195,7 +195,11 @@ Run the line it prints on `mainlib`. It takes the place of an earlier key. Only 
 - When you run a workflow on `nas` from `mainlib`, each step that changes `nas` waits until you press **Allow once**. An approval
   card in the workflow does not replace that.
 - Without `--allow-once` you can still see, edit and start them, but what they ask can only be allowed on `nas` itself. A schedule
-  or alert with a step that changes `nas` can always only be turned on there.
+  or alert of a workflow on `nas` that changes something can always only be turned on there.
+- One workflow can work on both. Choose the server for a step under "Runs on", or write `server: nas` on its card. The
+  results pass between the two. Such a step also asks "Allow once" when it changes `nas`, whoever or whatever started the
+  workflow. AI steps, approvals, schedules and alerts stay on the server where the workflow starts.
+- If `nas` does not answer, its steps wait until it is back. The rest goes on.
 - A tile of a plugin can show the other server too, with `server: nas`.
 
 [What such a key lets the other server do](SECURITY.md#a-linked-server)

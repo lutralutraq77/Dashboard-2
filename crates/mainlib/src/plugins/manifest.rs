@@ -11,6 +11,7 @@ use crate::config::from_yaml;
 pub enum Permission {
     Tiles,
     Notify,
+    Link,
 }
 
 impl Permission {
@@ -18,6 +19,7 @@ impl Permission {
         match self {
             Self::Tiles => "fill its own tiles on your dashboards",
             Self::Notify => "show you short notes",
+            Self::Link => "work with the same plugin on your linked servers, also by itself",
         }
     }
 
@@ -25,6 +27,7 @@ impl Permission {
         match self {
             Self::Tiles => "tiles",
             Self::Notify => "notify",
+            Self::Link => "link",
         }
     }
 }

@@ -34,6 +34,7 @@ fn ask(socket: &Path, name: &str, request: &Value) -> io::Result<Value> {
             via: None,
         },
         request: request.clone(),
+        link: None,
     };
     let mut line = serde_json::to_vec(&message)?;
     line.push(b'\n');

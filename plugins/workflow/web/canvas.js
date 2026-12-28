@@ -4,7 +4,7 @@
 import { h, toast } from "/dom.js";
 import { icon, svg, typeIcon } from "./icons.js";
 import { openMenu } from "./menu.js";
-import { addCard, addCopies, after, before, bounds, connect, disconnect, find, freeSpot, inside, isArea, lines, pathOf, removeCards, route, snap, viewOf } from "./model.js";
+import { addCard, addCopies, after, before, bounds, connect, disconnect, find, freeSpot, inside, isArea, lines, pathOf, placeOn, removeCards, route, snap, viewOf } from "./model.js";
 import { app, change, select, selectLine, titleOf } from "./state.js";
 
 const [SMALLEST, LARGEST] = [0.15, 2];
@@ -72,7 +72,7 @@ function drawCard(card) {
     h("div", { class: "head" }, h("span", { class: "mark" }, typeIcon(type)), h("div", {}, h("small", {}, type.label), h("strong", {}, titleOf(card)), card.description ? h("p", {}, card.description) : null)),
     ins || outs ? h("div", { class: "part" }, ins, outs) : null,
     controls,
-    step ? h("div", { class: "foot-line" }, h("span", {}, card.direction || "Internal"), h("span", {}, card.runs_on || card.model || "")) : null,
+    step ? h("div", { class: "foot-line" }, h("span", {}, card.direction || "Internal"), h("span", {}, placeOn(card) || card.model || "")) : null,
     obstacle && !app.run ? h("p", { class: "obstacle" }, withoutName(obstacle.problem)) : null,
     badge(card),
     card.who ? h("span", { class: "who" }, card.who) : null,

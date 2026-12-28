@@ -11,6 +11,7 @@ mod keys;
 pub mod live;
 mod logs;
 mod plugins;
+mod program_links;
 pub mod scripts;
 mod servers;
 mod shares;
@@ -624,6 +625,7 @@ pub async fn keep_time(app: Arc<App>) {
     tokio::spawn(states::keep(app.clone()));
     tokio::spawn(alerts::keep(app.clone()));
     tokio::spawn(live::load(app.clone()));
+    tokio::spawn(program_links::keep(app.clone()));
     let saver = app.clone();
     tokio::spawn(async move {
         let mut saved_to = minute(now());

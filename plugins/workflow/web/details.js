@@ -3,10 +3,10 @@
 import { ask, h, toast } from "/dom.js";
 import { duplicate, group, remove, showCard, stateName } from "./canvas.js";
 import { icon, typeIcon } from "./icons.js";
-import { after, before, connect, disconnect, find, inputs, isArea, lines, put, sentence, when } from "./model.js";
+import { after, before, connect, disconnect, find, inputs, isArea, lines, placeOn, put, sentence, serversOf, when } from "./model.js";
 import { app, change, isGoing, moveTo, select, sideOf, titleOf, turn } from "./state.js";
 import { button, tabs } from "./parts.js";
-import { isUp } from "./servers.js";
+import { HERE, isUp } from "./servers.js";
 
 const TABS = [["summary", "Summary"], ["content", "Content"], ["assets", "Assets"]];
 let tab = "summary";
@@ -124,8 +124,27 @@ function runPart(card) {
   );
 }
 
+/** Which server does it, if there is a choice, and what it runs on there. */
+function runsOn(card, text) {
+  const target = text("runs_on", { placeholder: "Container, service…", title: "A container, service or dataset", "aria-label": "Container, service or dataset" });
+  // Only the server that this page comes from has its links here
+  const others = app.file.server === HERE ? [...app.sides.values()].filter(({ id }) => id !== HERE).map(({ id }) => id) : [];
+  if (!others.length && !card.server) return field("Runs on", target);
+  const names = [...new Set([...others, card.server].filter(Boolean))];
+  const pick = h("select", { class: "input", "data-key": "server", "aria-label": "Server", onchange: () => change((flow) => put(find(flow, card.id), "server", pick.value)) }, h("option", { value: "" }, sideOf(app.file).name), names.map((name) => h("option", { value: name }, app.sides.get(name)?.down ? `${name} (offline)` : name)));
+  pick.value = card.server ?? "";
+  return h("fieldset", { class: "field" }, h("legend", {}, "Runs on"), h("div", { class: "two" }, pick, target));
+}
+
+/** What a card lacks on the server that does it. */
+function missingOf(card) {
+  if (!card.server) return typeOf(card).missing;
+  return app.sides.get(card.server)?.types.get(card.type)?.missing;
+}
+
 function cardPane(card) {
   const type = typeOf(card);
+  const missing = missingOf(card);
   const text = (name, more) => textBox(card[name], (flow, value) => put(find(flow, card.id), name, value), { key: `${card.id}.${name}`, ...more });
   if (isArea(card)) {
     const note = card.type === "note";
@@ -138,7 +157,7 @@ function cardPane(card) {
   const set = (name) => (value) => change((flow) => put(find(flow, card.id), name, value));
   return [
     heading(card),
-    type.missing ? h("p", { class: "warning" }, `This cannot run here: ${type.missing}.`) : null,
+    missing ? h("p", { class: "warning" }, `This cannot run ${card.server ? `on ${card.server}` : "here"}: ${missing}.`) : null,
     card.edited_by ? h("p", { class: "muted" }, `Edited by ${card.edited_by}, an agent.`) : null,
     runPart(card),
     field("Name", textBox(card.name, (flow, value) => (find(flow, card.id).name = value), { key: `${card.id}.name` })),
@@ -147,7 +166,7 @@ function cardPane(card) {
     step
       ? [
           type.kind === "ai" ? field("Model (empty means the usual one)", text("model")) : null,
-          type.kind === "system" ? field("Runs on", text("runs_on", { placeholder: "A container, service or dataset" })) : null,
+          type.kind === "system" ? runsOn(card, text) : null,
           h("div", { class: "two" }, field("Who does it", choice(known, card.who, set("who"), "Nobody yet")), field("Direction", choice(app.directions, card.direction || "Internal", set("direction")))),
           controlField(card),
           extra.map((setting) => settingField(card, setting)),
@@ -183,6 +202,15 @@ function startsOn() {
   return h("label", { class: "field" }, h("span", { class: "muted" }, "Starts on"), pick);
 }
 
+/** Only for a workflow with steps on more than one server. */
+function whereItRuns() {
+  const others = serversOf(app.flow);
+  if (!others.length) return null;
+  const away = others.filter((name) => app.sides.get(name)?.down);
+  const words = `Its steps run on ${[sideOf(app.file).name, ...others].join(" and ")}.`;
+  return h("p", { class: "muted" }, away.length ? `${words} ${away.join(" and ")} is offline, so its steps wait.` : words);
+}
+
 function startsItself() {
   const starts = app.flow.cards.filter((card) => ["sched", "alert"].includes(card.type));
   if (!starts.length || !app.file.id) return null;
@@ -208,6 +236,7 @@ function summaryPane() {
     textBox(flow.description, (flow, value) => (flow.description = value), { key: "description", rows: 3, "aria-label": "Description", placeholder: "What is this workflow for?" }),
     flow.cards.some((card) => !isArea(card)) ? [h("dl", { class: "figures" }, figures.map(([name, n]) => h("div", {}, h("dt", {}, name), h("dd", {}, String(n))))), h("p", { class: "muted" }, sentence(flow, app.types))] : h("p", { class: "muted" }, "The canvas is empty."),
     startsOn(),
+    whereItRuns(),
     startsItself(),
   ];
 }
@@ -233,7 +262,7 @@ function assetsPane() {
     const row = ([value, ids]) => h("li", {}, h("button", { class: "link", onclick: () => (select(ids), showCard(ids[0])) }, icon(name), h("span", {}, value)), h("span", { class: "muted" }, ids.length === 1 ? "1 card" : `${ids.length} cards`));
     return h("section", { class: "part-of" }, h("h3", {}, title), h("ul", { class: "rows" }, [...found].map(row)));
   };
-  const parts = [part("Models", "brain", (card) => card.model), part("Runs on", "gear", (card) => card.runs_on), part("People", "user", (card) => card.who), part("Data", "db", (card) => typeOf(card).kind === "data" && titleOf(card))].filter(Boolean);
+  const parts = [part("Models", "brain", (card) => card.model), part("Runs on", "gear", placeOn), part("People", "user", (card) => card.who), part("Data", "db", (card) => typeOf(card).kind === "data" && titleOf(card))].filter(Boolean);
   return parts.length ? parts : h("p", { class: "muted" }, "Nothing used yet.");
 }
 

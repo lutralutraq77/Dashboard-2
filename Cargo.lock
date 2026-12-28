@@ -756,6 +756,7 @@ dependencies = [
  "mainlib",
  "nix",
  "plugin-kit",
+ "rules",
  "rusqlite",
  "serde",
  "serde_json",

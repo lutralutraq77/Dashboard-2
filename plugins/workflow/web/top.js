@@ -4,7 +4,7 @@ import { ask, askText, h, openDialog } from "/dom.js";
 import { group, showCard } from "./canvas.js";
 import { icon, typeIcon } from "./icons.js";
 import { menuBelow } from "./menu.js";
-import { isOver, waitsFor } from "./model.js";
+import { isOver, serversOf, waitsFor } from "./model.js";
 import { button } from "./parts.js";
 import { isSame } from "./servers.js";
 import { app, create, isLinked, open, redo, removeFile, runDo, save, select, titleOf, undo } from "./state.js";
@@ -117,11 +117,11 @@ function menu(event) {
 export function drawTop(side, toggleSide) {
   const list = [...app.files];
   if (app.file && !app.file.id) list.push({ id: null, server: app.file.server, name: app.flow?.name ?? "New", run: null });
-  const tab = ({ id, server, name, run }) => {
+  const tab = ({ id, server, name, run, servers }) => {
     const here = isSame({ id, server }, app.file);
     const words = here && app.flow ? app.flow.name : name;
     const state = run === "needs_you" ? h("span", { class: "dot needs", title: "Needs you" }) : run ? h("span", { class: "dot", title: "Running" }) : null;
-    return h("button", { "aria-current": here ? "true" : null, onclick: () => here || open(id, { server }) }, isLinked() ? h("span", { class: "on-server" }, (app.sides.get(server)?.name ?? server)) : null, words, state);
+    return h("button", { "aria-current": here ? "true" : null, onclick: () => here || open(id, { server }) }, isLinked() ? h("span", { class: "on-server" }, [app.sides.get(server)?.name ?? server, ...(here && app.flow ? serversOf(app.flow) : (servers ?? []))].join(" + ")) : null, words, state);
   };
   const focused = [...files.children].indexOf(document.activeElement);
   files.replaceChildren(...list.map(tab), button("", "plus", makeNew, "quiet", "New workflow"));

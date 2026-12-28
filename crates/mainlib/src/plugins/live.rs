@@ -177,6 +177,17 @@ impl Plugins {
         good.1.on.then_some(good)
     }
 
+    /// Every plugin that is on, with each person it is for.
+    pub fn everyone(&self) -> Vec<(String, String)> {
+        let all = self.all.read().unwrap();
+        let on = all.iter().filter_map(|(id, plugin)| {
+            let good = plugin.good.as_deref()?;
+            good.1.on.then_some((id, &good.1.people))
+        });
+        on.flat_map(|(id, people)| people.iter().map(|user| (id.clone(), user.clone())))
+            .collect()
+    }
+
     /// What the page needs to know. Plugins that are for other people are listed without their
     /// tiles, so that a tile can say why it is empty.
     pub fn list_for(&self, user: &str) -> Value {

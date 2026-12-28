@@ -4,6 +4,7 @@
 //! keeps its connection open and gets one line for each event.
 
 mod events;
+pub mod link;
 
 use std::{
     io::{self, BufRead, BufReader, Read, Write},
@@ -24,6 +25,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 pub use events::{Event, Events};
+pub use link::{Following, Link, Server};
 
 /// Longest request, in bytes.
 pub const LONGEST_REQUEST: u64 = 1024 * 1024;
@@ -37,6 +39,8 @@ const STILL_HERE: Duration = Duration::from_secs(15);
 pub enum Kind {
     Person,
     Agent,
+    /// The same plugin on the server in `via`, by itself. Its name is the id of the plugin.
+    Plugin,
 }
 
 /// Who pressed the button or sent the command.
@@ -82,6 +86,11 @@ impl Caller {
     pub fn is_person(&self) -> bool {
         self.by.kind == Kind::Person
     }
+
+    /// Whether this plugin asks itself, from another server.
+    pub fn is_program(&self) -> bool {
+        self.by.kind == Kind::Plugin
+    }
 }
 
 /// One line from the dashboard.
@@ -89,7 +98,12 @@ impl Caller {
 pub struct Message {
     #[serde(flatten)]
     pub caller: Caller,
+    #[serde(default)]
     pub request: Value,
+    /// Instead of a request: from now on this connection is for the `Link` of the program. A
+    /// page cannot send this, because all of its words are in `request`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<Vec<Server>>,
 }
 
 /// Why something was not done, and what to try next.
@@ -100,6 +114,9 @@ pub struct Refusal {
     pub field: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hint: Option<String>,
+    /// One word for programs, such as `server_offline`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
 }
 
 impl Refusal {
@@ -117,6 +134,11 @@ impl Refusal {
 
     pub fn hint(mut self, hint: impl Into<String>) -> Self {
         self.hint = Some(hint.into());
+        self
+    }
+
+    pub fn code(mut self, code: &str) -> Self {
+        self.code = Some(code.to_string());
         self
     }
 }
@@ -138,12 +160,24 @@ pub trait Program: Send + Sync + 'static {
     fn is_open_to_other_servers(&self) -> bool {
         false
     }
+
+    /// Whether this program answers itself on another server, see `Caller::is_program`. It never
+    /// speaks for the person, so nothing may count as allowed because of it.
+    fn is_open_to_programs(&self) -> bool {
+        false
+    }
+
+    /// Where the dashboard says how to reach this plugin on linked servers, if it uses that.
+    fn link(&self) -> Option<&Link> {
+        None
+    }
 }
 
 /// Refuses who comes from another server, unless the program is made for that. An agent of
 /// another server never gets in.
 fn let_in(caller: &Caller, program: &impl Program) -> Result<(), Refusal> {
-    if caller.via.is_none() {
+    let is_itself = caller.is_program() && program.is_open_to_programs();
+    if caller.via.is_none() || is_itself {
         Ok(())
     } else if !program.is_open_to_other_servers() {
         Err(
@@ -190,10 +224,20 @@ fn talk(stream: &UnixStream, program: &impl Program) -> io::Result<()> {
     stream.set_read_timeout(Some(TIMEOUT))?;
     stream.set_write_timeout(Some(TIMEOUT))?;
     let mut line = String::new();
-    BufReader::new(stream.take(LONGEST_REQUEST)).read_line(&mut line)?;
+    // The news of a link may come right behind the first line, so the same reader goes on
+    let mut reader = BufReader::new(stream);
+    (&mut reader).take(LONGEST_REQUEST).read_line(&mut line)?;
     let message = serde_json::from_str::<Message>(&line)
         .map_err(|_| Refusal::new("The request could not be read."))
         .and_then(|message| let_in(&message.caller, program).map(|()| message));
+    if let Ok(message) = &message
+        && let Some(servers) = &message.link
+    {
+        return match program.link().filter(|_| message.caller.via.is_none()) {
+            Some(link) => link.attend(reader, servers.clone()),
+            None => Ok(()),
+        };
+    }
     if let (Ok(message), Some(events)) = (&message, program.events())
         && let Some(since) = message.request.pointer("/events/since")
     {
@@ -223,9 +267,7 @@ pub fn to_json(answer: Answer) -> Value {
 }
 
 fn write_line(mut stream: &UnixStream, value: &impl Serialize) -> io::Result<()> {
-    let mut line = serde_json::to_vec(value)?;
-    line.push(b'\n');
-    stream.write_all(&line)
+    stream.write_all(&link::to_line(value)?)
 }
 
 fn stream_events(mut stream: &UnixStream, events: &Events, since: u64) -> io::Result<()> {
@@ -369,6 +411,7 @@ mod tests {
             (false, "person", false),
             (true, "agent", false),
             (true, "person", true),
+            (true, "plugin", false),
         ] {
             let (path, _) = start_for(&format!("via-{others}-{kind}"), others);
             assert_eq!(ask(&path, &from(kind, json!({})))["ok"], good, "{kind}");
@@ -377,6 +420,59 @@ mod tests {
             let first: Value = serde_json::from_str(&first).unwrap();
             assert_eq!(first["type"] == "again", good, "{first}");
         }
+    }
+
+    #[test]
+    fn the_same_plugin_gets_in_only_where_the_program_says_so() {
+        struct Helps(Link);
+        impl Program for Helps {
+            fn answer(&self, caller: &Caller, _: Value) -> Answer {
+                Ok(json!({ "program": caller.is_program(), "person": caller.is_person() }))
+            }
+            fn is_open_to_programs(&self) -> bool {
+                true
+            }
+            fn link(&self) -> Option<&Link> {
+                Some(&self.0)
+            }
+        }
+        let path = std::env::temp_dir().join(format!("plugin-kit-helps-{}", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let listener = UnixListener::bind(&path).unwrap();
+        let program = Arc::new(Helps(Link::default()));
+        let mine = program.clone();
+        thread::spawn(move || serve(&listener, mine));
+        let line = |kind: &str, link: Value, via: Value| {
+            json!({ "user": "alex", "by": { "kind": kind, "name": "x" }, "request": {},
+                "link": link, "via": via })
+            .to_string()
+        };
+        let main = json!({ "server": "main" });
+        let answer = ask(&path, &line("plugin", Value::Null, main.clone()));
+        assert_eq!(
+            answer,
+            json!({ "ok": true, "program": true, "person": false })
+        );
+        assert_eq!(
+            ask(&path, &line("person", Value::Null, main.clone()))["ok"],
+            false
+        );
+
+        // Only the dashboard of this server tells it about others
+        let nas = json!([{ "name": "nas", "up": true }]);
+        let mut said = String::new();
+        send(&path, &line("plugin", nas.clone(), main))
+            .read_to_string(&mut said)
+            .unwrap();
+        assert!(said.is_empty() && program.0.servers().is_empty());
+        let _open = send(&path, &line("person", nas, Value::Null));
+        for _ in 0..1000 {
+            if !program.0.servers().is_empty() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(program.0.servers()[0].name, "nas");
     }
 
     #[test]
@@ -390,5 +486,39 @@ mod tests {
         let event = next();
         assert_eq!(event["type"], "agent");
         assert_eq!(event["data"]["id"], "a");
+    }
+
+    #[derive(Default)]
+    struct Linked(Link);
+
+    impl Program for Linked {
+        fn answer(&self, _: &Caller, _: Value) -> Answer {
+            Ok(json!({}))
+        }
+        fn link(&self) -> Option<&Link> {
+            Some(&self.0)
+        }
+    }
+
+    #[test]
+    fn news_right_behind_the_first_line_of_a_link_is_heard() {
+        let (mut here, there) = UnixStream::pair().unwrap();
+        let program = Arc::new(Linked::default());
+        let mine = program.clone();
+        thread::spawn(move || talk(&there, &*mine));
+        let server = |up: bool| json!({ "name": "nas", "up": up });
+        let first = json!({ "user": "alex", "by": { "kind": "plugin", "name": "x" },
+            "request": {}, "link": [server(false)] });
+        let news = json!({ "servers": [server(true)] });
+        // Both at once, so that they are read at once
+        let lines = format!("{first}\n{news}\n");
+        here.write_all(lines.as_bytes()).unwrap();
+        for _ in 0..1000 {
+            if program.0.servers().first().is_some_and(|nas| nas.up) {
+                return;
+            }
+            thread::sleep(Duration::from_millis(2));
+        }
+        panic!("the news was lost: {:?}", program.0.servers());
     }
 }
