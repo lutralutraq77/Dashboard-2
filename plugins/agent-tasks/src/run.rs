@@ -25,7 +25,7 @@ use serde_json::{Value, json};
 
 use crate::{
     claude::{self, Run},
-    files::{Part, PartKind, new_id, new_session, now},
+    files::{Message, Part, PartKind, new_id, new_session, now},
     git,
     local::{self, Local},
     memory::{self, Fit},
@@ -34,7 +34,7 @@ use crate::{
         Agent, Ask, Choice, From, Level, Need, Queued, Status, StepStatus, Tokens,
         answers_in_words, line, questions, title_of,
     },
-    settings::{LOOK_EVERY, NOTE_EVERY, PATIENCE, STOPPING, TRY_FOR},
+    settings::{LEAST_MEMORY, LOOK_EVERY, NOTE_EVERY, PATIENCE, STOPPING, TRY_FOR},
     stream::{Heard, Problem, changes_files, edits_files, hear, in_words, wish},
     tools::{self, Call},
 };
@@ -101,8 +101,7 @@ impl Office {
             self.changed(&mut state);
             return Ok(None);
         }
-        // An answer belongs to the message that led to the question
-        state.agent.due |= !next.auto && !next.answer;
+        state.agent.due |= !next.auto && !next.same;
         let mut sent = message(From::Person, &next.text);
         sent.auto = next.auto;
         self.say(&state.agent, &sent);
@@ -138,11 +137,14 @@ impl Office {
         let mut prompt = agent.prompt(&next.text);
         let gone = agent.begun && self.files.conversation(&agent.session).is_none();
         if let Some(why) = starts_again(&agent, &fit, gone) {
-            agent.session = new_session();
+            let before = std::mem::replace(&mut agent.session, new_session());
             agent.session_cost = 0.0;
             agent.begun = false;
             agent.used = 0;
-            prompt = format!("{}\n\n{prompt}", self.so_far(&agent.chat, fit.retold()));
+            prompt = format!(
+                "{}\n\n{prompt}",
+                self.so_far(&agent.chat, &before, fit.retold())
+            );
             self.log(&mut agent, Level::Warn, why);
         }
         if !agent.begun {
@@ -203,35 +205,17 @@ impl Office {
         Err(memory::too_small(fit.size, via.map_or("", |m| &m.via)))
     }
 
-    /// The last part of a chat, for an agent that has to start without its memory. It is at
-    /// most about this many bytes.
-    fn so_far(&self, chat: &str, most: usize) -> String {
-        let mut words = Vec::new();
-        let mut size = 0;
-        for message in self.files.messages(chat).iter().rev().skip(1) {
-            let who = if message.from == From::Person {
-                "Person"
-            } else {
-                "You"
-            };
-            let text = text_of(message);
-            let left = most.saturating_sub(size);
-            // Of a message that does not fit, its end is worth the most
-            let start = text.len().saturating_sub(left);
-            let cut = (start..text.len()).find(|at| text.is_char_boundary(*at));
-            let cut = cut.unwrap_or(text.len());
-            if cut == text.len() {
-                break;
-            }
-            let more = if cut > 0 { "… " } else { "" };
-            size += text.len() - cut;
-            words.push(format!("{who}: {more}{}", &text[cut..]));
-        }
-        words.reverse();
-        format!(
-            "Your memory of this conversation is gone. This is how it went:\n\n{}",
-            words.join("\n\n")
-        )
+    /// The last part of a conversation, for an agent that has to start without its memory. A
+    /// conversation can hold several chats.
+    fn so_far(&self, chat: &str, session: &str, most: usize) -> String {
+        let mut chats = self.files.chats();
+        chats.retain(|c| c.session == session && c.id != chat);
+        chats.sort_by_key(|c| c.created);
+        let ids = chats.iter().map(|c| c.id.as_str()).chain([chat]);
+        let mut messages: Vec<_> = ids.flat_map(|id| self.files.messages(id)).collect();
+        // The newest is the one that is being sent
+        messages.pop();
+        retell(&messages, most)
     }
 
     fn follow(self: &Arc<Self>, desk: &Arc<Desk>, mut child: Child) -> Ending {
@@ -878,6 +862,7 @@ impl Office {
                 with,
                 answer: true,
                 auto: false,
+                same: true,
             };
             state.agent.queue.insert(0, next);
             if state.live.is_none() {
@@ -905,6 +890,35 @@ fn allow(input: &Value) -> Value {
 
 fn refuse(why: &str) -> Value {
     json!({ "behavior": "deny", "message": why })
+}
+
+/// The last part of what was said, in at most about this many bytes.
+fn retell(messages: &[Message], most: usize) -> String {
+    let mut words = Vec::new();
+    let mut left = most;
+    for message in messages.iter().rev() {
+        let text = text_of(message);
+        // Of a message that does not fit, its end is worth the most
+        let start = text.len().saturating_sub(left);
+        let cut = (start..text.len()).find(|at| text.is_char_boundary(*at));
+        // One that only used tools has no text
+        let Some(cut) = cut else { continue };
+        let who = match message.from {
+            From::Person => "Person",
+            From::Agent => "You",
+        };
+        let more = if cut > 0 { "… " } else { "" };
+        left -= text.len() - cut;
+        words.push(format!("{who}: {more}{}", &text[cut..]));
+        if cut > 0 || left == 0 {
+            break;
+        }
+    }
+    words.reverse();
+    format!(
+        "Your memory of this conversation is gone. This is how it went:\n\n{}",
+        words.join("\n\n")
+    )
 }
 
 /// Why an agent cannot go on with its conversation and gets a new one, if so. The new one
@@ -1064,6 +1078,11 @@ pub fn try_model(office: &Office, program: &Path, model: &Local) -> Result<(), S
         effort: "medium".into(),
         thinking: false,
     };
+    // Its server may not know the size before the model has worked once
+    let model = &Local {
+        memory: model.memory.or(Some(LEAST_MEMORY)),
+        ..model.clone()
+    };
     let word = new_id('w');
     let place = office.files.state.join("try");
     crate::files::write(&place.join("word.txt"), &word).map_err(|e| e.to_string())?;
@@ -1151,9 +1170,27 @@ mod tests {
     }
 
     #[test]
+    fn the_end_of_a_conversation_is_told_again() {
+        let person = message(From::Person, "Fix the café");
+        let you = message(From::Agent, "Done é");
+        let mut quiet = message(From::Agent, "");
+        quiet.parts.clear();
+        let all = [person, you, quiet];
+        let told = |most| retell(&all, most).split_once("\n\n").unwrap().1.to_string();
+        assert_eq!(told(1000), "Person: Fix the café\n\nYou: Done é");
+        assert_eq!(told(7 + 13), "Person: Fix the café\n\nYou: Done é");
+        assert_eq!(told(7 + 3), "Person: … fé\n\nYou: Done é");
+        // Half a letter is left out
+        assert_eq!(told(7 + 1), "You: Done é");
+        assert_eq!(told(7), "You: Done é");
+        assert_eq!(told(4), "You: … e é");
+        assert_eq!(told(0), "");
+    }
+
+    #[test]
     fn a_conversation_starts_again_only_if_it_has_to() {
         let mut agent = crate::record::tests::agent();
-        let (small, big) = (memory::fit(16_384), memory::fit(65_536));
+        let (small, big) = (memory::fit_to(16_384), memory::fit_to(65_536));
         assert_eq!(starts_again(&agent, &small, true), None);
         agent.begun = true;
         assert_eq!(starts_again(&agent, &big, false), None);

@@ -252,7 +252,7 @@ impl Office {
         let locals = local::read(&self.files.settings);
         let with_fit = locals.iter().flatten().map(|model| {
             let mut view = json!(model);
-            view["fit"] = json!(model.memory.map(memory::fit));
+            view["fit"] = json!(model.memory.map(memory::fit_to));
             view
         });
         let roles = lists::read::<Role>(&self.files.roles());
@@ -288,7 +288,7 @@ impl Office {
             let model = locals.iter().find(|m| m.name == name);
             let model =
                 model.ok_or_else(|| no("That local model is not in the list.").field("model"))?;
-            if let Some(size) = model.memory.filter(|m| memory::fit(*m).small) {
+            if let Some(size) = model.memory.filter(|m| memory::fit_to(*m).small) {
                 return Err(sentence(memory::too_small(size, &model.via)).field("model"));
             }
         } else if !MODELS.iter().any(|(id, _)| *id == with.model) {
@@ -366,6 +366,7 @@ impl Office {
             spent: agent.session_cost,
             used: agent.used,
             light: agent.light,
+            role: agent.role.clone(),
             created,
             changed: now(),
         };
@@ -421,6 +422,16 @@ impl Office {
     /// Sends a message. Someone who writes to a paused agent wants it to work again, so then
     /// it goes first.
     pub fn send(self: &Arc<Self>, id: &str, text: &str, with: Option<Choice>) -> Done {
+        self.send_message(id, text, with, false)
+    }
+
+    fn send_message(
+        self: &Arc<Self>,
+        id: &str,
+        text: &str,
+        with: Option<Choice>,
+        same: bool,
+    ) -> Done {
         if text.trim().is_empty() {
             return Err(no("The message is empty.").field("text"));
         }
@@ -435,6 +446,7 @@ impl Office {
             with,
             answer: false,
             auto: false,
+            same,
         };
         if matches!(state.agent.status, Status::Paused | Status::Failed) {
             state.agent.queue.insert(0, message);
@@ -484,7 +496,7 @@ impl Office {
         let text = last
             .map(text_of)
             .ok_or_else(|| no("There is no message to send again."))?;
-        self.send(id, &text, None)
+        self.send_message(id, &text, None, true)
     }
 
     pub fn set(&self, id: &str, change: impl FnOnce(&mut Agent) -> Result<(), String>) -> Done {
@@ -575,6 +587,7 @@ impl Office {
             task: chat.title.clone(),
             folder: chat.folder.clone(),
             status: Status::Done,
+            role: chat.role.clone(),
             ..blank(new_id('a'), chat.with.clone(), now())
         };
         take(&mut agent);
@@ -779,7 +792,7 @@ impl Office {
         if self.locals().iter().any(|m| m.name == model.name) {
             return Err(no("That model is in the list already.").field("name"));
         }
-        if let Some(size) = model.memory.filter(|m| memory::fit(*m).small) {
+        if let Some(size) = model.memory.filter(|m| memory::fit_to(*m).small) {
             return Err(sentence(memory::too_small(size, &model.via)).field("memory"));
         }
         local::is_there(&model).map_err(|e| sentence(e).field("url"))?;

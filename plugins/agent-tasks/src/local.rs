@@ -3,8 +3,10 @@
 
 use std::{
     fs,
+    io::ErrorKind,
     net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs},
     path::Path,
+    sync::{Mutex, MutexGuard},
     time::Duration,
 };
 
@@ -76,7 +78,8 @@ pub fn parse(text: &str) -> Result<Vec<Local>, String> {
 pub fn read(file: &Path) -> Result<Vec<Local>, String> {
     match fs::read_to_string(file) {
         Ok(text) => parse(&text),
-        Err(_) => Ok(Vec::new()),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(Vec::new()),
+        Err(error) => Err(format!("{}: {error}", file.display())),
     }
 }
 
@@ -180,7 +183,14 @@ pub fn address(model: &Local) -> Result<String, String> {
 }
 
 /// Adds a model at the end of the file. Everything a person wrote there stays.
+/// Held from reading a list until it is written, so that no change gets lost.
+pub fn turn() -> MutexGuard<'static, ()> {
+    static TURN: Mutex<()> = Mutex::new(());
+    TURN.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 pub fn add(file: &Path, model: &Local) -> Result<(), String> {
+    let _turn = turn();
     check(model)?;
     let mut want = read(file)?;
     if want.iter().any(|m| m.name == model.name) {
@@ -211,6 +221,23 @@ fn lines(model: &Local) -> String {
 
 /// Sets how much a model can remember.
 pub fn set_memory(file: &Path, name: &str, memory: u64) -> Result<(), String> {
+    let _turn = turn();
+    write_memory(file, name, memory)
+}
+
+/// The same for a size that the model's server gave, unless a person has set one meanwhile.
+pub fn learn(file: &Path, name: &str, memory: u64) -> Result<(), String> {
+    let _turn = turn();
+    match read(file)?
+        .iter()
+        .any(|m| m.name == name && m.memory.is_some())
+    {
+        true => Ok(()),
+        false => write_memory(file, name, memory),
+    }
+}
+
+fn write_memory(file: &Path, name: &str, memory: u64) -> Result<(), String> {
     let mut want = read(file)?;
     let at = place_of(&want, name)?;
     want[at].memory = Some(memory);
@@ -225,6 +252,7 @@ fn place_of(models: &[Local], name: &str) -> Result<usize, String> {
 }
 
 pub fn remove(file: &Path, name: &str) -> Result<(), String> {
+    let _turn = turn();
     let mut want = read(file)?;
     let at = place_of(&want, name)?;
     want.remove(at);
@@ -253,6 +281,23 @@ mod tests {
             think: true,
             memory: None,
         }
+    }
+
+    #[test]
+    fn a_size_that_a_person_typed_is_not_replaced_by_what_the_server_says() {
+        let file = files().settings;
+        add(&file, &model("a", "http://127.0.0.1:1")).unwrap();
+        let size = || read(&file).unwrap()[0].memory;
+        learn(&file, "a", 32_768).unwrap();
+        assert_eq!(size(), Some(32_768));
+        set_memory(&file, "a", 64_000).unwrap();
+        learn(&file, "a", 32_768).unwrap();
+        assert_eq!(size(), Some(64_000));
+        assert!(learn(&file, "gone", 32_768).is_err());
+        // A file that is there but cannot be read is not taken for none
+        fs::write(&file, b"version: 1 # \xe9").unwrap();
+        assert!(read(&file).is_err());
+        assert!(add(&file, &model("b", "http://127.0.0.1:1")).is_err());
     }
 
     #[test]

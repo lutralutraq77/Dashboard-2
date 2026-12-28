@@ -38,7 +38,7 @@ pub struct Fit {
     pub shorten: u64,
 }
 
-pub fn fit(size: u64) -> Fit {
+pub fn fit_to(size: u64) -> Fit {
     let light = size < FULL_FROM;
     let answer = (size / 8).clamp(1_000, LONGEST_ANSWER);
     Fit {
@@ -80,7 +80,7 @@ pub fn known(model: &str, locals: &[Local]) -> Option<u64> {
 }
 
 pub fn of(model: &str, locals: &[Local]) -> Fit {
-    fit(known(model, locals).unwrap_or(LEAST_MEMORY))
+    fit_to(known(model, locals).unwrap_or(LEAST_MEMORY))
 }
 
 /// What a person types: 32768, 32,768, 32k or 1M.
@@ -260,7 +260,7 @@ pub mod tests {
     #[test]
     fn everything_follows_from_the_size() {
         let is = |size, light, answer, shorten| {
-            let fit = fit(size);
+            let fit = fit_to(size);
             assert_eq!(
                 (fit.light, fit.answer, fit.shorten),
                 (light, answer, shorten)
@@ -272,14 +272,14 @@ pub mod tests {
         is(32_000, false, 4_000, 23_800);
         is(131_072, false, 16_384, 97_484);
         is(1_000_000, false, 32_000, 367_000);
-        assert!(fit(7_999).small && !fit(8_000).small);
-        assert_eq!((fit(8_000).start, fit(32_000).start), (3_700, 12_500));
+        assert!(fit_to(7_999).small && !fit_to(8_000).small);
+        assert_eq!((fit_to(8_000).start, fit_to(32_000).start), (3_700, 12_500));
     }
 
     #[test]
     fn an_agent_always_has_room_to_work_in() {
         for size in (8_000..400_000).step_by(1_000) {
-            let fit = fit(size);
+            let fit = fit_to(size);
             assert!(fit.start < fit.shorten, "{fit:?}");
             assert!(fit.shorten + fit.answer < fit.size, "{fit:?}");
             assert!(fit.one_tool() + fit.start < fit.shorten, "{fit:?}");
@@ -289,18 +289,18 @@ pub mod tests {
     #[test]
     fn the_program_is_told_a_size_that_makes_it_shorten_in_time() {
         // Measured with the program itself, see docs/STATUS.md
-        assert_eq!(fit(8_000).told(), 19_950);
-        assert_eq!(fit(131_072).told(), 97_484 + 16_384 + 13_000);
-        assert_eq!(fit(1_000_000).told(), 400_000);
+        assert_eq!(fit_to(8_000).told(), 19_950);
+        assert_eq!(fit_to(131_072).told(), 97_484 + 16_384 + 13_000);
+        assert_eq!(fit_to(1_000_000).told(), 400_000);
         assert_eq!(
-            (fit(8_000).one_tool(), fit(1_000_000).one_tool()),
+            (fit_to(8_000).one_tool(), fit_to(1_000_000).one_tool()),
             (1_000, 25_000)
         );
         assert_eq!(
-            (fit(8_000).retold(), fit(1_000_000).retold()),
+            (fit_to(8_000).retold(), fit_to(1_000_000).retold()),
             (3_375, 60_000)
         );
-        assert_eq!(fit(1_000).retold(), 0);
+        assert_eq!(fit_to(1_000).retold(), 0);
     }
 
     #[test]

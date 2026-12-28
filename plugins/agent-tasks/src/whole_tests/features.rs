@@ -367,6 +367,56 @@ fn what_a_button_changes_never_presses_it_again() {
 }
 
 #[test]
+fn continuing_or_repeating_what_a_button_sent_is_no_new_job() {
+    let place = place();
+    place.ok(
+        json!({ "do": "button-save", "name": "Again", "text": "Edit, then wait", "auto": true }),
+    );
+    let id = place.start("Edit it", true);
+    place.until(&id, "waits", |_| {
+        place.messages(&id).len() == 2 && place.file("prompts").contains("then wait")
+    });
+    place.works(&id);
+    place.ok(json!({ "do": "stop", "id": id }));
+    place.is(&id, "paused");
+    place.go();
+    for how in ["continue", "again"] {
+        place.ok(json!({ "do": how, "id": id }));
+        place.is(&id, "done");
+    }
+    let sent = place.messages(&id);
+    assert_eq!(sent.iter().filter(|(_, auto)| *auto).count(), 1, "{sent:?}");
+}
+
+#[test]
+fn what_was_said_before_a_new_chat_is_told_too() {
+    let place = place();
+    add_model(&place, "small", Some(16_384));
+    let id = place.start("Paint it blue", false);
+    place.is(&id, "done");
+    place.ok(json!({ "do": "new-chat", "id": id }));
+    place.send(&id, "And the door", "local:small");
+    let prompts = place.file("prompts");
+    assert!(
+        prompts.contains("how it went:\n\nPerson: Paint it blue\n\nYou: Fine\n\nAnd the door"),
+        "{prompts}"
+    );
+}
+
+#[test]
+fn an_agent_from_a_past_chat_keeps_its_role() {
+    let place = place();
+    let folder = place.project.display().to_string();
+    let new = json!({ "do": "start", "text": "Look", "folder": folder, "role": "Reviewer" });
+    let id = place.ok(new)["id"].as_str().unwrap().to_string();
+    let chat = place.is(&id, "done")["chat"].clone();
+    place.ok(json!({ "do": "remove", "id": id }));
+    let opened = place.ok(json!({ "do": "chat-open", "chat": chat }));
+    let agent = place.agent(opened["id"].as_str().unwrap());
+    assert_eq!(agent["role"]["name"], "Reviewer");
+}
+
+#[test]
 fn a_pinned_note_comes_back_when_the_chat_was_shortened() {
     let place = place();
     let id = place.start("Hello", false);

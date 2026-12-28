@@ -65,6 +65,7 @@ impl Office {
                 with: with.clone(),
                 answer: false,
                 auto: true,
+                same: false,
             });
             let words = format!("Sent by itself: {}", button.name);
             self.log(&mut state.agent, Level::Info, &words);
@@ -98,7 +99,7 @@ impl Office {
             return;
         };
         if let Ok(size) = memory::ask(model)
-            && local::set_memory(&self.files.settings, name, size).is_ok()
+            && local::learn(&self.files.settings, name, size).is_ok()
         {
             self.tell_all();
         }
@@ -109,7 +110,7 @@ impl Office {
         if model.memory.is_none() {
             model.memory = memory::ask(&model).ok();
         }
-        match model.memory.map(memory::fit) {
+        match model.memory.map(memory::fit_to) {
             Some(fit) if fit.small => Err(memory::too_small(fit.size, &model.via)),
             _ => Ok(model),
         }

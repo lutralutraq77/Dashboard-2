@@ -91,7 +91,8 @@ export function tryWays(n) {
 
 const effortOf = (model) => state.models.find((one) => one.id === model)?.usual ?? "medium";
 
-/** A role brings its own model and effort. They can still be changed. */
+/** A role brings its own model and effort. They can still be changed. Its limits are shown in the
+ * empty fields, and the server uses them when nothing is typed. */
 function takeRole(to, name) {
   const role = roleOf(name);
   if (role && usable(state).includes(role.model)) to.model = role.model;
@@ -134,10 +135,8 @@ export function typed(input) {
     if (what === "role") takeRole(one, input.value);
     if (what === "model") one.effort = effortOf(one.model);
   } else if (input.id === "role") {
-    const role = roleOf(input.value);
     form.role = input.value;
     takeRole(form.with, input.value);
-    if (role) Object.assign(form, { limit: String(role.limit), minutes: String(role.minutes) });
   } else if (input.id === "own-copy") form.own_copy = input.checked;
   else if (input.id === "limit" || input.id === "minutes") form[input.id] = input.value;
   else if (input.id === "folder") {

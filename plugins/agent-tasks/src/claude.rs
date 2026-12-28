@@ -218,7 +218,9 @@ pub fn command_with(
             .env("ANTHROPIC_DEFAULT_HAIKU_MODEL", name)
             .env("ANTHROPIC_DEFAULT_SONNET_MODEL", name)
             .env("ANTHROPIC_DEFAULT_OPUS_MODEL", name);
-        // The program takes every model that it does not know for one with a big memory
+        // The program takes every model that it does not know for one with a big memory. A step
+        // of a workflow with a model whose size nobody knows is left to that.
+        let known = model.memory.is_some() || after_tool.is_some();
         for (name, tokens) in [
             ("CLAUDE_CODE_MAX_CONTEXT_TOKENS", fit.told()),
             ("CLAUDE_CODE_MAX_OUTPUT_TOKENS", fit.answer),
@@ -226,7 +228,10 @@ pub fn command_with(
             ("MAX_MCP_OUTPUT_TOKENS", fit.one_tool()),
             // This one counts letters
             ("BASH_MAX_OUTPUT_LENGTH", fit.one_tool() * 4),
-        ] {
+        ]
+        .into_iter()
+        .filter(|_| known)
+        {
             command.env(name, tokens.to_string());
         }
         // Without a graphics card, a model can take many minutes to read the instructions
@@ -409,9 +414,18 @@ mod tests {
         );
         assert_eq!(set(&claude, "CLAUDE_CODE_MAX_CONTEXT_TOKENS"), None);
         with.model = "local:small".into();
+        let mut unknown = locals.clone();
+        unknown[0].memory = None;
+        let step = command(Path::new("claude"), "/bin", &files, &with, &unknown).unwrap();
+        assert_eq!(set(&step, "CLAUDE_CODE_MAX_OUTPUT_TOKENS"), None);
         let hook = Some("'/a b/x' note");
         let path = Path::new("claude");
         let local = command_with(path, "/bin", &files, &with, &locals, hook).unwrap();
+        let careful = command_with(path, "/bin", &files, &with, &unknown, hook).unwrap();
+        assert_eq!(
+            set(&careful, "CLAUDE_CODE_MAX_OUTPUT_TOKENS").as_deref(),
+            Some("1000")
+        );
         for (name, value) in [
             ("CLAUDE_CODE_MAX_CONTEXT_TOKENS", "27233"),
             ("CLAUDE_CODE_MAX_OUTPUT_TOKENS", "2048"),

@@ -1,7 +1,7 @@
 //! Roles and own buttons: two lists that a person keeps in YAML files beside agents.yaml. The
 //! page changes them, and so can a person with an editor. What they wrote there stays.
 
-use std::{fs, path::Path};
+use std::{fs, io::ErrorKind, path::Path};
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
@@ -231,7 +231,8 @@ pub fn read<T: Item>(file: &Path) -> Result<Vec<T>, String> {
         Ok(text) => {
             parse(&text).map_err(|e| format!("{}: {e}", file.file_name().unwrap().display()))
         }
-        Err(_) => Ok(T::first()),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(T::first()),
+        Err(error) => Err(format!("{}: {error}", file.display())),
     }
 }
 
@@ -247,6 +248,8 @@ fn lines<T: Item>(item: &T) -> String {
     text
 }
 
+/// The file as it is, or as a new one would be. Call `read` first: it tells of a file that is
+/// there but cannot be read.
 fn text_of<T: Item>(file: &Path) -> String {
     let mut text = fs::read_to_string(file).unwrap_or_else(|_| {
         let first: String = T::first().iter().map(lines).collect();
@@ -345,6 +348,17 @@ mod tests {
     fn names<T: Item>(file: &Path) -> Vec<String> {
         let items: Vec<T> = read(file).unwrap();
         items.iter().map(|i| i.name().to_string()).collect()
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_is_left_alone() {
+        let file = files().buttons();
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, b"version: 1\nbuttons: [] # caf\xe9\n").unwrap();
+        let problem = read::<Button>(&file).unwrap_err();
+        assert!(problem.contains("agent-buttons.yaml"), "{problem}");
+        assert!(save(&file, None, &button("New")).is_err());
+        assert!(fs::read(&file).unwrap().contains(&0xe9));
     }
 
     #[test]

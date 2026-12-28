@@ -11,7 +11,7 @@ use std::{
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
-use crate::record::{Agent, Choice, LogLine, Time};
+use crate::record::{Agent, Choice, LogLine, RoleCopy, Time};
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -62,6 +62,9 @@ pub struct Chat {
     pub used: u64,
     #[serde(default)]
     pub light: bool,
+    /// The role of its agent, for when that is gone.
+    #[serde(default)]
+    pub role: Option<RoleCopy>,
     pub created: Time,
     pub changed: Time,
 }
@@ -352,6 +355,7 @@ pub mod tests {
             spent: 0.0,
             used: 0,
             light: false,
+            role: None,
             created: 1,
             changed,
         }

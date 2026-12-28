@@ -160,7 +160,7 @@ impl Office {
                 json!({ "log": self.files.whole_log(&f.id) })
             }
             "folder" => self.about_folder(&f.folder)?,
-            "fit" => json!({ "fit": memory::fit(size(&f.memory)?) }),
+            "fit" => json!({ "fit": memory::fit_to(size(&f.memory)?) }),
             "folders" => json!({ "folders": self.folders(&f.folder) }),
             _ => return Err(no(format!("There is nothing called {what} to get."))),
         })
@@ -264,10 +264,12 @@ impl Office {
                 }
             }
             "role-remove" => {
+                let _turn = crate::local::turn();
                 lists::remove::<Role>(&self.files.roles(), &f.name).map_err(sentence)?;
                 self.tell_all();
             }
             "button-remove" => {
+                let _turn = crate::local::turn();
                 lists::remove::<Button>(&self.files.buttons(), &f.name).map_err(sentence)?;
                 self.tell_all();
             }
@@ -297,7 +299,7 @@ impl Office {
                 let saved = crate::local::set_memory(&self.files.settings, &f.name, size);
                 saved.map_err(sentence)?;
                 self.tell_all();
-                return Ok(json!({ "fit": memory::fit(size) }));
+                return Ok(json!({ "fit": memory::fit_to(size) }));
             }
             "model-ask" => {
                 let asked = memory::ask(&Local {
@@ -308,7 +310,7 @@ impl Office {
                     memory: None,
                 });
                 let size = asked.map_err(|e| sentence(e).field("memory"))?;
-                return Ok(json!({ "memory": size, "fit": memory::fit(size) }));
+                return Ok(json!({ "memory": size, "fit": memory::fit_to(size) }));
             }
             "model-remove" => {
                 crate::local::remove(&self.files.settings, &f.name).map_err(sentence)?;
@@ -322,6 +324,7 @@ impl Office {
     /// Adds a role or a button, or changes the one with that name. What the request leaves out
     /// stays as it was.
     fn save_item<T: Item>(&self, file: &Path, f: &Fields, request: &Value) -> Answer {
+        let _turn = crate::local::turn();
         let all: Vec<T> = lists::read(file).map_err(sentence)?;
         let was = f.was.as_deref().unwrap_or(f.name.trim());
         let old = all.iter().find(|item| item.name() == was);

@@ -265,6 +265,7 @@ fn first(new: &New, way: &Way, title: &str, folder: &Path) -> Agent {
             with: way.with.clone(),
             answer: false,
             auto: false,
+            same: false,
         }],
         ..blank(new_id('a'), way.with.clone(), now())
     }

@@ -131,6 +131,9 @@ pub struct Queued {
     /// Sent by itself, by one of the person's buttons.
     #[serde(default)]
     pub auto: bool,
+    /// Goes on with the job before it, or sends that again, so it is no new job of the person.
+    #[serde(default)]
+    pub same: bool,
 }
 
 /// The role an agent started with. A copy, so a change of the role later changes no agent.
@@ -582,6 +585,7 @@ impl Agent {
                 with,
                 answer: true,
                 auto: false,
+                same: true,
             },
         );
         true
@@ -600,6 +604,7 @@ impl Agent {
                 with,
                 answer: false,
                 auto: false,
+                same: true,
             });
         }
         self.settle();
@@ -713,6 +718,7 @@ pub mod tests {
             with: agent().with,
             answer: false,
             auto: false,
+            same: false,
         }
     }
 

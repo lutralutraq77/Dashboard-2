@@ -14,7 +14,8 @@ use serde::{Deserialize, Serialize};
 use crate::{
     claude,
     files::{Files, write},
-    local,
+    local::{self, Local},
+    memory,
     record::{Choice, Tokens},
     run,
     settings::{LIMIT, MODELS, usual_effort},
@@ -171,7 +172,12 @@ fn attempt(step: &Step, files: &Files, path: &str) -> Result<Outcomes, String> {
         thinking: true,
         model: model.clone(),
     };
-    let locals = local::read(&files.settings)?;
+    let mut locals = local::read(&files.settings)?;
+    let name = model.strip_prefix(local::PREFIX);
+    let unknown = |m: &&mut Local| Some(m.name.as_str()) == name && m.memory.is_none();
+    if let Some(local) = locals.iter_mut().find(unknown) {
+        local.memory = memory::ask(local).ok();
+    }
     let program = claude::find(path).ok_or("Claude's program is not installed for this person")?;
     let mut command = claude::command(&program, path, files, &with, &locals)?;
     let (place, tools) = match (step.read_only, step.folder.as_str()) {
@@ -299,6 +305,29 @@ mod tests {
         );
         assert_eq!(perform_in(&place, json!({ "prompt": "Other" })), first);
         assert_eq!(place.file("count").trim(), "1");
+    }
+
+    #[test]
+    fn a_step_asks_a_local_model_for_the_size_of_its_memory() {
+        let place = Place::new();
+        let body = r#"{"models":[{"name":"m","model":"m","context_length":65536}]}"#;
+        let url = memory::tests::server("/api/ps", body);
+        let model = Local {
+            name: "m".into(),
+            via: "Ollama".into(),
+            url,
+            think: false,
+            memory: None,
+        };
+        local::add(&place.office.files.settings, &model).unwrap();
+        fs::write(
+            place.bin.join("claude"),
+            "#!/bin/bash\nenv >\"$(dirname \"$0\")/env\"\n",
+        )
+        .unwrap();
+        perform_in(&place, json!({ "model": "local:m" }));
+        let env = place.file("env");
+        assert!(env.contains("CLAUDE_CODE_MAX_OUTPUT_TOKENS=8192"), "{env}");
     }
 
     #[test]
