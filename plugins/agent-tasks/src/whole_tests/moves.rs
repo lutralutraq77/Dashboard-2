@@ -142,7 +142,17 @@ fn an_agent_takes_its_chat_plan_and_branch_to_the_same_project() {
 
     let new = main.move_to(&id, &nas);
     let agent = nas.agent(&new);
-    for same in ["title", "task", "cost", "limit", "pin", "status", "tokens"] {
+    for same in [
+        "title",
+        "task",
+        "cost",
+        "limit",
+        "pin",
+        "status",
+        "tokens",
+        "worked",
+        "next_step",
+    ] {
         assert_eq!(agent[same], before[same], "{same}");
     }
     assert_eq!(agent["steps"], before["steps"]);
@@ -466,6 +476,14 @@ fn parts_arrive_in_order_and_only_so_many() {
     assert_eq!(part("v1", 2, "Ab")["have"], 3);
     let file = nas.office.files.arriving().join("v1.pack");
     assert_eq!(fs::read(&file).unwrap(), [0, 255, 0xab]);
+    // A disk that gives an error says so
+    fs::create_dir(nas.office.files.arriving().join("v0.pack")).unwrap();
+    let size = fs::metadata(nas.office.files.arriving().join("v0.pack"))
+        .unwrap()
+        .len();
+    let error = part("v0", size as usize, "00")["error"].clone();
+    assert!(error.as_str().unwrap().contains("directory"), "{error}");
+    fs::remove_dir(nas.office.files.arriving().join("v0.pack")).unwrap();
     let long = "00".repeat(MOVE_PART + 1);
     for (name, data) in [("v1", "f"), ("v1", "zz"), ("../v", "00"), ("v1", &long)] {
         assert_eq!(part(name, 3, data)["ok"], false, "{name}");
@@ -542,6 +560,8 @@ fn another_server_may_only_do_what_is_on_the_list() {
     };
     let here = |request: Value| by(&linked(false), request);
     assert_eq!(here(json!({ "get": "everything" }))["ok"], true);
+    use plugin_kit::Program;
+    assert!(crate::api::Api(place.office.clone()).is_open_to_other_servers());
     for what in [
         "trust",
         "key",
@@ -575,6 +595,7 @@ fn another_server_may_only_do_what_is_on_the_list() {
             here(json!({ "do": "limits", "id": id, field: to }))
         };
         assert_eq!(set(more)["field"], field);
+        assert_eq!(set(less)["ok"], true);
         assert_eq!(set(less)["ok"], true);
         assert_eq!(set(more)["ok"], false);
         let new =

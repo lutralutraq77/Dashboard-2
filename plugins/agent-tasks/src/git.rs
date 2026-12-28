@@ -425,6 +425,20 @@ pub mod tests {
     }
 
     #[test]
+    fn only_the_full_name_of_a_commit_reaches_git() {
+        let full = "a1".repeat(20);
+        for (name, good) in [
+            (full.as_str(), true),
+            (&"b".repeat(64), true),
+            ("HEAD", false),
+            (&full[1..], false),
+            (&"-".repeat(40), false),
+        ] {
+            assert_eq!(is_commit(name), good, "{name}");
+        }
+    }
+
+    #[test]
     fn a_branch_gets_a_free_and_plain_name() {
         assert_eq!(branch_name("Fix the Login (again)!"), "fix-the-login-again");
         assert_eq!(branch_name("---"), "agent");
