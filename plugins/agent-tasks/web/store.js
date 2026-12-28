@@ -247,7 +247,7 @@ export function select(id, view = "now") {
 
 /** A tile asks for an agent. Its server may not have answered yet: then the agent comes with it,
  * unless the person has gone on to something else. */
-export function open(id) {
+export function openAgent(id) {
   const side = sides.get(serverOf(id));
   if (side && !isUp(side)) state.away = { id, view: "now", instead: state.selected, after: state.view };
   else select(id);

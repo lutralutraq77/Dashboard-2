@@ -358,15 +358,15 @@ test("when nobody knows whether something was done, the page says so", async (t)
 });
 
 test("a tile opens its agent, also when that server answers only later", async () => {
-  store.open("nas/b1");
+  store.openAgent("nas/b1");
   assert.equal(state.selected, "nas/b1");
-  store.open("a2");
+  store.openAgent("a2");
   link({}, true);
-  store.open("nas/a1");
+  store.openAgent("nas/a1");
   assert.equal(state.selected, "a2");
   link();
   await settled();
   assert.deepEqual([state.selected, state.view], ["nas/a1", "now"]);
-  store.open("gone/a1");
+  store.openAgent("gone/a1");
   assert.equal(state.selected, "nas/a1");
 });

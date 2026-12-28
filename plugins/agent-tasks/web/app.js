@@ -27,7 +27,7 @@ import * as move from "./move.js";
 import { now } from "./now.js";
 import { patch } from "./patch.js";
 import * as side from "./side.js";
-import { act, chosen, closeFile, draw, fetchAgent, here, home, loadAll, onDraw, openFile, openStep, reachable, select, settle, sideOf, state, take, takeServers, tell } from "./store.js";
+import { act, chosen, closeFile, draw, fetchAgent, here, home, loadAll, onDraw, openAgent, openFile, openStep, reachable, select, settle, sideOf, state, take, takeServers, tell } from "./store.js";
 import * as windows from "./windows.js";
 import { currentStep, firstNeed, headline, isResting, markOf } from "./words.js";
 
@@ -336,7 +336,7 @@ async function start() {
   dashboard.servers?.(takeServers);
   while (!(await loadAll())) await new Promise((again) => setTimeout(again, 3000));
   form.look();
-  dashboard.opened(open);
+  dashboard.opened(openAgent);
   // Times go on, and an agent can become quiet without anything happening
   setInterval(() => innerWidth && draw(), 5000);
 }
