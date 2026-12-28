@@ -84,7 +84,7 @@ export function makeBar({ begin, models }) {
     if (id === "+") {
       update();
       models();
-    } else change({ model: id, ...(isLocal(id) || state.view !== "new" ? {} : { effort: state.models.find((one) => one.id === id).usual }) });
+    } else change({ model: id, ...(isLocal(id) || state.view !== "new" ? {} : { effort: state.models.find((one) => one.id === id)?.usual }) });
   }
 
   function chooseHow() {

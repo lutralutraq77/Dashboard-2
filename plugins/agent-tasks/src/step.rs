@@ -16,9 +16,11 @@ use crate::{
     files::{Files, write},
     local::{self, Local},
     memory,
+    models::Known,
     record::{Choice, Tokens},
     run,
-    settings::{LIMIT, MODELS, usual_effort},
+    settings::{LIMIT, usual_effort},
+    update,
 };
 
 #[derive(Deserialize)]
@@ -129,6 +131,8 @@ fn perform(step: &Step, files: &Files, path: &str) -> Outcomes {
     if begun || !first {
         return failed(Outcome::Unknown, "This step was cut off before it was done");
     }
+    // An update can take minutes. A step that is given up until then has not begun
+    let _in_use = update::in_use(files);
     if let Err(error) = fs::write(&mark, "begun") {
         return failed(Outcome::Failed, format!("{}: {error}", mark.display()));
     }
@@ -147,21 +151,20 @@ fn write_mark(mark: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// A model by its id or its name, such as Opus 5.6.
-fn model(wanted: &str) -> Result<String, String> {
+/// A model by its id, its name such as Opus 5.6, or its kind such as opus.
+fn model(wanted: &str, known: &Known) -> Result<String, String> {
     if wanted.is_empty() {
-        return Ok(MODELS[0].0.into());
+        return Ok(known.first().into());
     }
     if wanted.starts_with(local::PREFIX) {
         return Ok(wanted.into());
     }
-    let same = |(id, name): &&(&str, &str)| *id == wanted || name.eq_ignore_ascii_case(wanted);
-    let found = MODELS.iter().find(same).map(|(id, _)| id.to_string());
+    let found = known.find(wanted);
     found.ok_or_else(|| format!("The model {wanted} is not known here"))
 }
 
 fn attempt(step: &Step, files: &Files, path: &str) -> Result<Outcomes, String> {
-    let model = model(&step.model)?;
+    let model = model(&step.model, &Known::read(files))?;
     let effort = if step.effort.is_empty() {
         usual_effort(&model)
     } else {
@@ -281,6 +284,31 @@ mod tests {
     }
 
     #[test]
+    fn a_step_takes_the_newest_model() {
+        let files = crate::files::tests::files();
+        let mut known = Known::default();
+        assert_eq!(model("", &known).unwrap(), "claude-opus-5-6");
+        known.models[0].id = "claude-opus-6-1".into();
+        known.models[0].name = "Opus 6.1".into();
+        known.save(&files);
+        let known = Known::read(&files);
+        for (wanted, id) in [
+            ("", "claude-opus-6-1"),
+            ("opus", "claude-opus-6-1"),
+            ("opus 6.1", "claude-opus-6-1"),
+            ("Opus 5.6", "claude-opus-5-6"),
+            ("local:x", "local:x"),
+        ] {
+            assert_eq!(model(wanted, &known).unwrap(), id, "{wanted}");
+        }
+        assert!(
+            model("gpt", &known)
+                .unwrap_err()
+                .contains("gpt is not known")
+        );
+    }
+
+    #[test]
     fn a_step_runs_once_and_its_result_is_kept() {
         let place = Place::new();
         let first = perform_in(&place, json!({ "input": { "a": 1 }, "model": "haiku 5.5" }));
@@ -305,6 +333,22 @@ mod tests {
         );
         assert_eq!(perform_in(&place, json!({ "prompt": "Other" })), first);
         assert_eq!(place.file("count").trim(), "1");
+    }
+
+    #[test]
+    fn a_step_that_waits_for_an_update_has_not_begun() {
+        let place = Place::new();
+        let files = &place.office.files;
+        let update = File::create(files.state.join("program.lock")).unwrap();
+        update.lock().unwrap();
+        thread::scope(|scope| {
+            let step = scope.spawn(|| perform_in(&place, json!({})));
+            thread::sleep(Duration::from_millis(300));
+            let mark = files.state.join("steps/run-1.begun");
+            assert_eq!(fs::read_to_string(mark).unwrap(), "");
+            update.unlock().unwrap();
+            assert_eq!(step.join().unwrap().status, Outcome::Done);
+        });
     }
 
     #[test]

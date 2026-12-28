@@ -165,6 +165,23 @@ fn stays_out(variable: &str) -> bool {
     starts.iter().any(|start| variable.starts_with(start))
 }
 
+/// Claude's program with a clean environment, and without an account.
+pub fn clean(program: &Path, path: &str, files: &Files) -> Command {
+    let mut command = Command::new(program);
+    for (name, _) in env::vars_os() {
+        if stays_out(&name.to_string_lossy()) {
+            command.env_remove(&name);
+        }
+    }
+    command
+        .env("PATH", path)
+        .env("HOME", &files.home)
+        // `update.rs` does that, while no agent works
+        .env("DISABLE_AUTOUPDATER", "1")
+        .env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1");
+    command
+}
+
 /// Claude's program with a clean environment and the right account: the person's key, or
 /// their own server for a local model.
 pub fn command(
@@ -187,17 +204,8 @@ pub fn command_with(
     locals: &[Local],
     after_tool: Option<&str>,
 ) -> Result<Command, String> {
-    let mut command = Command::new(program);
-    for (name, _) in env::vars_os() {
-        if stays_out(&name.to_string_lossy()) {
-            command.env_remove(&name);
-        }
-    }
+    let mut command = clean(program, path, files);
     command
-        .env("PATH", path)
-        .env("HOME", &files.home)
-        .env("DISABLE_AUTOUPDATER", "1")
-        .env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1")
         // A person may take their time to answer
         .env("MCP_TOOL_TIMEOUT", "3600000")
         .env("CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS", "0");

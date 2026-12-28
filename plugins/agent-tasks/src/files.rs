@@ -11,7 +11,8 @@ use std::{
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
-use crate::record::{Agent, Choice, LogLine, RoleCopy, Time};
+pub use crate::record::Time;
+use crate::record::{Agent, Choice, LogLine, RoleCopy};
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -136,7 +137,7 @@ pub fn write(file: &Path, text: &str) -> io::Result<()> {
     fs::rename(new, file)
 }
 
-fn read<T: DeserializeOwned>(file: &Path) -> Option<T> {
+pub fn read<T: DeserializeOwned>(file: &Path) -> Option<T> {
     let text = fs::read_to_string(file).ok()?;
     match serde_json::from_str(&text) {
         Ok(value) => Some(value),
@@ -186,6 +187,11 @@ impl Files {
 
     pub fn buttons(&self) -> PathBuf {
         self.settings.with_file_name("agent-buttons.yaml")
+    }
+
+    /// Which models Claude's program knows.
+    pub fn models(&self) -> PathBuf {
+        self.state.join("models.json")
     }
 
     pub fn socket(&self) -> PathBuf {

@@ -21,6 +21,7 @@ use crate::{
 };
 
 mod features;
+mod models;
 
 const CLAUDE: &str = r##"#!/bin/bash
 here="$(dirname "$0")"

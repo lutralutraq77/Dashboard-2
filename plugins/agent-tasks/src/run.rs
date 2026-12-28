@@ -4,14 +4,14 @@
 use std::{
     collections::HashMap,
     env,
-    io::{BufRead, BufReader, Read, Write},
+    io::{self, BufRead, BufReader, Read, Write},
     os::unix::{
         fs::PermissionsExt,
         net::{UnixListener, UnixStream},
         process::CommandExt,
     },
     path::Path,
-    process::{Child, Command, Stdio},
+    process::{Child, Command, ExitStatus, Stdio},
     sync::{Arc, mpsc},
     thread,
     time::{Duration, Instant},
@@ -37,6 +37,7 @@ use crate::{
     settings::{LEAST_MEMORY, LOOK_EVERY, NOTE_EVERY, PATIENCE, STOPPING, TRY_FOR},
     stream::{Heard, Problem, changes_files, edits_files, hear, in_words, wish},
     tools::{self, Call},
+    update,
 };
 
 /// Sends a signal to a program that this one started.
@@ -968,6 +969,60 @@ fn spawn(command: &mut Command, place: &Path, prompt: String) -> Result<Child, S
     Ok(child)
 }
 
+/// Runs a program to its end: whether it worked, and all it printed.
+pub fn output(
+    mut command: Command,
+    place: &Path,
+    input: String,
+    longest: Duration,
+) -> Result<(bool, String), String> {
+    let mut child = spawn(&mut command, place, input)?;
+    let group = Pid::from_raw(child.id() as i32);
+    let words = child.stdout.take().map(all_words);
+    let errors = child.stderr.take().map(all_words);
+    let mut ended = wait_for(&mut child, longest);
+    let late = matches!(ended, Ok(None));
+    if late {
+        // An installer puts back what it had moved, if it is given the time
+        let _ = killpg(group, Signal::SIGTERM);
+        ended = wait_for(&mut child, STOPPING);
+    }
+    // What it left running goes with it, and would keep its output open
+    let _ = killpg(group, Signal::SIGKILL);
+    if late {
+        let _ = child.wait();
+        return Err(format!("It took longer than {} seconds", longest.as_secs()));
+    }
+    let worked = ended
+        .map_err(|e| e.to_string())?
+        .is_some_and(|status| status.success());
+    let said = [words, errors].map(|part| {
+        let part = part.and_then(|part| part.join().ok()).unwrap_or_default();
+        String::from_utf8_lossy(&part).into_owned()
+    });
+    Ok((worked, said.join("\n")))
+}
+
+/// Waits for a program itself, whatever it left running. None if it takes longer.
+fn wait_for(child: &mut Child, longest: Duration) -> io::Result<Option<ExitStatus>> {
+    let began = Instant::now();
+    loop {
+        let ended = child.try_wait()?;
+        if ended.is_some() || began.elapsed() >= longest {
+            return Ok(ended);
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn all_words(mut from: impl Read + Send + 'static) -> thread::JoinHandle<Vec<u8>> {
+    thread::spawn(move || {
+        let mut all = Vec::new();
+        let _ = from.read_to_end(&mut all);
+        all
+    })
+}
+
 /// Collects the end of what a program says about its problems.
 fn last_words(mut errors: impl Read + Send + 'static) -> thread::JoinHandle<String> {
     thread::spawn(move || {
@@ -1084,6 +1139,7 @@ pub fn try_model(office: &Office, program: &Path, model: &Local) -> Result<(), S
         ..model.clone()
     };
     let word = new_id('w');
+    let _in_use = update::in_use(&office.files);
     let place = office.files.state.join("try");
     crate::files::write(&place.join("word.txt"), &word).map_err(|e| e.to_string())?;
     let mut command = claude::command(
@@ -1152,6 +1208,38 @@ mod tests {
             most,
         )
         .unwrap()
+    }
+
+    #[test]
+    fn a_program_is_heard_to_its_end_but_not_for_ever() {
+        let place = crate::testing::temp_dir();
+        let say = |script: &str, seconds| {
+            let mut command = Command::new("bash");
+            command.args(["-c", script]);
+            let longest = Duration::from_secs(seconds);
+            output(command, &place, "in\n".into(), longest)
+        };
+        let (worked, said) = say("cat; echo out; echo bad >&2", 20).unwrap();
+        assert!(worked);
+        assert_eq!(said, "in\nout\n\nbad\n");
+        assert!(!say("exit 3", 20).unwrap().0);
+        let began = Instant::now();
+        let late = say("sleep 15 & wait", 1).unwrap_err();
+        assert!(late.contains("longer than 1 seconds"), "{late}");
+        // Something that it left running does not keep it
+        assert_eq!(
+            say("echo out; sleep 15 &", 20).unwrap(),
+            (true, "out\n\n".into())
+        );
+        // It is asked first, so that it can put things back
+        let kept = place.join("kept");
+        let tidy = format!(
+            "trap 'echo x >{}; exit' TERM; while :; do sleep 0.1; done",
+            kept.display()
+        );
+        say(&tidy, 1).unwrap_err();
+        assert!(kept.exists());
+        assert!(began.elapsed() < Duration::from_secs(10));
     }
 
     #[test]

@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::settings::{GO_ON, LOG_LINES, LONGEST_LINE, MOST_STEPS, RESTARTED};
+use crate::settings::{GO_ON, LOG_LINES, LONGEST_LINE, MOST_STEPS, RESTARTED, WAITS};
 
 /// Milliseconds since 1970.
 pub type Time = u64;
@@ -509,12 +509,14 @@ impl Agent {
 
     /// The message to work on next, if it may work now.
     pub fn take_next(&mut self) -> Option<Queued> {
+        self.has_next().then(|| self.queue.remove(0))
+    }
+
+    /// Whether there is a message that it can work on now.
+    pub fn has_next(&self) -> bool {
         let waiting = self.asks.iter().any(|a| !a.parked);
         let held = matches!(self.status, Status::Paused | Status::Failed);
-        if waiting || held || self.queue.is_empty() {
-            return None;
-        }
-        Some(self.queue.remove(0))
+        !waiting && !held && !self.queue.is_empty()
     }
 
     /// How things stand when a run is over and nothing else is waiting.
@@ -561,6 +563,11 @@ impl Agent {
             ask.parked = true;
         }
         if self.status == Status::Blocked || self.status != Status::Running {
+            return false;
+        }
+        if self.doing == WAITS {
+            // Nothing was cut off: its message is still in the queue
+            self.settle();
             return false;
         }
         if now.saturating_sub(self.revived) < 10 * 60 * 1000 {

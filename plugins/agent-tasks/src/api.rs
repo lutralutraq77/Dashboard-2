@@ -12,6 +12,7 @@ use crate::{
     lists::{self, Button, Item, Role},
     local::Local,
     memory,
+    models::Known,
     office::{Done, New, Office, Way, no, sentence, text_of},
     record::{Choice, From, Level, Need, RoleCopy, Status, StepStatus},
     run::How,
@@ -71,7 +72,7 @@ struct Fields {
 }
 
 /// What only a person may do. An agent that answers its own questions has no use for them.
-const ONLY_PEOPLE: [&str; 24] = [
+const ONLY_PEOPLE: [&str; 25] = [
     "answer",
     "allow",
     "merge",
@@ -96,6 +97,7 @@ const ONLY_PEOPLE: [&str; 24] = [
     "button-remove",
     "model-memory",
     "model-ask",
+    "update",
 ];
 
 impl Office {
@@ -110,11 +112,12 @@ impl Office {
         if let Some(tile) = request["tile"].as_str() {
             return self.tile(tile, &request["settings"]);
         }
-        let fields: Fields = serde_json::from_value(request.clone())
+        let mut fields: Fields = serde_json::from_value(request.clone())
             .map_err(|e| no(format!("The request has a field that does not fit: {e}")))?;
         if fields.text.len() > LONGEST_MESSAGE {
             return Err(no("That is too long.").field("text"));
         }
+        fields.model = fields.model.map(|m| self.model(&m));
         match (request["get"].as_str(), request["do"].as_str()) {
             (Some(what), None) => self.get(what, &fields),
             (None, Some(what)) => {
@@ -122,8 +125,9 @@ impl Office {
                     return Err(no("Only a person can do that.").hint("Ask them."));
                 }
                 match what {
-                    "role-save" => self.save_item::<Role>(&self.files.roles(), &fields, &request),
+                    "role-save" => self.with_roles(|file| self.save_role(file, &fields, request)),
                     "button-save" => {
+                        let _turn = crate::local::turn();
                         self.save_item::<Button>(&self.files.buttons(), &fields, &request)
                     }
                     _ => self.act(what, fields),
@@ -264,8 +268,7 @@ impl Office {
                 }
             }
             "role-remove" => {
-                let _turn = crate::local::turn();
-                lists::remove::<Role>(&self.files.roles(), &f.name).map_err(sentence)?;
+                self.with_roles(|file| lists::remove::<Role>(file, &f.name).map_err(sentence))?;
                 self.tell_all();
             }
             "button-remove" => {
@@ -312,6 +315,7 @@ impl Office {
                 let size = asked.map_err(|e| sentence(e).field("memory"))?;
                 return Ok(json!({ "memory": size, "fit": memory::fit_to(size) }));
             }
+            "update" => self.update_program()?,
             "model-remove" => {
                 crate::local::remove(&self.files.settings, &f.name).map_err(sentence)?;
                 self.tell_all();
@@ -321,10 +325,46 @@ impl Office {
         Ok(json!({}))
     }
 
-    /// Adds a role or a button, or changes the one with that name. What the request leaves out
-    /// stays as it was.
-    fn save_item<T: Item>(&self, file: &Path, f: &Fields, request: &Value) -> Answer {
+    /// The id of a model that is asked for by its id, name or kind. `check_choice` refuses others.
+    fn model(&self, wanted: &str) -> String {
+        let found = Known::read(&self.files).find(wanted);
+        found.unwrap_or_else(|| wanted.into())
+    }
+
+    /// Changes the roles. The first change writes down those that the page shows. One that is
+    /// refused does not, so that they still get the newest models.
+    fn with_roles<A>(&self, change: impl FnOnce(&Path) -> Done<A>) -> Done<A> {
         let _turn = crate::local::turn();
+        let file = self.files.roles();
+        let roles = self.roles(&Known::read(&self.files)).map_err(sentence)?;
+        let is_new = lists::begin(&file, &roles).map_err(sentence)?;
+        change(&file).inspect_err(|_| {
+            if is_new {
+                let _ = fs::remove_file(&file);
+            }
+        })
+    }
+
+    /// A new role gets the model that a new agent gets.
+    fn save_role(&self, file: &Path, fields: &Fields, mut request: Value) -> Answer {
+        let roles = lists::read::<Role>(file).map_err(sentence)?;
+        let is_new = roles.iter().all(|r| r.name != fields.name.trim()) && fields.was.is_none();
+        let model = match &fields.model {
+            None if is_new => Some(Known::read(&self.files).first().to_string()),
+            asked => asked.clone(),
+        };
+        if let Some(model) = model {
+            if is_new && fields.effort.is_none() {
+                request["effort"] = usual_effort(&model).into();
+            }
+            request["model"] = model.into();
+        }
+        self.save_item::<Role>(file, fields, &request)
+    }
+
+    /// Adds a role or a button, or changes the one with that name. What the request leaves out
+    /// stays as it was. Hold `local::turn()`.
+    fn save_item<T: Item>(&self, file: &Path, f: &Fields, request: &Value) -> Answer {
         let all: Vec<T> = lists::read(file).map_err(sentence)?;
         let was = f.was.as_deref().unwrap_or(f.name.trim());
         let old = all.iter().find(|item| item.name() == was);
@@ -358,9 +398,10 @@ impl Office {
     /// objects with role, model, effort and thinking, or the names of models with commas. The
     /// role that gives the limits comes along.
     fn ways(&self, f: &Fields) -> Done<(Vec<Way>, Option<Role>)> {
+        let known = Known::read(&self.files);
         let roles: Vec<Role> = match f.role.is_empty() && f.tries.is_null() {
             true => Vec::new(),
-            false => lists::read(&self.files.roles()).map_err(sentence)?,
+            false => self.roles(&known).map_err(sentence)?,
         };
         let find = |name: &str| match name {
             "" => Ok(None),
@@ -382,11 +423,7 @@ impl Office {
                 .model
                 .clone()
                 .or(of_role.as_ref().map(|c| c.model.clone()));
-            let with = choice(
-                of_role.as_ref(),
-                f,
-                model.unwrap_or(crate::settings::MODELS[0].0.into()),
-            );
+            let with = choice(of_role.as_ref(), f, model.unwrap_or(known.first().into()));
             let role = role.map(|r| RoleCopy {
                 name: r.name,
                 text: r.text,
@@ -397,7 +434,7 @@ impl Office {
             Value::Null => return Ok((vec![way(f)?], find(&f.role)?)),
             Value::String(models) => {
                 let one = |model: &str| Fields {
-                    model: Some(model.trim().into()),
+                    model: Some(self.model(model.trim())),
                     role: f.role.clone(),
                     effort: f.effort.clone(),
                     ..Fields::default()

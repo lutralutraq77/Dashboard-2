@@ -106,28 +106,43 @@ export const isLocal = (model) => model.startsWith(LOCAL);
 export const localName = (model) => model.slice(LOCAL.length);
 export const localId = (name) => LOCAL + name;
 
+/** The name of one of Claude's models, also when it has left the list. */
+export const claudeName = (id, models, older = []) => [...models, ...older].find((model) => model.id === id)?.name ?? id;
+
 /** The model, effort and thinking that were used for an answer. */
-export function sentWith(choice, models, locals) {
+export function sentWith(choice, models, locals, older = []) {
   if (isLocal(choice.model)) {
     const name = localName(choice.model);
     const thinks = locals.find((model) => model.name === name)?.think;
     return thinks ? `${name}, thinking ${choice.thinking ? "on" : "off"}` : name;
   }
-  const name = models.find((model) => model.id === choice.model)?.name ?? choice.model;
+  const name = claudeName(choice.model, models, older);
   return `${name}, ${(LEVELS[choice.effort] ?? choice.effort).toLowerCase()} effort`;
 }
 
 /** The models to choose from, as groups of [id, name, disabled]. `now` stays in the list when it is gone. */
-export function modelChoices({ key, models, locals }, now = "") {
+export function modelChoices({ key, models, older = [], locals }, now = "") {
   const gone = isLocal(now) && !locals.some((one) => localId(one.name) === now) ? [[now, localName(now), false]] : [];
+  const left = !now || isLocal(now) || models.some((one) => one.id === now) ? [] : [{ id: now, name: `${claudeName(now, models, older)} (older)` }];
   return [
-    { label: key ? "Claude" : "Claude, needs an API key", list: models.map((one) => [one.id, one.name, !key]) },
+    { label: key ? "Claude" : "Claude, needs an API key", list: [...left, ...models].map((one) => [one.id, one.name, !key]) },
     { label: "Local", list: [...gone, ...locals.map((one) => (one.fit?.small ? [localId(one.name), `${one.name} (memory too small)`, true] : [localId(one.name), one.name, false]))] },
   ];
 }
 
 /** The models that can be used now, the best first. */
 export const usable = (state) => modelChoices(state).flatMap((group) => group.list.filter(([, , off]) => !off).map(([id]) => id));
+
+/** Whether a new agent can start with it. A model that left the list still works. */
+export const canUse = (state, model) => usable(state).includes(model) || (state.key && state.older.some((one) => one.id === model));
+
+/** What the page says about Claude's program: a line for the menu, and the details for its window. */
+export function programSays({ version, tried, problem, unread, updating, by_itself }, now) {
+  const line = updating ? "Being updated" : problem || unread ? "Needs a look" : version ? `Version ${version}` : "Version not known";
+  const looked = tried ? `Last looked for a newer one ${ago(now - tried)}.` : "Not looked for a newer one yet.";
+  const how = by_itself ? "It is looked for once a day, while no agent works." : "Updates are turned off in Claude Code's own settings, so it is only updated when you press the button.";
+  return { line, looked: updating ? "Looking for a newer one now." : looked, how };
+}
 
 /** All tries of the task that an agent tries, by their letters. Empty for an agent of its own. */
 export function triesOf(agents, agent) {

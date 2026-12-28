@@ -4,8 +4,9 @@
 import { ask, askText, h, openDialog } from "/dom.js";
 import { dashboard } from "/kit.js";
 import { messages } from "./chat.js";
+import { patch } from "./patch.js";
 import { act, chosen, select, state, tell, tellForm } from "./store.js";
-import { ago, count, dollars, sentWith } from "./words.js";
+import { ago, count, dollars, programSays, sentWith } from "./words.js";
 
 /** Redraws an open window when something changes on the server. */
 const open = new Set();
@@ -90,6 +91,32 @@ export function key() {
   });
 }
 
+/** Claude's program: its version, its models, and looking for a newer one. */
+export function program() {
+  const says = h("p", { class: "bad", role: "status" });
+  const list = h("div", { class: "fields" });
+  const look = h("button", { type: "button", class: "button main", onclick: async () => ((says.textContent = ""), await tellForm({ do: "update" }, (words) => (says.textContent = words))) }, "Look for a newer one now");
+  const { dialog } = openDialog("Claude Code", (close) => [
+    h("p", { class: "muted" }, "The program on this server that agents work with. It says which models there are, so new ones show up here with a new version of it."),
+    list,
+    says,
+    h("footer", {}, h("button", { type: "button", class: "button", onclick: close }, "Close"), look),
+  ]);
+  keep(dialog, () => {
+    const its = state.program;
+    const { looked, how } = programSays(its, Date.now());
+    look.disabled = its.updating;
+    patch(
+      list,
+      h("p", { "data-key": "version" }, h("b", {}, its.version ? `Version ${its.version}` : "Its version is not known"), ` ${looked}`),
+      its.problem && h("p", { class: "message", "data-key": "problem" }, `It could not be updated: ${its.problem}`),
+      its.unread && h("p", { class: "message", "data-key": "unread" }, `${its.unread}. The last list stays.`),
+      h("p", { "data-key": "models" }, `Its models: ${state.models.map((one) => one.name).join(", ")}.`),
+      h("p", { class: "muted", "data-key": "how" }, how),
+    );
+  });
+}
+
 export function commands() {
   const out = h("div", { class: "answers", role: "log", tabindex: "0", "aria-label": "Commands and answers" });
   const list = h("div", { class: "commands" });
@@ -155,7 +182,7 @@ export function pastChats() {
     if (!answer) return;
     shown = chat.id;
     dialog.classList.add("one");
-    read.replaceChildren(h("p", { class: "muted" }, [chat.folder, sentWith(chat.with, state.models, state.locals)].join(", ")), ...messages(answer.messages, null));
+    read.replaceChildren(h("p", { class: "muted" }, [chat.folder, sentWith(chat.with, state.models, state.locals, state.older)].join(", ")), ...messages(answer.messages, null));
     read.scrollTop = 0;
     const back = h("button", { type: "button", class: "button back", onclick: clear }, "Back");
     const go = h("button", { type: "button", class: "button main", onclick: () => goOn(chat) }, "Continue this chat");

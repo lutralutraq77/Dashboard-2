@@ -10,6 +10,7 @@ mod git;
 mod lists;
 mod local;
 mod memory;
+mod models;
 mod office;
 mod record;
 mod run;
@@ -20,6 +21,7 @@ mod stream;
 mod testing;
 mod tools;
 mod tries;
+mod update;
 #[cfg(test)]
 mod whole_tests;
 
@@ -63,6 +65,7 @@ fn serve() -> Result<(), String> {
     let path = claude::persons_path(&files.home);
     let office = office::Office::open(files, path, run::own_program()?);
     office.answer_tools()?;
+    office.look_after_program();
     office.revive();
     plugin_kit::run(Arc::new(api::Api(office)))
 }
