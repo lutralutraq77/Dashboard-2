@@ -665,6 +665,8 @@ fn a_branch_from_elsewhere_brings_no_rules_until_a_person_trusts_it() {
     };
     assert_eq!(nas.agent(&new)["trusted"], false);
     assert!(!hello(1).contains("project,local"));
+    nas.ok(json!({ "do": "trust", "folder": nas.bin, "on": true }));
+    assert_eq!(nas.agent(&new)["trusted"], false);
     nas.ok(trust);
     assert_eq!(nas.agent(&new)["trusted"], true);
     assert!(hello(2).contains("project,local"));
@@ -731,6 +733,8 @@ fn a_move_can_be_cancelled_without_the_name_of_the_agent() {
     let (journey, size) = main.pack_for(&id, &nas);
     main.carry_to(&id, &nas, &journey);
     assert_eq!(nas.land(&journey, size)["ok"], true);
+    nas.ok(json!({ "do": "move-cancel", "move": "v0" }));
+    assert_eq!(nas.office.desks().len(), 1);
     nas.ok(json!({ "do": "move-cancel", "move": journey }));
     assert_eq!(nas.office.desks().len(), 0);
     assert!(!nas.branches().contains("hello"));
@@ -924,6 +928,20 @@ fn every_chat_of_the_conversation_goes_along_and_no_other() {
     assert_eq!(nas.texts(&new), ["The second chat", "Hello there"]);
     let chats = nas.ok(json!({ "get": "chats" }))["chats"].clone();
     assert_eq!(chats.as_array().unwrap().len(), 2, "{chats}");
+    let agent = nas.agent(&new);
+    let from = main.office.files.chats();
+    for chat in chats.as_array().unwrap() {
+        assert!(
+            from.iter()
+                .all(|c| chat["id"] != c.id && chat["session"] != c.session)
+        );
+        assert_eq!(chat["agent"], new);
+        for same in ["folder", "session", "with", "role", "title"] {
+            assert_eq!(chat[same], agent[same], "{same}");
+        }
+        // This conversation has not begun here
+        assert_eq!((&chat["spent"], &chat["used"]), (&json!(0.0), &json!(0)));
+    }
     nas.ok(json!({ "do": "send", "id": new, "text": "Hi" }));
     nas.is(&new, "done");
     let prompt = nas.file("prompts");
