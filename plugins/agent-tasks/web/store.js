@@ -8,6 +8,10 @@ export const state = {
   /** The answer to `get: everything`, see `everything` in src/office.rs. */
   agents: [],
   models: [],
+  /** Models that left the list. Agents may still use them. */
+  older: [],
+  /** Claude's program: its version, and how looking for a newer one went. */
+  program: {},
   efforts: [],
   locals: [],
   locals_problem: null,

@@ -28,7 +28,7 @@ const fn c(
     }
 }
 
-const COMMANDS: [Command; 41] = [
+const COMMANDS: [Command; 42] = [
     c("help", "get help", "", "List every command"),
     c(
         "state",
@@ -55,7 +55,7 @@ const COMMANDS: [Command; 41] = [
         "start",
         "do start",
         "text* folder* title role model effort limit minutes own_copy tries",
-        "Start an agent. own_copy=true gives it its own Git branch. tries=\"model,model\" starts one with each model, to compare",
+        "Start an agent. model=opus is the newest Opus. own_copy=true gives it its own Git branch. tries=\"model,model\" starts one with each model, to compare",
     ),
     c(
         "send",
@@ -229,6 +229,12 @@ const COMMANDS: [Command; 41] = [
         "do model-remove",
         "name*",
         "Take a local model off the list",
+    ),
+    c(
+        "update",
+        "do update",
+        "",
+        "Look for a newer version of Claude's program and install it. New models come with it",
     ),
 ];
 

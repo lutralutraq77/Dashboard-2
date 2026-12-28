@@ -2,8 +2,8 @@
 
 use std::time::Duration;
 
-/// Claude's models: the name it is called with, and the name people see. The first one is
-/// chosen for a new agent.
+/// Claude's models until Claude's program has said which ones there are, see `models.rs`: the
+/// name it is called with, and the name people see. The first one is chosen for a new agent.
 pub const MODELS: [(&str, &str); 4] = [
     ("claude-opus-5-6", "Opus 5.6"),
     ("claude-sonnet-5-6", "Sonnet 5.6"),
@@ -11,12 +11,18 @@ pub const MODELS: [(&str, &str); 4] = [
     ("claude-fable-5-2", "Fable 5.2"),
 ];
 
+/// How often Claude's program is looked at, and how often a newer one is looked for.
+pub const LOOK_FOR_PROGRAM: Duration = Duration::from_secs(60);
+pub const UPDATE_EVERY: Duration = Duration::from_secs(24 * 3600);
+/// How long an update may take.
+pub const UPDATE_FOR: Duration = Duration::from_secs(300);
+
 pub const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 
 pub fn usual_effort(model: &str) -> &'static str {
-    match model {
-        "claude-fable-5-2" => "high",
-        _ => "medium",
+    match model.starts_with("claude-fable-") {
+        true => "high",
+        false => "medium",
     }
 }
 

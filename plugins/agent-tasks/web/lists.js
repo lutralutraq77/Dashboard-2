@@ -6,7 +6,7 @@ import { patch } from "./patch.js";
 import { optionsOf } from "./pick.js";
 import { act, chosen, draw, state, tellForm } from "./store.js";
 import { field, input, keep } from "./windows.js";
-import { LEVELS, freeName, isLocal, localName, modelChoices } from "./words.js";
+import { LEVELS, claudeName, freeName, isLocal, localName, modelChoices } from "./words.js";
 
 const area = (name, value, rows, maxlength) => h("textarea", { id: name, name, class: "input", rows, maxlength }, value);
 const choose = (name, value, groups) => {
@@ -14,7 +14,7 @@ const choose = (name, value, groups) => {
   el.value = value;
   return el;
 };
-const nameOf = (model) => (isLocal(model) ? localName(model) : (state.models.find((one) => one.id === model)?.name ?? model));
+const nameOf = (model) => (isLocal(model) ? localName(model) : (claudeName(model, state.models, state.older)));
 
 const ROLES = {
   title: "Roles",

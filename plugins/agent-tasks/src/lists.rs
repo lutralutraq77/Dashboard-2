@@ -104,9 +104,9 @@ roles:
         if !plain(&self.text, LONGEST_ROLE) {
             return Err(format!("text: use at most {LONGEST_ROLE} letters"));
         }
-        // A local model may be gone for a while. That is said when an agent starts with it
-        let known = MODELS.iter().any(|(id, _)| *id == self.model);
-        if !known && !self.model.starts_with(local::PREFIX) {
+        // Models come and go. One that is gone is told when an agent starts with it
+        let ours = ["claude-", local::PREFIX];
+        if !ours.iter().any(|start| self.model.starts_with(start)) {
             return Err(format!("model: {} is not known here", self.model));
         }
         if !EFFORTS.contains(&self.effort.as_str()) {
@@ -246,6 +246,15 @@ fn lines<T: Item>(item: &T) -> String {
         text.push_str(&format!("    {field}: {value}\n"));
     }
     text
+}
+
+/// Makes the file with these items, if there is none yet.
+pub fn begin<T: Item>(file: &Path, items: &[T]) -> Result<(), String> {
+    if file.exists() {
+        return Ok(());
+    }
+    let items: String = items.iter().map(lines).collect();
+    write(file, &format!("{}{items}", T::HEAD)).map_err(|e| e.to_string())
 }
 
 /// The file as it is, or as a new one would be. Call `read` first: it tells of a file that is

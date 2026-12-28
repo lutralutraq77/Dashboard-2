@@ -94,6 +94,31 @@ test("models that cannot be used now stay in the list, but cannot be chosen", ()
   assert.deepEqual(words.usable({ ...state, key: true }), ["claude-opus-5-6", "local:big"]);
 });
 
+test("a model that left the list keeps its name and its place in the choice", () => {
+  const models = [{ id: "claude-opus-6-1", name: "Opus 6.1" }];
+  const older = [{ id: "claude-opus-5-6", name: "Opus 5.6" }];
+  const claude = (now) => words.modelChoices({ key: true, models, older, locals: [] }, now)[0].list;
+  assert.deepEqual(claude("claude-opus-5-6"), [["claude-opus-5-6", "Opus 5.6 (older)", false], ["claude-opus-6-1", "Opus 6.1", false]]);
+  for (const now of ["", "claude-opus-6-1", "local:x"]) assert.deepEqual(claude(now), [["claude-opus-6-1", "Opus 6.1", false]]);
+  assert.equal(words.sentWith({ model: "claude-opus-5-6", effort: "low" }, models, [], older), "Opus 5.6, low effort");
+  assert.equal(words.claudeName("claude-odd", models), "claude-odd");
+});
+
+test("the page says how Claude's program is doing", () => {
+  const now = 10 * 3_600_000;
+  const says = (its) => words.programSays({ version: "2.1.358", tried: now - 7_200_000, problem: "", unread: "", updating: false, by_itself: true, ...its }, now);
+  assert.equal(says({}).line, "Version 2.1.358");
+  assert.match(says({}).looked, /^Last looked for a newer one 2 ?h.* ago\.$/);
+  assert.match(says({}).how, /once a day/);
+  assert.match(says({ by_itself: false }).how, /turned off/);
+  assert.equal(says({ version: "" }).line, "Version not known");
+  assert.equal(says({ tried: 0 }).looked, "Not looked for a newer one yet.");
+  assert.equal(says({ problem: "No network" }).line, "Needs a look");
+  assert.equal(says({ unread: "Nothing" }).line, "Needs a look");
+  assert.equal(says({ problem: "No network", updating: true }).line, "Being updated");
+  assert.equal(says({ updating: true }).looked, "Looking for a newer one now.");
+});
+
 test("tries of one task are found, counted and kept", () => {
   const one = (letter, cost, group = "g1") => agent({ cost, attempt: { group, letter, gone: 0.5 }, branch: { base: "main", commits: 1 } });
   const [c, a, b] = [one("C", 0.09), one("A", 1.12), one("B", 0.38)];

@@ -59,6 +59,9 @@ is in `plugins/agent-tasks/`.
 the page shows how full it is. Roles, a pinned note, own buttons that can also send by themselves, and one task
 tried up to three ways at once, compared side by side.
 
+**Agents, new models by themselves.** The page offers the models that Claude Code on this server names, so a new
+one needs no new version of the plugin. Claude Code is updated once a day while no agent works, or from More.
+
 **The Blender plugin.** Blender without a display: a 3D view to move and change objects, scripts, a
 render queue and undo. Each job runs locked away from the person's other files and the network. Its
 `AGENTS.md` explains it.
@@ -142,9 +145,12 @@ A comparison with the mock-up, page by page, and a list of what stays different.
 - An agent with a real local model (Qwen3 4B in llama.cpp, without a graphics card): it read a file
   and wrote another in its own copy, very slowly. It made no plan and did not end by itself, so
   use a larger model. Qwen2.5 1.5B was turned down, because it could not use a tool.
+- New models with the real Claude Code: version 2.1.250 named Opus 5, was updated to 2.1.358 from the page, and the
+  list then had Opus 5.6. This needed no key and sent no message.
 
 ## Not checked
 
+- Updating Claude Code when it was installed in another way than with npm.
 - Blender on a graphics card, `mainlib-blender get` against the real download site, and any Blender
   other than 5.3.1. The oldest it accepts is 4.2.
 - An agent with one of Claude's models. That needs a key.

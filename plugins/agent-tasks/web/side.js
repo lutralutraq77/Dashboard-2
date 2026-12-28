@@ -4,7 +4,7 @@ import { h, stateMark } from "/dom.js";
 import { about } from "./about.js";
 import { chosen, state } from "./store.js";
 import { changes } from "./text.js";
-import { ago, canMerge, count, currentStep, dollars, doneSteps, isFinished, isQuiet, lines, markOf, planOf, progressOf, time, tokens, triesOf, waitingSteps, wordOf } from "./words.js";
+import { ago, canMerge, count, currentStep, dollars, doneSteps, isFinished, isQuiet, lines, markOf, planOf, programSays, progressOf, time, tokens, triesOf, waitingSteps, wordOf } from "./words.js";
 
 /** Under this width the two sides are below each other. The same number is in page.css. */
 export const narrow = matchMedia("(max-width: 719px)");
@@ -171,6 +171,7 @@ export function foot(now) {
         item("Roles", "roles", "What a new agent can start as"),
         item("Your buttons", "buttons", "Messages you send often"),
         item("Claude API key", "key", state.key ? "Saved on this server" : "Not set"),
+        state.claude && item("Claude Code", "program", programSays(state.program, now).line),
         item("Local models", "models", state.locals.length ? count(state.locals.length, "model") : "None yet"),
         item("Commands", "commands", "Work with short text commands"),
       ),

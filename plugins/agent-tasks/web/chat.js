@@ -38,7 +38,7 @@ function draw(message, steps, live) {
     const [part] = list;
     return part.kind === "problem" ? h("p", { class: "message" }, part.text) : format(part.text, steps);
   };
-  const by = message.with && !live && [sentWith(message.with, state.models, state.locals), message.took > 0 && time(message.took)].filter(Boolean).join(", ");
+  const by = message.with && !live && [sentWith(message.with, state.models, state.locals, state.older), message.took > 0 && time(message.took)].filter(Boolean).join(", ");
   return h("div", { class: "theirs", "data-key": key }, parts.map(show), live && !message.parts.length && h("p", { class: "muted" }, "Starting"), by && h("p", { class: "by" }, by));
 }
 
@@ -85,7 +85,7 @@ function queue(agent) {
     "div",
     { class: "queue", "data-key": "queue" },
     h("header", { class: "row" }, h("span", {}, `${held ? "On hold" : "Up next"}, ${count(agent.queue.length, "message")}`), held && button("Continue", "continue"), agent.queue.some((item) => !item.answer) && button("Clear", "clear")),
-    h("ul", {}, agent.queue.map((item) => h("li", { "data-key": item.id }, h("span", {}, item.text), h("small", { class: "muted" }, sentWith(item.with, state.models, state.locals)), !item.answer && button("Remove", "unqueue", { "data-id": item.id })))),
+    h("ul", {}, agent.queue.map((item) => h("li", { "data-key": item.id }, h("span", {}, item.text), h("small", { class: "muted" }, sentWith(item.with, state.models, state.locals, state.older)), !item.answer && button("Remove", "unqueue", { "data-id": item.id })))),
   );
 }
 

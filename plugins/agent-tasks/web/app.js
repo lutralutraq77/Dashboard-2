@@ -6,7 +6,7 @@
 //   compare.js  several tries of one task beside each other
 //   about.js    an agent's memory, role and pinned note, on the left side
 //   bar.js      the box to type in, pick.js the options of its lists
-//   windows.js  past chats, key, limits, commands
+//   windows.js  past chats, key, limits, commands, Claude's program
 //   models.js   the window for local models, lists.js those for roles, buttons and the note
 //   words.js    states, times and numbers in words; read.js the text of answers (both tested)
 //
@@ -256,6 +256,7 @@ const ACTIONS = {
   limits: windows.limits,
   remove: windows.remove,
   key: windows.key,
+  program: windows.program,
   models,
   roles: () => lists.roles(state.view === "new" ? state.fresh.role : ""),
   buttons: () => lists.buttons(),

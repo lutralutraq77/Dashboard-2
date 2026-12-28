@@ -53,7 +53,7 @@ function card(agent) {
     h(
       "dl",
       { class: "small" },
-      fact("Model", sentWith(agent.with, state.models, state.locals)),
+      fact("Model", sentWith(agent.with, state.models, state.locals, state.older)),
       agent.role && fact("Role", agent.role.name),
       fact("Steps", plan.length ? `${doneSteps(agent).length} of ${plan.length} done` : "No plan yet"),
       fact("Tests", agent.tests || (isFinished(agent) ? "Not reported" : "Not run yet")),

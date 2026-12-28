@@ -37,6 +37,7 @@ use crate::{
     settings::{LEAST_MEMORY, LOOK_EVERY, NOTE_EVERY, PATIENCE, STOPPING, TRY_FOR},
     stream::{Heard, Problem, changes_files, edits_files, hear, in_words, wish},
     tools::{self, Call},
+    update,
 };
 
 /// Sends a signal to a program that this one started.
@@ -81,6 +82,7 @@ impl Office {
     /// Works on one message from start to end. Every way out goes through `wrap_up`.
     pub fn run(self: &Arc<Self>, desk: &Arc<Desk>, next: Queued) {
         let began = Instant::now();
+        let _in_use = update::in_use(&self.files);
         let started = self.prepare(desk, &next);
         let ending = match started {
             Ok(None) => return,
@@ -968,6 +970,26 @@ fn spawn(command: &mut Command, place: &Path, prompt: String) -> Result<Child, S
     Ok(child)
 }
 
+/// Runs a program to its end: whether it worked, and all it printed.
+pub fn output(
+    mut command: Command,
+    place: &Path,
+    input: String,
+    longest: Duration,
+) -> Result<(bool, String), String> {
+    let child = spawn(&mut command, place, input)?;
+    let pid = child.id();
+    let (send, receive) = mpsc::channel();
+    thread::spawn(move || send.send(child.wait_with_output()));
+    let Ok(out) = receive.recv_timeout(longest) else {
+        let _ = killpg(Pid::from_raw(pid as i32), Signal::SIGKILL);
+        return Err(format!("It took longer than {} seconds", longest.as_secs()));
+    };
+    let out = out.map_err(|e| e.to_string())?;
+    let said = [out.stdout, out.stderr].map(|part| String::from_utf8_lossy(&part).into_owned());
+    Ok((out.status.success(), said.join("\n")))
+}
+
 /// Collects the end of what a program says about its problems.
 fn last_words(mut errors: impl Read + Send + 'static) -> thread::JoinHandle<String> {
     thread::spawn(move || {
@@ -1084,6 +1106,7 @@ pub fn try_model(office: &Office, program: &Path, model: &Local) -> Result<(), S
         ..model.clone()
     };
     let word = new_id('w');
+    let _in_use = update::in_use(&office.files);
     let place = office.files.state.join("try");
     crate::files::write(&place.join("word.txt"), &word).map_err(|e| e.to_string())?;
     let mut command = claude::command(
@@ -1152,6 +1175,25 @@ mod tests {
             most,
         )
         .unwrap()
+    }
+
+    #[test]
+    fn a_program_is_heard_to_its_end_but_not_for_ever() {
+        let place = crate::testing::temp_dir();
+        let say = |script: &str, seconds| {
+            let mut command = Command::new("bash");
+            command.args(["-c", script]);
+            let longest = Duration::from_secs(seconds);
+            output(command, &place, "in\n".into(), longest)
+        };
+        let (worked, said) = say("cat; echo out; echo bad >&2", 20).unwrap();
+        assert!(worked);
+        assert_eq!(said, "in\nout\n\nbad\n");
+        assert!(!say("exit 3", 20).unwrap().0);
+        let began = Instant::now();
+        let late = say("sleep 15 & wait", 1).unwrap_err();
+        assert!(late.contains("longer than 1 seconds"), "{late}");
+        assert!(began.elapsed() < Duration::from_secs(10));
     }
 
     #[test]

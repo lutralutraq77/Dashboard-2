@@ -16,9 +16,11 @@ use crate::{
     files::{Files, write},
     local::{self, Local},
     memory,
+    models::Known,
     record::{Choice, Tokens},
     run,
-    settings::{LIMIT, MODELS, usual_effort},
+    settings::{LIMIT, usual_effort},
+    update,
 };
 
 #[derive(Deserialize)]
@@ -147,21 +149,21 @@ fn write_mark(mark: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// A model by its id or its name, such as Opus 5.6.
-fn model(wanted: &str) -> Result<String, String> {
+/// A model by its id, its name such as Opus 5.6, or its kind such as opus.
+fn model(wanted: &str, known: &Known) -> Result<String, String> {
     if wanted.is_empty() {
-        return Ok(MODELS[0].0.into());
+        return Ok(known.first().into());
     }
     if wanted.starts_with(local::PREFIX) {
         return Ok(wanted.into());
     }
-    let same = |(id, name): &&(&str, &str)| *id == wanted || name.eq_ignore_ascii_case(wanted);
-    let found = MODELS.iter().find(same).map(|(id, _)| id.to_string());
+    let found = known.find(wanted);
     found.ok_or_else(|| format!("The model {wanted} is not known here"))
 }
 
 fn attempt(step: &Step, files: &Files, path: &str) -> Result<Outcomes, String> {
-    let model = model(&step.model)?;
+    let _in_use = update::in_use(files);
+    let model = model(&step.model, &Known::read(files))?;
     let effort = if step.effort.is_empty() {
         usual_effort(&model)
     } else {
@@ -278,6 +280,31 @@ mod tests {
 
     fn perform_in(place: &Place, changes: Value) -> Outcomes {
         perform(&step(changes), &place.office.files, &place.office.path)
+    }
+
+    #[test]
+    fn a_step_takes_the_newest_model() {
+        let files = crate::files::tests::files();
+        let mut known = Known::default();
+        assert_eq!(model("", &known).unwrap(), "claude-opus-5-6");
+        known.models[0].id = "claude-opus-6-1".into();
+        known.models[0].name = "Opus 6.1".into();
+        known.save(&files);
+        let known = Known::read(&files);
+        for (wanted, id) in [
+            ("", "claude-opus-6-1"),
+            ("opus", "claude-opus-6-1"),
+            ("opus 6.1", "claude-opus-6-1"),
+            ("Opus 5.6", "claude-opus-5-6"),
+            ("local:x", "local:x"),
+        ] {
+            assert_eq!(model(wanted, &known).unwrap(), id, "{wanted}");
+        }
+        assert!(
+            model("gpt", &known)
+                .unwrap_err()
+                .contains("gpt is not known")
+        );
     }
 
     #[test]

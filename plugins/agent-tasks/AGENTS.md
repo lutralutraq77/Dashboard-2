@@ -11,7 +11,7 @@ time. The agent reports its plan and asks for permission through a small tool se
 same program started as `mainlib-agents mcp` and talks to it over a socket.
 
 What it keeps is in `~/.local/state/mainlib/agent-tasks/`: `agents/` (a record and a log for each),
-`chats/`, `trees/` (each agent's own copy of a project), `steps/` (results for Workflow), `key` and
+`chats/`, `models.json` (Claude's models, and the version of its program), `trees/` (each agent's own copy of a project), `steps/` (results for Workflow), `key` and
 `trusted.json`. In `~/.config/mainlib/` are the lists that a person may also edit by hand: local
 models in `agents.yaml`, roles in `agent-roles.yaml` and own buttons in `agent-buttons.yaml`.
 
@@ -24,7 +24,7 @@ told the real size, or a long chat would fail instead of being shortened.
 
 | File | What is in it |
 | --- | --- |
-| `src/settings.rs` | Models, limits, waiting times, and what agents are told about the page. Start here |
+| `src/settings.rs` | The first models, limits, waiting times, and what agents are told about the page. Start here |
 | `src/record.rs` | What is known about an agent, and the rules for plan, queue and permissions |
 | `src/office.rs` | All agents of a person: start, stop, queue, merge, chats |
 | `src/tries.rs` | One task tried several ways: starting, sharing the money, keeping one |
@@ -34,6 +34,8 @@ told the real size, or a long chat would fail instead of being shortened.
 | `src/run.rs` | One run of Claude's program, questions and permissions |
 | `src/stream.rs` | Reads Claude's JSON lines and puts tools in plain words |
 | `src/claude.rs` | Finds Claude's program and starts it with the right options |
+| `src/models.rs` | Which of Claude's models there are: asks Claude's program, and keeps the list |
+| `src/update.rs` | Keeps Claude's program up to date, while no agent works |
 | `src/tools.rs` | The tools an agent reports with |
 | `src/git.rs` | Copies, commits, changes and merging |
 | `src/local.rs` | Local models, and the check that their address is on an own network |
@@ -55,16 +57,25 @@ told the real size, or a long chat would fail instead of being shortened.
 - **A button sends by itself once** for each job a person gave, and only if files changed. Its own
   message never sets off another one.
 - **A role is copied into its agent**, so changing the role later changes no agent.
+- **A model that left the list still works** for the agents and roles that have it.
+- **The program is only updated while no agent works**, here or for a step of Workflow: `in_use()` in
+  `update.rs` is held during every run.
 - **No sample data.** What an agent did not report is left out.
 
 ## Recipes
 
-**Change a model or a limit.** `settings.rs`.
+**Change a limit.** `settings.rs`.
+
+**A new model of Claude** needs no change here: the list comes from Claude's program. `MODELS` in
+`settings.rs` is only what the page shows until that has answered, and what an older program does not know
+yet. Move it along when you are there anyway. The usual effort of a kind of model is in `usual_effort()`.
 
 **Support another program for local models.** Its place for the memory size goes in `ask()` in
 `memory.rs`, and its name and address in `RUNNERS` in `web/models.js`.
 
-**After an update of Claude's program.** Check that it still shortens a chat where the page says:
+**After an update of Claude's program.** It updates by itself, so look now and then. Check that it still
+answers `ask()` in `models.rs` with its models, that `problem_in()` in `update.rs` still understands what
+`claude update` prints, and that it still shortens a chat where the page says:
 `PROGRAM_STOPS` and `PROGRAM_KEEPS` in `memory.rs`. How it was measured is in `docs/STATUS.md`.
 
 **Add something the page can do.** Add it to `act()` or `get()` in `api.rs`, to `COMMANDS` in
