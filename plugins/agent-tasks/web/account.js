@@ -68,7 +68,7 @@ function plan({ uses, plan: its, sign_in }, own, name) {
       "section",
       { class: "fields", "data-key": "sign-in" },
       h("h3", {}, "Your Claude plan"),
-      h("p", {}, its.has_own_key ? "The settings of Claude Code on this server bring an API key of their own, so your plan would not be used. Take the key out of ~/.claude/settings.json first." : own ? "Agents can use your plan, such as Pro or Max. You sign in with Claude's own program, once on each server. This page never sees your sign-in." : `You are not signed in with a plan on ${name}. You do that on ${name} itself.`),
+      h("p", {}, its.has_own_key ? "The settings of Claude Code on this server bring an account of their own, such as an API key, a token or a cloud provider, so your plan would not be used. Take it out of ~/.claude/settings.json first." : own ? "Agents can use your plan, such as Pro or Max. You sign in with Claude's own program, once on each server. This page never sees your sign-in." : `You are not signed in with a plan on ${name}. You do that on ${name} itself.`),
       own && !its.has_own_key && h("ol", { class: "steps" }, steps.map((step) => h("li", {}, step))),
       its.problem && h("p", { class: "message" }, `${its.problem}.`),
     );

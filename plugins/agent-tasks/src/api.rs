@@ -1,7 +1,7 @@
 //! The requests of the page. A request with `do` changes something; one with `get` only reads.
 //! Text commands become the same requests in `commands.rs`, so both go through these checks.
 
-use std::{fs, path::Path, sync::Arc};
+use std::{fs, path::Path, sync::Arc, thread};
 
 use plugin_kit::{Answer, Caller, Events, Link, Program};
 use serde::Deserialize;
@@ -360,8 +360,9 @@ impl Office {
             "key" => self.set_key(f.key.trim())?,
             "account" => self.choose_account(&f.uses)?,
             "plan-look" => {
-                self.read_plan();
-                return Ok(json!({ "account": self.about_account() }));
+                // This can take longer than a page waits. The answer comes as news
+                let office = self.clone();
+                thread::spawn(move || office.read_plan());
             }
             "trust" => {
                 let folder = self.folder(&f.folder)?;
@@ -586,9 +587,10 @@ impl Office {
                 .field("key")
                 .hint("It starts with sk-ant-."));
         }
-        // Whoever works with the plan does not begin to pay for a key by saving one
-        if self.files.key().is_none() && Plan::read(&self.files).signed_in {
-            let chosen = self.files.choose_plan(true);
+        // Whoever works with the plan does not begin to pay for a key by saving one, and whoever
+        // is not signed in wants to use it
+        if self.files.key().is_none() {
+            let chosen = self.files.choose_plan(Plan::read(&self.files).signed_in);
             chosen.map_err(|e| sentence(e.to_string()))?;
         }
         self.files

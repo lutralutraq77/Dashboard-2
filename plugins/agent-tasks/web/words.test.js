@@ -222,6 +222,7 @@ test("the page says what pays for Claude's models", () => {
   assert.equal(words.paidWith(side()), "your Claude plan on nas");
   assert.equal(words.paidWith(side({ uses: "key" })), "the key on nas");
   assert.match(words.dollarsSay(side()), /^Your plan covers this/);
+  assert.match(words.dollarsSay(side({}, { extra: true })), /above them is charged to you/);
   // An older version on the other server says nothing about an account
   for (const other of [side({ uses: "key" }), side({}, { signed_in: false }), { name: "nas" }]) assert.equal(words.dollarsSay(other), "");
   assert.equal(words.paidWith({ name: "nas" }), "the key on nas");

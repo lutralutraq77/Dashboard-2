@@ -62,7 +62,8 @@ told the real size, or a long chat would fail instead of being shortened.
   person runs `claude auth login` in a terminal. Never add a form for it, and never read the file it leaves, only its
   size and time. What the program says about the account goes to the page without the address.
 - **The account that a person chose is never swapped.** When the sign-in has ended, an agent does not go on with the
-  key, and a run for the plan that starts with a key is stopped before it can cost anything (`Why::Key`).
+  key, and a run for the plan that starts with a key is stopped before it can cost anything (`Why::Key`). The program says nothing about other accounts, such as Bedrock, so
+  `brings_account()` in `claude.rs` looks for those in the settings of a trusted project.
 - **Nothing from a project folder runs before the person trusts it.** See `claude.rs`.
 - **A merge is all or nothing**, and only for an agent that has stopped.
 - **A step for Workflow never runs twice.** If it is not sure, it says `unknown`.

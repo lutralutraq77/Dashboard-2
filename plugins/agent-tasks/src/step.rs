@@ -236,14 +236,8 @@ fn attempt(step: &Step, files: &Files, path: &str) -> Result<Outcomes, String> {
         other => format!("{}\n\n<input>\n{other}\n</input>", step.prompt),
     };
     let longest = Duration::from_secs(step.time_limit.unwrap_or(600).clamp(1, 24 * 3600));
-    let out = run::plain_with(
-        command,
-        &place,
-        prompt,
-        longest,
-        step.token_budget,
-        run::uses_plan(&with, files),
-    )?;
+    let plan = run::uses_plan(&with, &command);
+    let out = run::plain_with(command, &place, prompt, longest, step.token_budget, plan)?;
     let used = out.tokens.input + out.tokens.output;
     let over = step.token_budget.filter(|most| used > *most);
     let error = match (over, out.problem) {

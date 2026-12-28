@@ -252,7 +252,7 @@ const COMMANDS: [Command; 46] = [
         "plan-look",
         "do plan-look",
         "",
-        "Ask Claude's program again how much of the Claude plan is used",
+        "Ask Claude's program again how much of the Claude plan is used. The answer is in everything, a moment later",
     ),
     c(
         "update",

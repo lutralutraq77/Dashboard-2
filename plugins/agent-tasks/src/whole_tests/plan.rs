@@ -173,8 +173,13 @@ fn a_person_chooses_between_the_plan_and_the_key() {
     // With the plan chosen, the key is no way out when the sign-in has ended
     assert_eq!(choose("plan")["ok"], true);
     place.says("signed", OUT);
-    let answer = place.ok(json!({ "do": "plan-look" }));
-    assert_eq!(answer["account"]["plan"]["signed_in"], false);
+    place.ok(json!({ "do": "plan-look" }));
+    // The answer comes a moment later
+    let began = Instant::now();
+    while place.account()["plan"]["signed_in"] == true {
+        assert!(began.elapsed() < Duration::from_secs(10));
+        thread::sleep(Duration::from_millis(20));
+    }
     let refused = place.try_to_start();
     assert!(
         refused["error"].as_str().unwrap().contains("any more"),
@@ -242,4 +247,71 @@ fn a_program_that_does_not_answer_changes_nothing() {
         "Claude Code gave no answer"
     );
     assert_eq!(place.office.files.account(), Account::Plan);
+}
+
+#[test]
+fn a_project_never_brings_another_account_for_the_plan() {
+    let place = Place::signed(IN);
+    place.office.read_plan();
+    let folder = PathBuf::from(&place.project).join(".claude");
+    fs::create_dir_all(&folder).unwrap();
+    let brings = |text: &str| fs::write(folder.join("settings.json"), text).unwrap();
+    // The program says nothing about this one when it begins
+    brings(r#"{"env":{"CLAUDE_CODE_USE_BEDROCK":"1"}}"#);
+    let id = place.start("Say hello", false);
+    place.is(&id, "done");
+
+    // Only now do its settings count
+    place.ok(json!({ "do": "trust", "folder": place.project, "on": true }));
+    let id = place.start("Say hello", false);
+    let log = place.is(&id, "failed")["log"].to_string();
+    assert!(log.contains("(CLAUDE_CODE_USE_BEDROCK)"), "{log}");
+    place.ok(json!({ "do": "key", "key": KEY }));
+    place.ok(json!({ "do": "account", "uses": "key" }));
+    let id = place.start("Say hello", false);
+    place.is(&id, "done");
+}
+
+#[test]
+fn the_limits_are_not_asked_for_while_agents_use_the_key() {
+    let place = Place::signed(IN);
+    place.ok(json!({ "do": "key", "key": KEY }));
+    // Nobody was signed in as far as is known, so the key is what they want
+    assert_eq!(place.account()["uses"], "key");
+    place.office.look_at_plan();
+    assert_eq!(place.account()["plan"]["signed_in"], true);
+    assert_eq!(place.file("question"), "");
+    // Choosing the plan asks for them, and so does a person who wants to see them
+    place.ok(json!({ "do": "account", "uses": "plan" }));
+    place.office.look_at_plan();
+    assert_eq!(place.account()["plan"]["limits"][0]["used"], 42.0);
+    place.ok(json!({ "do": "account", "uses": "key" }));
+    place.says("limits", &limits(50.0, 20.0));
+    place.office.look_at_plan();
+    assert_eq!(place.account()["plan"]["limits"][0]["used"], 42.0);
+    place.office.read_plan();
+    assert_eq!(place.account()["plan"]["limits"][0]["used"], 50.0);
+}
+
+#[test]
+fn a_new_key_is_used_when_the_plan_is_gone() {
+    let place = Place::signed(IN);
+    place.office.read_plan();
+    for (signed, uses) in [(IN, "plan"), (OUT, "key")] {
+        place.says("signed", signed);
+        place.office.read_plan();
+        place.ok(json!({ "do": "key", "key": KEY }));
+        assert_eq!(place.account()["uses"], uses);
+        place.ok(json!({ "do": "key", "key": "" }));
+    }
+}
+
+#[test]
+fn a_program_that_fails_is_not_asked_all_the_time() {
+    let place = Place::signed("unknown command");
+    place.office.look_at_plan();
+    place.office.look_at_plan();
+    assert_eq!(place.looked(), 1);
+    let plan = Plan::read(&place.office.files);
+    assert!(plan.unsure && !plan.signed_in);
 }

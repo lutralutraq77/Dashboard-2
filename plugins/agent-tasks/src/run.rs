@@ -4,6 +4,7 @@
 use std::{
     collections::HashMap,
     env,
+    ffi::OsStr,
     io::{self, BufRead, BufReader, Read, Write},
     os::unix::{
         fs::PermissionsExt,
@@ -25,7 +26,7 @@ use serde_json::{Value, json};
 
 use crate::{
     claude::{self, Run},
-    files::{Account, Files, Message, Part, PartKind, new_id, new_session, now},
+    files::{Message, Part, PartKind, new_id, new_session, now},
     git,
     local::{self, Local},
     memory::{self, Fit},
@@ -65,9 +66,11 @@ fn harder(asked: Duration) -> Option<Signal> {
 const ANOTHER_KEY: &str = "It was stopped before it began: the settings of this project or of \
 Claude Code bring an API key, but you chose your plan. Take that key out, or choose an API key under More";
 
-/// Whether a run with this model uses the person's Claude plan.
-pub fn uses_plan(with: &Choice, files: &Files) -> bool {
-    !with.model.starts_with(local::PREFIX) && files.account() == Account::Plan
+/// Whether a run uses the person's Claude plan. The command says it, because the person may have
+/// chosen another account since it was made.
+pub fn uses_plan(with: &Choice, command: &Command) -> bool {
+    let has_key = |arg: &OsStr| arg.to_string_lossy().contains("apiKeyHelper");
+    !with.model.starts_with(local::PREFIX) && !command.get_args().any(has_key)
 }
 
 /// How a run ended, before it is known who wanted that.
@@ -134,7 +137,7 @@ impl Office {
             held: 0.0,
             note: String::new(),
             since_note: 0,
-            plan: uses_plan(&next.with, &self.files),
+            plan: false,
         });
         let mut agent = state.agent.clone();
         drop(state);
@@ -180,11 +183,19 @@ impl Office {
         );
         crate::files::write(&config, &text.to_string()).map_err(|e| e.to_string())?;
         let mut command = self.claude(&next.with, &config)?;
+        let plan = uses_plan(&next.with, &command);
+        let trusted = self.trusts(&agent);
+        if let Some(name) = claude::brings_account(&place).filter(|_| plan && trusted) {
+            return Err(format!(
+                "The settings of this project bring an account of their own ({name}), but you chose your \
+                 plan. Take that out of its .claude folder, or stop trusting the folder"
+            ));
+        }
         command.args(claude::args(&Run {
             with: &next.with,
             session: &agent.session,
             resume: agent.begun,
-            trusted: self.trusts(&agent),
+            trusted,
             own_copy: agent.branch.is_some(),
             left,
             tools: &config,
@@ -207,6 +218,7 @@ impl Office {
         let child = spawn(&mut command, &place, prompt)?;
         if let Some(live) = &mut state.live {
             live.pid = Some(child.id());
+            live.plan = plan;
             live.note = agent.pin;
         }
         state.agent.begun = true;

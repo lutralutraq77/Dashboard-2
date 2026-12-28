@@ -164,7 +164,11 @@ const usesPlan = ({ account }) => account?.uses === "plan" && account.plan.signe
 export const paidWith = (side) => (usesPlan(side) ? `your Claude plan on ${side.name}` : `the key on ${side.name}`);
 
 /** What the dollars of an agent mean when a plan pays. */
-export const dollarsSay = (side) => (usesPlan(side) ? "Your plan covers this. The dollars are what it would cost with an API key." : "");
+export function dollarsSay(side) {
+  if (!usesPlan(side)) return "";
+  const covers = side.account.plan.extra ? "Your plan covers this up to its limits. Work above them is charged to you as extra usage." : "Your plan covers this.";
+  return `${covers} The dollars are what it would cost with an API key.`;
+}
 
 /** The account in a few words, for the menu. */
 export function accountSays({ uses, key, plan }) {

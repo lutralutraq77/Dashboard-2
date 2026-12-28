@@ -40,7 +40,8 @@ pub struct Plan {
     pub signed_in: bool,
     /// Such as Max 5x.
     pub name: String,
-    /// The program's own settings bring an API key, which would be used in place of the plan.
+    /// The program's own settings bring another account, such as an API key, a token or a cloud
+    /// provider. It would be used in place of the plan.
     pub has_own_key: bool,
     pub limits: Vec<Limit>,
     /// What goes over the limits is charged, because the person switched that on at Claude.
@@ -48,6 +49,9 @@ pub struct Plan {
     /// When the limits were asked for, and why that did not work.
     pub read: Time,
     pub problem: String,
+    /// When the program was last asked for anything, and whether it said which account it has.
+    pub tried: Time,
+    pub unsure: bool,
     /// How the files with the sign-in and the settings were then. Another one is asked about again.
     pub stamp: String,
 }
@@ -76,10 +80,14 @@ impl Plan {
     /// Asks the program which account it has, and for the limits if `limits` is set.
     fn refresh(&mut self, program: &Path, path: &str, files: &Files, limits: bool) {
         self.problem.clear();
+        self.tried = now();
+        // From before asking: what changes meanwhile is asked about again
+        self.stamp = sign_in(&files.home);
         match ask_account(program, path, files) {
             Ok(said) => self.take_account(&said),
             Err(problem) => self.problem = problem,
         }
+        self.unsure = !self.problem.is_empty();
         if !self.signed_in {
             self.limits.clear();
         } else if limits && self.problem.is_empty() {
@@ -89,14 +97,13 @@ impl Plan {
                 Err(problem) => self.problem = problem,
             }
         }
-        // Asking can renew the sign-in, so this comes last
-        self.stamp = sign_in(&files.home);
     }
 
     fn take_account(&mut self, said: &Value) {
         let word = |name: &str| said[name].as_str().unwrap_or_default();
         self.signed_in = said["loggedIn"] == true && word("authMethod") == "claude.ai";
-        self.has_own_key = matches!(word("authMethod"), "api_key" | "api_key_helper");
+        let others = !matches!(word("authMethod"), "claude.ai" | "console" | "none" | "");
+        self.has_own_key = said["loggedIn"] == true && others;
         self.name = match self.signed_in {
             true => name_of(word("subscriptionType"), word("planTier")),
             false => String::new(),
@@ -117,8 +124,8 @@ impl Plan {
     /// Whether the program should be asked again.
     fn is_due(&self, now: Time, stamp: &str, wanted: bool, busy: bool) -> bool {
         let every = if busy { PLAN_IN_USE } else { PLAN_AT_REST };
-        let old = now.saturating_sub(self.read) >= every.as_millis() as u64;
-        self.stamp != stamp || (wanted && self.signed_in && old)
+        let old = now.saturating_sub(self.tried) >= every.as_millis() as u64;
+        self.stamp != stamp || (wanted && (self.signed_in || self.unsure) && old)
     }
 }
 
@@ -191,34 +198,40 @@ impl Office {
     pub fn look_after_plan(self: &std::sync::Arc<Self>) {
         let office = self.clone();
         thread::spawn(move || {
-            office.read_plan();
             loop {
-                thread::sleep(LOOK_AT_SIGN_IN);
                 office.look_at_plan();
+                thread::sleep(LOOK_AT_SIGN_IN);
             }
         });
     }
 
     /// Asks about the plan again if something may have changed.
     pub fn look_at_plan(&self) {
+        // Whoever waits here finds the answer of the one before
+        let _turn = self.asking_plan.lock().unwrap_or_else(|e| e.into_inner());
         let wanted = self.files.account() == Account::Plan;
         let busy = wanted && self.desks().iter().any(|d| d.lock().live.is_some());
         let used = self.used_plan.swap(false, Ordering::SeqCst);
         let stamp = sign_in(&self.files.home);
         if used || Plan::read(&self.files).is_due(now(), &stamp, wanted, busy) {
-            self.read_plan();
+            self.ask_plan(wanted || used);
         }
     }
 
+    /// Asks about the plan and its limits now, also when agents use the key.
     pub fn read_plan(&self) {
+        self.used_plan.store(true, Ordering::SeqCst);
+        self.look_at_plan();
+    }
+
+    fn ask_plan(&self, limits: bool) {
         let Some(program) = &self.program else { return };
         if self.updating.load(Ordering::SeqCst) {
             return;
         }
-        let _turn = self.asking_plan.lock().unwrap_or_else(|e| e.into_inner());
         let before = Plan::read(&self.files);
         let mut plan = before.clone();
-        plan.refresh(program, &self.path, &self.files, true);
+        plan.refresh(program, &self.path, &self.files, limits);
         plan.save(&self.files);
         if (plan.signed_in, &plan.name) != (before.signed_in, &before.name) {
             // The models that can be used follow from it
@@ -263,6 +276,8 @@ impl Office {
         };
         let saved = self.files.choose_plan(plan);
         saved.map_err(|e| crate::office::sentence(e.to_string()))?;
+        // The numbers may be old by now
+        self.used_plan.fetch_or(plan, Ordering::SeqCst);
         self.tell_all();
         Ok(())
     }
@@ -311,6 +326,8 @@ mod tests {
         // These are billed for each use
         assert_eq!(say(true, "api_key_helper"), (false, true, "".into()));
         assert_eq!(say(true, "api_key"), (false, true, "".into()));
+        assert_eq!(say(true, "oauth_token"), (false, true, "".into()));
+        assert_eq!(say(true, "third_party"), (false, true, "".into()));
         assert_eq!(say(true, "console"), (false, false, "".into()));
         assert_eq!(say(false, "none"), (false, false, "".into()));
         assert_eq!(say(false, "claude.ai"), (false, false, "".into()));
@@ -354,7 +371,7 @@ mod tests {
     fn it_is_asked_again_when_something_changed_or_time_went_by() {
         let plan = Plan {
             signed_in: true,
-            read: 1000,
+            tried: 1000,
             stamp: "s".into(),
             ..Plan::default()
         };
@@ -374,6 +391,13 @@ mod tests {
             ..plan
         };
         assert!(!out.is_due(1000 + later, "s", true, true));
+        // The program did not say whether it is signed in
+        let unsure = Plan {
+            unsure: true,
+            ..out
+        };
+        assert!(!unsure.is_due(999 + soon, "s", true, true));
+        assert!(unsure.is_due(1000 + later, "s", true, false));
     }
 
     #[test]
