@@ -209,3 +209,46 @@ test("what an agent has spent counts its helper", () => {
   assert.equal(words.spentBy({ cost: 1, spent: 1.5 }), 1.5);
   assert.equal(words.spentBy({ cost: 1 }), 1);
 });
+
+const account = (more = {}, plan = {}) => ({ uses: "plan", key: false, sign_in: "claude auth login", ...more, plan: { signed_in: true, name: "Max 5x", limits: [], ...plan } });
+
+test("the page says what pays for Claude's models", () => {
+  assert.equal(words.accountSays(account()), "Uses your Max 5x plan");
+  assert.equal(words.accountSays(account({}, { name: "" })), "Uses your plan");
+  assert.equal(words.accountSays(account({ uses: "key", key: true })), "Uses your API key");
+  assert.equal(words.accountSays(account({}, { signed_in: false })), "Not set");
+  assert.equal(words.accountSays(account({ key: true }, { signed_in: false })), "Sign in to your plan again");
+  const side = (more, plan) => ({ name: "nas", account: account(more, plan) });
+  assert.equal(words.paidWith(side()), "your Claude plan on nas");
+  assert.equal(words.paidWith(side({ uses: "key" })), "the key on nas");
+  assert.match(words.dollarsSay(side()), /^Your plan covers this/);
+  // An older version on the other server says nothing about an account
+  for (const other of [side({ uses: "key" }), side({}, { signed_in: false }), { name: "nas" }]) assert.equal(words.dollarsSay(other), "");
+  assert.equal(words.paidWith({ name: "nas" }), "the key on nas");
+  assert.equal(words.modelChoices({ key: false, models: [], locals: [], account: account() })[0].label, "Claude, needs your plan or an API key");
+});
+
+test("a limit of the plan says how full it is and when it starts again", () => {
+  const now = Date.parse("2026-12-28T23:00:00Z");
+  const says = (used, resets) => words.limitSays({ name: "Week", used, resets }, now);
+  assert.deepEqual(says(42.9, "2026-12-29T02:30:00Z"), { name: "Week", used: 42, level: "", when: "Starts again in 3h 30m" });
+  assert.deepEqual([79.9, 80, 99.9, 100].map((used) => says(used, null).level), ["", "near", "near", "full"]);
+  assert.equal(says(5, null).when, "");
+  assert.deepEqual(says(100, "2026-12-28T22:59:00Z"), { name: "Week", used: 0, level: "", when: "Has started again" });
+  // The weekday is the one where the person is
+  const later = new Date(2027, 0, 1, 9, 5);
+  assert.equal(words.limitSays({ name: "Week", used: 1, resets: later.toISOString() }, later - 3 * 86_400_000).when, "Starts again Friday at 09:05");
+});
+
+test("the rings show the two main limits, and another one only when it is nearly full", () => {
+  const limits = (third) => [["5 hours", 10], ["Week", 20], ["Week, Opus", third]].map(([name, used]) => ({ name, used, resets: null }));
+  const side = (third, more, plan) => ({ name: "nas", account: account(more, { limits: limits(third), ...plan }) });
+  const names = (side, model = "claude-opus-5-6") => words.ringsOf(side, model, 0).map((one) => one.name);
+  assert.deepEqual(names(side(50)), ["5 hours", "Week"]);
+  assert.deepEqual(names(side(85)), ["5 hours", "Week", "Week, Opus"]);
+  assert.deepEqual(names(side(85), "local:big"), []);
+  assert.deepEqual(names(side(85), ""), []);
+  assert.deepEqual(names(side(85, { uses: "key" })), []);
+  assert.deepEqual(names(side(85, {}, { signed_in: false })), []);
+  assert.deepEqual(names({ name: "nas" }), []);
+});

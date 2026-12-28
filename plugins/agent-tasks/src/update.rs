@@ -175,6 +175,8 @@ impl Office {
             office.learn_models();
             drop(lock);
             office.updating.store(false, Ordering::SeqCst);
+            // A newer program may say more about the plan
+            office.used_plan.store(true, Ordering::SeqCst);
             office.tell_all();
         });
         Ok(())

@@ -17,6 +17,12 @@ pub const UPDATE_EVERY: Duration = Duration::from_secs(24 * 3600);
 /// How long an update may take. The program is large, and a line can be slow.
 pub const UPDATE_FOR: Duration = Duration::from_secs(20 * 60);
 
+/// How often it is checked whether the person signed in to Claude's program, or out.
+pub const LOOK_AT_SIGN_IN: Duration = Duration::from_secs(5);
+/// How old the limits of a Claude plan may be while an agent works, and when none does.
+pub const PLAN_IN_USE: Duration = Duration::from_secs(5 * 60);
+pub const PLAN_AT_REST: Duration = Duration::from_secs(30 * 60);
+
 pub const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 
 pub fn usual_effort(model: &str) -> &'static str {

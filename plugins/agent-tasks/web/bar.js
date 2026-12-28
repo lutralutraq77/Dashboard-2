@@ -2,6 +2,8 @@
 // The text has a line of its own. Everything that goes with it is in the row below.
 
 import { h } from "/dom.js";
+import { rings } from "./account.js";
+import { patch } from "./patch.js";
 import { act, chosen, draw, here, home, loadChat, onLeave, state, tell } from "./store.js";
 import { optionsOf } from "./pick.js";
 import { LEVELS, firstNeed, isLocal, localName, modelChoices, readsLikeQuestion } from "./words.js";
@@ -25,7 +27,8 @@ export function makeBar({ begin, models }) {
   const how = h("select", { onchange: chooseHow });
   const queue = h("button", { type: "button", class: "button small", onclick: send }, "Add to queue");
   const go = h("button", { type: "button", class: "go", onclick: () => (go.dataset.stops ? act("stop") : send()) });
-  const el = h("form", { class: "bar", onsubmit: (event) => event.preventDefault() }, label, box, h("div", { class: "row" }, fresh, h("span", { class: "gap" }), kind, model, how, queue, go));
+  const plan = h("div", { class: "plan-rings" });
+  const el = h("form", { class: "bar", onsubmit: (event) => event.preventDefault() }, label, box, h("div", { class: "row" }, fresh, plan, h("span", { class: "gap" }), kind, model, how, queue, go));
 
   const mode = () => {
     if (state.view === "new") return "new";
@@ -158,6 +161,7 @@ export function makeBar({ begin, models }) {
       } else options(how, side.efforts.map((level) => [level, `${LEVELS[level] ?? level} effort`]), sentWith.effort);
     }
 
+    patch(plan, rings(here(), model.hidden ? "" : sentWith.model));
     const text = Boolean(box.value.trim());
     const stops = now !== "new" && Boolean(agent?.live) && (now === "ask" || !text);
     go.classList.toggle("stop", stops);

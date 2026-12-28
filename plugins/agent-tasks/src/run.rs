@@ -12,7 +12,7 @@ use std::{
     },
     path::Path,
     process::{Child, Command, ExitStatus, Stdio},
-    sync::{Arc, mpsc},
+    sync::{Arc, atomic::Ordering, mpsc},
     thread,
     time::{Duration, Instant},
 };
@@ -25,7 +25,7 @@ use serde_json::{Value, json};
 
 use crate::{
     claude::{self, Run},
-    files::{Message, Part, PartKind, new_id, new_session, now},
+    files::{Account, Files, Message, Part, PartKind, new_id, new_session, now},
     git,
     local::{self, Local},
     memory::{self, Fit},
@@ -59,6 +59,15 @@ fn harder(asked: Duration) -> Option<Signal> {
     } else {
         None
     }
+}
+
+/// Why a run with the plan ends at once when it finds an API key.
+const ANOTHER_KEY: &str = "It was stopped before it began: the settings of this project or of \
+Claude Code bring an API key, but you chose your plan. Take that key out, or choose an API key under More";
+
+/// Whether a run with this model uses the person's Claude plan.
+pub fn uses_plan(with: &Choice, files: &Files) -> bool {
+    !with.model.starts_with(local::PREFIX) && files.account() == Account::Plan
 }
 
 /// How a run ended, before it is known who wanted that.
@@ -125,6 +134,7 @@ impl Office {
             held: 0.0,
             note: String::new(),
             since_note: 0,
+            plan: uses_plan(&next.with, &self.files),
         });
         let mut agent = state.agent.clone();
         drop(state);
@@ -366,6 +376,15 @@ impl Office {
                 self.changed(state);
             }
             Heard::Memory(used) => agent.used = used,
+            Heard::Key => {
+                if live.plan && live.why.is_none() {
+                    live.why = Some(Why::Key);
+                    // At once, before the first message goes out. There is nothing to put away
+                    if let Some(pid) = live.pid {
+                        let _ = killpg(Pid::from_raw(pid as i32), Signal::SIGKILL);
+                    }
+                }
+            }
             Heard::Shortened(left) => {
                 agent.used = left;
                 // The pinned note may be gone with the older part, so the next tool brings it
@@ -452,6 +471,9 @@ impl Office {
                 agent.cost += new;
             }
         }
+        if live.plan {
+            self.used_plan.store(true, Ordering::SeqCst);
+        }
         agent.tokens.input += ending.tokens.input;
         agent.tokens.output += ending.tokens.output;
 
@@ -474,6 +496,10 @@ impl Office {
                     "Stopped after {} minutes, its time limit. Continue lets it go on.",
                     agent.minutes
                 ))
+            }
+            (Some(Why::Key), _) => {
+                agent.status = Status::Failed;
+                Some(format!("{ANOTHER_KEY}."))
             }
             (None, Some(problem)) => {
                 agent.status = Status::Failed;
@@ -986,7 +1012,7 @@ fn limit_words(agent: &Agent) -> String {
 }
 
 /// Starts a program in its own group, so that everything it starts can be ended with it.
-fn spawn(command: &mut Command, place: &Path, prompt: String) -> Result<Child, String> {
+fn begin(command: &mut Command, place: &Path) -> Result<Child, String> {
     let child = command
         .current_dir(place)
         .stdin(Stdio::piped())
@@ -994,13 +1020,62 @@ fn spawn(command: &mut Command, place: &Path, prompt: String) -> Result<Child, S
         .stderr(Stdio::piped())
         .process_group(0)
         .spawn();
-    let mut child = child.map_err(|e| format!("Claude's program could not start: {e}"))?;
+    child.map_err(|e| format!("Claude's program could not start: {e}"))
+}
+
+/// The same, for a program that gets all it should hear at once.
+fn spawn(command: &mut Command, place: &Path, prompt: String) -> Result<Child, String> {
+    let mut child = begin(command, place)?;
     if let Some(mut input) = child.stdin.take() {
         thread::spawn(move || {
             let _ = input.write_all(prompt.as_bytes());
         });
     }
     Ok(child)
+}
+
+/// Asks Claude's program one thing about itself. It gives up when nobody seems to listen, so
+/// its input stays open until the answer is there.
+pub fn question(
+    mut command: Command,
+    place: &Path,
+    request: Value,
+    longest: Duration,
+) -> Result<Value, String> {
+    let mut child = begin(&mut command, place)?;
+    let group = Pid::from_raw(child.id() as i32);
+    let _errors = child.stderr.take().map(last_words);
+    let mut input = child.stdin.take();
+    let line = json!({ "type": "control_request", "request_id": "q", "request": request });
+    if let Some(input) = &mut input {
+        let _ = writeln!(input, "{line}");
+    }
+    let (send, receive) = mpsc::channel();
+    let said = child.stdout.take().expect("it is a pipe");
+    thread::spawn(move || {
+        for line in BufReader::new(said).lines().map_while(Result::ok) {
+            let value: Value = serde_json::from_str(&line).unwrap_or_default();
+            if value["type"] == "control_response" {
+                let _ = send.send(value["response"].clone());
+            }
+        }
+    });
+    let answer = receive.recv_timeout(longest);
+    drop(input);
+    // It may be writing a renewed sign-in, so it gets the time to end by itself
+    let ended = wait_for(&mut child, STOPPING);
+    let _ = killpg(group, Signal::SIGKILL);
+    if matches!(ended, Ok(None)) {
+        let _ = child.wait();
+    }
+    let mut answer = answer.map_err(|_| "Claude Code gave no answer")?;
+    match answer["subtype"] == "success" {
+        true => Ok(answer["response"].take()),
+        false => Err(match answer["error"].as_str() {
+            Some(error) => crate::record::line(error),
+            None => "Claude Code gave no answer".into(),
+        }),
+    }
 }
 
 /// Runs a program to its end: whether it worked, and all it printed.
@@ -1080,11 +1155,23 @@ pub struct Plain {
 }
 
 pub fn plain(
+    command: Command,
+    place: &Path,
+    prompt: String,
+    longest: Duration,
+    most_tokens: Option<u64>,
+) -> Result<Plain, String> {
+    plain_with(command, place, prompt, longest, most_tokens, false)
+}
+
+/// The same. With `plan`, it ends at once if an API key would be used.
+pub fn plain_with(
     mut command: Command,
     place: &Path,
     prompt: String,
     longest: Duration,
     most_tokens: Option<u64>,
+    plan: bool,
 ) -> Result<Plain, String> {
     let mut child = spawn(&mut command, place, prompt)?;
     let errors = child.stderr.take().map(last_words);
@@ -1113,6 +1200,7 @@ pub fn plain(
     };
     let mut heard_end = false;
     let mut asked = false;
+    let mut another_key = false;
     for line in BufReader::new(child.stdout.take().expect("it is a pipe"))
         .lines()
         .map_while(Result::ok)
@@ -1133,6 +1221,10 @@ pub fn plain(
                         Problem::Other(words) => words,
                     });
                 }
+                Heard::Key if plan => {
+                    another_key = true;
+                    let _ = killpg(Pid::from_raw(pid as i32), Signal::SIGKILL);
+                }
                 _ => {}
             }
         }
@@ -1147,7 +1239,9 @@ pub fn plain(
     drop(over);
     let late = watcher.join().unwrap_or(false);
     let _ = killpg(Pid::from_raw(pid as i32), Signal::SIGKILL);
-    if late {
+    if another_key {
+        out.problem = Some(ANOTHER_KEY.into());
+    } else if late {
         out.problem = Some(format!("It took longer than {} seconds", longest.as_secs()));
     } else if !heard_end {
         let words = errors.and_then(|e| e.join().ok()).unwrap_or_default();

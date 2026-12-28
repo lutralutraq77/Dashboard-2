@@ -12,9 +12,9 @@ use std::{
 use serde_json::json;
 
 use crate::{
-    files::Files,
+    files::{Account, Files},
     local::{self, Local},
-    memory,
+    memory, plan,
     record::{Choice, RoleCopy},
     settings::{ABOUT_THE_PAGE, LIGHT, LIGHT_TOOLS, SLOW_ANSWER_MS},
 };
@@ -182,8 +182,29 @@ pub fn clean(program: &Path, path: &str, files: &Files) -> Command {
     command
 }
 
-/// Claude's program with a clean environment and the right account: the person's key, or
-/// their own server for a local model.
+/// Claude's program, to ask it something about itself. No message goes to a model.
+pub fn question(program: &Path, path: &str, files: &Files) -> Command {
+    let mut command = clean(program, path, files);
+    command.args([
+        "-p",
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--setting-sources",
+        "user",
+        "--strict-mcp-config",
+        "--no-session-persistence",
+        // Nothing starts here, so the person's own hooks for a start stay out
+        "--settings",
+        r#"{"disableAllHooks":true}"#,
+    ]);
+    command
+}
+
+/// Claude's program with a clean environment and the right account: the person's plan or key,
+/// or their own server for a local model.
 pub fn command(
     program: &Path,
     path: &str,
@@ -250,13 +271,15 @@ pub fn command_with(
             command.env("MAX_THINKING_TOKENS", "0");
         }
     } else {
-        files
-            .key()
-            .ok_or("There is no Anthropic API key yet. Add one under More")?;
+        if let Some(problem) = plan::missing(files) {
+            return Err(format!("{problem}. Set it up under More"));
+        }
         command.env("CLAUDE_CODE_AUTO_COMPACT_WINDOW", fit.told().to_string());
         // The program reads the key itself. In its environment, every command that an agent
-        // runs would see it.
-        settings["apiKeyHelper"] = format!("cat {}", quoted(&files.key_file())).into();
+        // runs would see it. Without one, the program uses the plan that it is signed in with.
+        if files.account() == Account::Key {
+            settings["apiKeyHelper"] = format!("cat {}", quoted(&files.key_file())).into();
+        }
     }
     command.args(["--settings", &settings.to_string()]);
     Ok(command)

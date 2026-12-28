@@ -218,22 +218,7 @@ fn with_newer(mut said: Vec<Model>) -> Vec<Model> {
 
 /// Asks Claude's program for its version and its models. This sends no message to a model.
 fn ask(program: &Path, path: &str, files: &Files) -> Result<(String, Vec<Model>), String> {
-    let mut command = claude::clean(program, path, files);
-    command.args([
-        "-p",
-        "--input-format",
-        "stream-json",
-        "--output-format",
-        "stream-json",
-        "--verbose",
-        "--setting-sources",
-        "user",
-        "--strict-mcp-config",
-        "--no-session-persistence",
-        // Nothing starts here, so the person's own hooks for a start stay out
-        "--settings",
-        r#"{"disableAllHooks":true}"#,
-    ]);
+    let command = claude::question(program, path, files);
     let question =
         r#"{"type":"control_request","request_id":"models","request":{"subtype":"initialize"}}"#;
     let (_, said) = run::output(command, &files.home, format!("{question}\n"), ANSWERS)?;

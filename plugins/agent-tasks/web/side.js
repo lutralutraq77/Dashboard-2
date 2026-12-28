@@ -7,7 +7,7 @@ import { helperId } from "./helper.js";
 import { place } from "./move.js";
 import { chosen, home, listed, reachable, sideOf, state } from "./store.js";
 import { changes } from "./text.js";
-import { ago, canMerge, count, currentStep, dollars, doneSteps, isFinished, isQuiet, lines, markOf, planOf, programSays, progressOf, spentBy, time, tokens, triesOf, waitingSteps, wordOf } from "./words.js";
+import { accountSays, ago, canMerge, count, currentStep, dollars, doneSteps, isFinished, isQuiet, lines, markOf, planOf, programSays, progressOf, spentBy, time, tokens, triesOf, waitingSteps, wordOf } from "./words.js";
 
 /** Under this width the two sides are below each other. The same number is in page.css. */
 export const narrow = matchMedia("(max-width: 719px)");
@@ -191,7 +191,7 @@ export function foot(now) {
         state.sides.size > 1 && h("p", { class: "small muted" }, `Settings of ${home.name}`),
         item("Roles", "roles", "What a new agent can start as"),
         item("Your buttons", "buttons", "Messages you send often"),
-        item("Claude API key", "key", home.key ? "Saved on this server" : "Not set"),
+        item("Claude account", "account", accountSays(home.account)),
         home.claude && item("Claude Code", "program", programSays(home.program, now).line),
         item("Local models", "models", home.locals.length ? count(home.locals.length, "model") : "None yet"),
         item("Commands", "commands", "Work with short text commands"),

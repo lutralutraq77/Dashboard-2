@@ -9,7 +9,8 @@
 //   compare.js  several tries of one task beside each other
 //   about.js    an agent's memory, role and pinned note, on the left side
 //   bar.js      the box to type in, pick.js the options of its lists
-//   windows.js  past chats, key, limits, commands, Claude's program
+//   account.js  your Claude plan or API key, and the rings for the limits of the plan
+//   windows.js  past chats, limits, commands, Claude's program
 //   models.js   the window for local models, lists.js those for roles, buttons and the note
 //   words.js    states, times and numbers in words; read.js the text of answers (both tested)
 //
@@ -17,6 +18,7 @@
 
 import { h, stateMark, toast } from "/dom.js";
 import { dashboard } from "/kit.js";
+import { account } from "./account.js";
 import { allAgents } from "./agents.js";
 import { makeBar } from "./bar.js";
 import { chat, fileView, waiting } from "./chat.js";
@@ -286,7 +288,9 @@ const ACTIONS = {
   rename: windows.rename,
   limits: windows.limits,
   remove: windows.remove,
-  key: windows.key,
+  account: ({ side }) => account(state.sides.get(side) ?? home),
+  use: ({ uses }) => tell({ do: "account", uses }),
+  "plan-look": () => tell({ do: "plan-look" }),
   program: windows.program,
   models,
   roles: () => lists.roles(state.view === "new" ? state.fresh.role : ""),

@@ -328,6 +328,8 @@ export function take(event) {
   if (!side) return;
   if (type === "again") {
     if (state.loaded) loadSide(server);
+  } else if (type === "account") {
+    side.account = data;
   } else if (type === "lost") {
     if (server === HERE) state.lost = true;
   } else if (type === "gone") {

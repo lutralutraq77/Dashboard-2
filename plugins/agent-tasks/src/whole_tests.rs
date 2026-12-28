@@ -24,6 +24,7 @@ mod features;
 mod helpers;
 mod models;
 mod moves;
+pub mod plan;
 
 const CLAUDE: &str = r##"#!/bin/bash
 here="$(dirname "$0")"

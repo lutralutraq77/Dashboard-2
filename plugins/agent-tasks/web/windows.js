@@ -5,8 +5,8 @@ import { ask, askText, h, openDialog } from "/dom.js";
 import { messages } from "./chat.js";
 import { patch } from "./patch.js";
 import { forServer, pageId, route } from "./servers.js";
-import { chosen, fetchAgent, home, reachable, select, send, state, tell, tellForm } from "./store.js";
-import { ago, count, dollars, programSays, sentWith, spentBy } from "./words.js";
+import { chosen, fetchAgent, home, reachable, select, send, sideOf, state, tell, tellForm } from "./store.js";
+import { ago, count, dollars, dollarsSay, programSays, sentWith, spentBy } from "./words.js";
 
 /** Redraws an open window when something changes on the server. */
 const open = new Set();
@@ -42,7 +42,7 @@ export function limits() {
     return h(
       "form",
       { class: "fields", onsubmit: save },
-      field("Spending limit in dollars, for everything this agent does", limit, `It has used ${dollars(spentBy(agent))}${agent.helper ? " with its helper" : ""} so far, by the estimate of Claude's program. Local models cost nothing here.`),
+      field("Spending limit in dollars, for everything this agent does", limit, `It has used ${dollars(spentBy(agent))}${agent.helper ? " with its helper" : ""} so far, by the estimate of Claude's program. ${dollarsSay(sideOf(agent)) || "Local models cost nothing here."}`),
       field("Minutes for one message", minutes),
       says,
       h("footer", {}, h("button", { type: "button", class: "button", onclick: () => close() }, "Cancel"), h("button", { class: "button main" }, "Save")),
@@ -72,22 +72,6 @@ export function refuse(askId) {
       close();
     };
     return h("form", { class: "fields", onsubmit: done }, field("Why not? The agent is told, so it can do something else. You can leave this empty.", why), h("footer", {}, h("button", { type: "button", class: "button", onclick: close }, "Cancel"), h("button", { class: "button main" }, "Refuse")));
-  });
-}
-
-export function key() {
-  const says = h("p", { class: "bad", role: "status" });
-  const typed = input("api-key", { type: "password", placeholder: "sk-ant-…" });
-  openDialog("Claude API key", (close) => {
-    const save = async (value) => (await tellForm({ do: "key", key: value }, (words) => (says.textContent = words))) && close();
-    return h(
-      "form",
-      { class: "fields", onsubmit: (event) => (event.preventDefault(), typed.value.trim() && save(typed.value)) },
-      h("p", {}, home.key ? "A key is saved. A new one takes its place." : "Claude's models need an API key from the Claude Console at platform.claude.com. What agents use is charged to it."),
-      field("API key", typed, "It is kept in a file on this server that only you can read. It is never shown again, here or in a log."),
-      says,
-      h("footer", {}, home.key && h("button", { type: "button", class: "button danger", onclick: () => save("") }, "Remove the key"), h("button", { type: "button", class: "button", onclick: close }, "Cancel"), h("button", { class: "button main" }, "Save")),
-    );
   });
 }
 

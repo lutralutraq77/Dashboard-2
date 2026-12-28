@@ -8,7 +8,7 @@ import { optionsOf } from "./pick.js";
 import { pageId } from "./servers.js";
 import { button } from "./side.js";
 import { draw, home, send, sideOf, state, tell } from "./store.js";
-import { canUse, dollars, modelChoices } from "./words.js";
+import { canUse, dollars, modelChoices, paidWith } from "./words.js";
 
 /** After the last key, before the folder is looked at. */
 const PAUSE = 300;
@@ -52,7 +52,7 @@ export function askBoth(agent, move, folder, model) {
   const far = state.sides.get(move.to);
   const { fit } = move;
   const [chat, files, permissions] = bothSays({ home, far, fit });
-  const paid = `The part on ${far.name} is paid with the key on ${far.name}. Both parts share the limit of ${dollars(agent.limit)}.`;
+  const paid = `The part on ${far.name} is paid with ${paidWith(far)}. Both parts share the limit of ${dollars(agent.limit)}.`;
   return h(
     "div",
     { class: "movebox", "data-key": "move", role: "group", "aria-label": "Work on both servers" },

@@ -17,6 +17,7 @@ mod models;
 mod moves;
 mod office;
 mod once;
+mod plan;
 mod record;
 mod run;
 mod settings;
@@ -71,6 +72,7 @@ fn serve() -> Result<(), String> {
     let office = office::Office::open(files, path, run::own_program()?);
     office.answer_tools()?;
     office.look_after_program();
+    office.look_after_plan();
     office.revive();
     office.look_after_helpers();
     plugin_kit::run(Arc::new(api::Api(office)))

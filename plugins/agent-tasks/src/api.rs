@@ -16,6 +16,7 @@ use crate::{
     models::Known,
     moves::Arrival,
     office::{Done, New, Office, Way, no, sentence, text_of},
+    plan::Plan,
     record::{Choice, From, Helper, Level, Need, RoleCopy, Status, StepStatus},
     run::How,
     settings::{CHATS_SHOWN, LIMIT, LONGEST_MESSAGE, LONGEST_NOTE, MINUTES, usual_effort},
@@ -72,6 +73,8 @@ pub struct Fields {
     chat: String,
     find: String,
     key: String,
+    /// What agents use from now on: plan or key.
+    uses: String,
     on: bool,
     branch_too: bool,
     name: String,
@@ -101,7 +104,7 @@ pub struct Fields {
 }
 
 /// What only a person may do. An agent that answers its own questions has no use for them.
-const ONLY_PEOPLE: [&str; 33] = [
+const ONLY_PEOPLE: [&str; 34] = [
     "both",
     "both-end",
     "answer",
@@ -113,6 +116,7 @@ const ONLY_PEOPLE: [&str; 33] = [
     "continue",
     "trust",
     "key",
+    "account",
     "limits",
     "remove",
     "chat-delete",
@@ -354,6 +358,11 @@ impl Office {
             "chat-open" => return Ok(json!({ "id": self.open_chat(&f.chat)? })),
             "chat-delete" => self.delete_chat(&f.chat)?,
             "key" => self.set_key(f.key.trim())?,
+            "account" => self.choose_account(&f.uses)?,
+            "plan-look" => {
+                self.read_plan();
+                return Ok(json!({ "account": self.about_account() }));
+            }
             "trust" => {
                 let folder = self.folder(&f.folder)?;
                 let saved = self.files.trust(&folder.to_string_lossy(), f.on);
@@ -576,6 +585,11 @@ impl Office {
             return Err(no("That is not an Anthropic API key.")
                 .field("key")
                 .hint("It starts with sk-ant-."));
+        }
+        // Whoever works with the plan does not begin to pay for a key by saving one
+        if self.files.key().is_none() && Plan::read(&self.files).signed_in {
+            let chosen = self.files.choose_plan(true);
+            chosen.map_err(|e| sentence(e.to_string()))?;
         }
         self.files
             .set_key(key)
