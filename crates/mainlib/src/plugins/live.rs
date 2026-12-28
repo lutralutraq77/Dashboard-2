@@ -266,6 +266,8 @@ pub mod tests {
         assert!(plugins.for_person("notes", "alex").is_some());
         assert!(plugins.for_person("notes", "sam").is_none());
         assert!(plugins.for_person("other", "alex").is_none());
+        assert_eq!(plugins.programs_for("alex"), ["notes"]);
+        assert_eq!(plugins.programs_for("sam"), [""; 0]);
         let mine = plugins.list_for("alex");
         assert_eq!(mine[0]["tab"], true);
         assert_eq!(mine[0]["tiles"][0]["type"], "last");

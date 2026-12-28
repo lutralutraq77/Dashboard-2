@@ -172,6 +172,9 @@ A comparison with the mock-up, page by page, and a list of what stays different.
 
 - Two copies of the program with a real browser: both sides, one of them, changing places, the other one stopped and
   started again, its container details, Admin, edit mode, and phone width.
+- The second part in the same way: a workflow of the other server started, allowed step by step, declined and moved, an edit
+  made while that server was away, and phone width. An agent with a stand-in for the model was started on the other
+  server and moved here.
 
 ## Not checked
 
