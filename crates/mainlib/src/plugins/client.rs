@@ -3,18 +3,37 @@
 
 use std::{path::Path, time::Duration};
 
-use plugin_kit::{Caller, Message};
+use plugin_kit::{
+    Caller, Message,
+    link::{News, Server, Wish},
+};
 use serde_json::{Value, json};
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
-    net::UnixStream,
+    net::{
+        UnixStream,
+        unix::{OwnedReadHalf, OwnedWriteHalf},
+    },
 };
 
 use crate::defaults;
 
 async fn open(socket: &Path, caller: Caller, request: Value) -> std::io::Result<UnixStream> {
+    let link = None;
+    begin(
+        socket,
+        &Message {
+            caller,
+            request,
+            link,
+        },
+    )
+    .await
+}
+
+async fn begin(socket: &Path, message: &Message) -> std::io::Result<UnixStream> {
     let mut stream = UnixStream::connect(socket).await?;
-    let mut line = serde_json::to_vec(&Message { caller, request })?;
+    let mut line = serde_json::to_vec(message)?;
     line.push(b'\n');
     stream.write_all(&line).await?;
     Ok(stream)
@@ -85,6 +104,49 @@ impl EventLines {
                 return Some(line);
             }
         }
+    }
+}
+
+/// What a program wants of linked servers.
+pub struct Heard(BufReader<OwnedReadHalf>);
+
+/// The way back to it.
+pub struct Tells(OwnedWriteHalf);
+
+/// Opens the connection over which a program asks linked servers.
+pub async fn link(
+    socket: &Path,
+    user: &str,
+    servers: Vec<Server>,
+) -> std::io::Result<(Heard, Tells)> {
+    let message = Message {
+        caller: Caller::person(user),
+        request: Value::Null,
+        link: Some(servers),
+    };
+    let (read, write) = begin(socket, &message).await?.into_split();
+    Ok((Heard(BufReader::new(read)), Tells(write)))
+}
+
+impl Heard {
+    /// The next wish. Nothing if the program is gone or makes no sense.
+    pub async fn next(&mut self) -> Option<Wish> {
+        let mut line = String::new();
+        let mut limited = (&mut self.0).take(plugin_kit::LONGEST_REQUEST);
+        limited.read_line(&mut line).await.ok()?;
+        serde_json::from_str(&line).ok()
+    }
+}
+
+impl Tells {
+    /// Without news it only shows that the dashboard is still there.
+    pub async fn send(&mut self, news: Option<&News>) -> std::io::Result<()> {
+        let mut line = news
+            .map(serde_json::to_vec)
+            .transpose()?
+            .unwrap_or_default();
+        line.push(b'\n');
+        self.0.write_all(&line).await
     }
 }
 

@@ -1,5 +1,7 @@
 //! Two whole servers, one of which shows the other over a real connection.
 
+mod programs;
+
 use axum_server::tls_rustls::RustlsConfig;
 
 use super::*;
