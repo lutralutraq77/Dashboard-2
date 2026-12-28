@@ -772,3 +772,35 @@ fn a_model_that_cannot_use_a_tool_is_not_added() {
     std::fs::write(&program, script).unwrap();
     assert!(tried().unwrap_err().contains("could not use a tool"));
 }
+
+#[test]
+fn what_a_removed_try_spent_still_counts_for_the_others() {
+    let place = place();
+    let ids = place.tries("Edit it", 6.0);
+    for id in &ids {
+        place.is(id, "done");
+    }
+    place.ok(json!({ "do": "remove", "id": ids[2], "branch_too": true }));
+    place.send(&ids[0], "Go on", "claude-opus-5-6");
+    let last = runs(&place).pop().unwrap();
+    let budget = last.split("--max-budget-usd ").nth(1).unwrap();
+    // Three runs took 1.50 of the 6 dollars, and two tries share the rest
+    let budget: f64 = budget.split(' ').next().unwrap().parse().unwrap();
+    assert!((budget - 2.25).abs() < 0.01, "{budget}");
+}
+
+#[test]
+fn several_tries_count_for_the_most_agents() {
+    let place = place();
+    let most = crate::settings::MOST_AGENTS;
+    for _ in 0..most - 1 {
+        place.start("Hello", false);
+    }
+    let folder = place.project.display().to_string();
+    let start =
+        |tries: Value| json!({ "do": "start", "text": "Hi", "folder": folder, "tries": tries });
+    let two = start(json!("claude-opus-5-6,claude-haiku-5-5"));
+    assert!(place.refused(two).contains("at most"));
+    place.start("Hello", false);
+    assert!(place.refused(start(Value::Null)).contains("at most"));
+}
