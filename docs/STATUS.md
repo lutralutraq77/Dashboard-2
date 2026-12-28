@@ -4,12 +4,12 @@ Update this file when a milestone changes. The plan is in `PLAN.md`.
 
 ## Pieces of "two servers on one dashboard"
 
-2 of 3 done. Finished means that you can see two servers on one page, and that agents and workflows run on either
+3 of 3 done. Finished means that you can see two servers on one page, and that agents and workflows run on either
 one or on both.
 
 1. Done: the link, both servers on every dashboard, and hiding one that does not answer.
 2. Done: agents and workflows on either server, from one page.
-3. In progress: one agent or one workflow that works on both. Both are built and wait for the merge.
+3. Done: one agent or one workflow that works on both.
 
 ## Done
 
