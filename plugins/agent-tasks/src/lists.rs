@@ -362,6 +362,23 @@ mod tests {
     }
 
     #[test]
+    fn a_list_on_one_line_is_left_to_the_person() {
+        let file = files().buttons();
+        let text = "version: 1\nbuttons: [{ name: A, text: x }]\n";
+        write(&file, text).unwrap();
+        let problem = save(&file, None, &button("New")).unwrap_err();
+        assert!(problem.contains("by hand"), "{problem}");
+        assert_eq!(fs::read_to_string(&file).unwrap(), text);
+    }
+
+    #[test]
+    fn a_role_with_only_a_name_gets_what_an_agent_gets() {
+        let roles = parse::<Role>("version: 1\nroles:\n- name: Plain\n").unwrap();
+        assert_eq!((roles[0].limit, roles[0].minutes), (LIMIT, MINUTES));
+        assert_eq!(roles[0].model, MODELS[0].0);
+    }
+
+    #[test]
     fn a_person_starts_with_some_and_changes_them() {
         let file = files().buttons();
         assert_eq!(

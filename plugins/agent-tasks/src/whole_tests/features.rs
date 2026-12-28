@@ -2,7 +2,7 @@
 //! stand-in here reports how full its memory is, and works only when its own folder says so.
 
 use super::*;
-use crate::settings::NOTE_EVERY;
+use crate::{lists::Button, settings::NOTE_EVERY};
 
 const CLAUDE: &str = r##"#!/bin/bash
 here="$(dirname "$0")"
@@ -27,6 +27,10 @@ case "$prompt" in *"Edit"*)
   said '{"type":"tool_use","id":"t1","name":"Write","input":{"file_path":"new.txt"}}'
   echo "$session $RANDOM" >new.txt
   echo '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]}}' ;;
+esac
+case "$prompt" in *"Peek"*)
+  said '{"type":"tool_use","id":"t2","name":"Read","input":{"file_path":"new.txt"}}'
+  echo '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t2","content":"ok"}]}}' ;;
 esac
 case "$prompt" in *word.txt*) text "$(cat word.txt)" ;; *) text "Fine" ;; esac
 end success
@@ -380,7 +384,14 @@ fn continuing_or_repeating_what_a_button_sent_is_no_new_job() {
     place.ok(json!({ "do": "stop", "id": id }));
     place.is(&id, "paused");
     place.go();
+    let branch = place.agent(&id)["branch"].clone();
+    let tree = std::path::PathBuf::from(branch["tree"].as_str().unwrap());
     for how in ["continue", "again"] {
+        // The files change each time, or no button would be pressed anyway
+        std::fs::write(tree.join("more.txt"), how).unwrap();
+        git(&tree, &["add", "-A"]);
+        let who = ["-c", "user.name=a", "-c", "user.email=a@b"];
+        git(&tree, &[&who[..], &["commit", "-qm", how]].concat());
         place.ok(json!({ "do": how, "id": id }));
         place.is(&id, "done");
     }
@@ -673,4 +684,123 @@ fn only_people_decide_what_costs_or_removes() {
             "{what}"
         );
     }
+}
+
+#[test]
+fn one_agent_works_in_the_folder_itself_unless_told_otherwise() {
+    let place = place();
+    let id = place.start("Hello", false);
+    assert_eq!(place.is(&id, "done")["branch"], Value::Null);
+}
+
+#[test]
+fn tries_as_a_list_of_models_share_the_effort_and_get_no_buttons() {
+    let place = place();
+    place.ok(json!({ "do": "button-save", "name": "Test", "text": "Test it", "auto": true }));
+    let folder = place.project.display().to_string();
+    let new = json!({
+        "do": "start", "text": "Edit it", "folder": folder, "effort": "low",
+        "tries": "claude-opus-5-6, claude-haiku-5-5",
+    });
+    let ids: Vec<String> = serde_json::from_value(place.ok(new)["ids"].clone()).unwrap();
+    assert_eq!(ids.len(), 2);
+    for (id, model) in ids.iter().zip(["claude-opus-5-6", "claude-haiku-5-5"]) {
+        let agent = place.is(id, "done");
+        assert_eq!(
+            agent["with"],
+            json!({ "model": model, "effort": "low", "thinking": agent["with"]["thinking"] })
+        );
+    }
+    // The buttons are looked at just after a run, so give the last one a moment
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    for id in &ids {
+        assert_eq!(place.messages(id).len(), 1);
+    }
+}
+
+#[test]
+fn a_note_has_a_longest_length_and_a_button_can_go() {
+    let place = place();
+    let id = place.start("Hello", false);
+    place.is(&id, "done");
+    let longest = "é".repeat(crate::settings::LONGEST_NOTE);
+    place.ok(json!({ "do": "pin", "id": id, "text": longest }));
+    place.refused(json!({ "do": "pin", "id": id, "text": format!("{longest}é") }));
+    assert_eq!(place.agent(&id)["pin"], longest);
+
+    let count = || {
+        let buttons: Vec<Button> = crate::lists::read(&place.office.files.buttons()).unwrap();
+        buttons.iter().filter(|b| b.name == "Mine").count()
+    };
+    place.ok(json!({ "do": "button-save", "name": "Mine", "text": "Go" }));
+    assert_eq!(count(), 1);
+    place.ok(json!({ "do": "button-remove", "name": "Mine" }));
+    assert_eq!(count(), 0);
+    place.refused(json!({ "do": "button-remove", "name": "Mine" }));
+}
+
+#[test]
+fn reading_a_file_is_no_change_that_presses_a_button() {
+    let place = place();
+    place.ok(json!({ "do": "button-save", "name": "Test", "text": "Test it", "auto": true }));
+    let id = place.start("Peek", false);
+    place.is(&id, "done");
+    // The next message comes after the buttons were looked at
+    place.send(&id, "Thanks", "claude-opus-5-6");
+    assert_eq!(place.messages(&id).len(), 2);
+    assert!(place.agent(&id)["log"].to_string().contains("new.txt"));
+}
+
+#[test]
+fn a_model_that_cannot_use_a_tool_is_not_added() {
+    let place = place();
+    let model = crate::local::Local {
+        name: "chatty".into(),
+        via: String::new(),
+        url: "http://127.0.0.1:1".into(),
+        think: false,
+        memory: None,
+    };
+    let program = place.bin.join("claude");
+    let tried = || crate::run::try_model(&place.office, &program, &model);
+    assert_eq!(tried(), Ok(()));
+    // Nobody knows its size yet, so it is tried as the smallest one
+    let env = place.file("env");
+    assert!(env.contains("MAX_OUTPUT_TOKENS=1000"), "{env}");
+
+    let script = CLAUDE.replace("$(cat word.txt)", "I cannot read files");
+    std::fs::write(&program, script).unwrap();
+    assert!(tried().unwrap_err().contains("could not use a tool"));
+}
+
+#[test]
+fn what_a_removed_try_spent_still_counts_for_the_others() {
+    let place = place();
+    let ids = place.tries("Edit it", 6.0);
+    for id in &ids {
+        place.is(id, "done");
+    }
+    place.ok(json!({ "do": "remove", "id": ids[2], "branch_too": true }));
+    place.send(&ids[0], "Go on", "claude-opus-5-6");
+    let last = runs(&place).pop().unwrap();
+    let budget = last.split("--max-budget-usd ").nth(1).unwrap();
+    // Three runs took 1.50 of the 6 dollars, and two tries share the rest
+    let budget: f64 = budget.split(' ').next().unwrap().parse().unwrap();
+    assert!((budget - 2.25).abs() < 0.01, "{budget}");
+}
+
+#[test]
+fn several_tries_count_for_the_most_agents() {
+    let place = place();
+    let most = crate::settings::MOST_AGENTS;
+    for _ in 0..most - 1 {
+        place.start("Hello", false);
+    }
+    let folder = place.project.display().to_string();
+    let start =
+        |tries: Value| json!({ "do": "start", "text": "Hi", "folder": folder, "tries": tries });
+    let two = start(json!("claude-opus-5-6,claude-haiku-5-5"));
+    assert!(place.refused(two).contains("at most"));
+    place.start("Hello", false);
+    assert!(place.refused(start(Value::Null)).contains("at most"));
 }

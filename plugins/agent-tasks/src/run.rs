@@ -1185,6 +1185,10 @@ mod tests {
         assert_eq!(told(7), "You: Done é");
         assert_eq!(told(4), "You: … e é");
         assert_eq!(told(0), "");
+        // Once something is cut, nothing older follows, even with a byte to spare
+        let two = [message(From::Person, "abc"), message(From::Agent, "éé")];
+        assert!(retell(&two, 3).ends_with("\n\nYou: … é"));
+        assert!(!retell(&two, 3).contains("Person"));
     }
 
     #[test]
