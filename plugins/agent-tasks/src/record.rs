@@ -128,6 +128,31 @@ pub struct Queued {
     /// An answer to an earlier question. It cannot be taken back.
     #[serde(default)]
     pub answer: bool,
+    /// Sent by itself, by one of the person's buttons.
+    #[serde(default)]
+    pub auto: bool,
+    /// Goes on with the job before it, or sends that again, so it is no new job of the person.
+    #[serde(default)]
+    pub same: bool,
+}
+
+/// The role an agent started with. A copy, so a change of the role later changes no agent.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct RoleCopy {
+    pub name: String,
+    pub text: String,
+}
+
+/// An agent that is one of several tries at the same task. The limit in its record is for all
+/// of them together.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct Attempt {
+    pub group: String,
+    /// The task's title, without the letter.
+    pub title: String,
+    pub letter: char,
+    /// What tries that were removed have cost.
+    pub gone: f64,
 }
 
 /// What it may do without asking. Without an input, every use of the tool.
@@ -221,6 +246,33 @@ pub struct Agent {
     pub plan_changed: bool,
     /// When it was last sent on by itself after a restart.
     pub revived: Time,
+
+    /// How much of the model's memory is in use, in tokens, and whether the conversation began
+    /// with the light setup.
+    #[serde(default)]
+    pub used: u64,
+    #[serde(default)]
+    pub light: bool,
+    #[serde(default)]
+    pub role: Option<RoleCopy>,
+    /// A note that the agent gets with every message, and whether it has heard of one.
+    #[serde(default)]
+    pub pin: String,
+    #[serde(default)]
+    pub pin_told: bool,
+    #[serde(default)]
+    pub attempt: Option<Attempt>,
+    /// How the tests went, in the agent's words.
+    #[serde(default)]
+    pub tests: String,
+    /// For the buttons that send by themselves: a person's message was worked on since the last
+    /// time, files were changed in a folder without a branch, and what the branch held then.
+    #[serde(default)]
+    pub due: bool,
+    #[serde(default)]
+    pub touched: bool,
+    #[serde(default)]
+    pub signed: String,
 }
 
 /// One line, not too long.
@@ -424,15 +476,35 @@ impl Agent {
         lines.collect::<Vec<_>>().join("\n")
     }
 
-    /// What the agent gets for a message: the text, and the plan if a person changed it.
+    /// What the agent gets for a message: the text, the plan if a person changed it, and the
+    /// pinned note.
     pub fn prompt(&mut self, text: &str) -> String {
-        if !std::mem::take(&mut self.plan_changed) {
-            return text.to_string();
+        let mut text = text.to_string();
+        if std::mem::take(&mut self.plan_changed) {
+            text = format!(
+                "The person changed your plan. It is now:\n{}\n\n{text}",
+                self.plan_in_words()
+            );
         }
-        format!(
-            "The person changed your plan. It is now:\n{}\n\n{text}",
-            self.plan_in_words()
-        )
+        match self.pin_in_words() {
+            Some(words) => format!("{text}\n\n{words}"),
+            None => text,
+        }
+    }
+
+    /// The pinned note for the agent, or once that it is gone.
+    pub fn pin_in_words(&mut self) -> Option<String> {
+        let told = std::mem::replace(&mut self.pin_told, !self.pin.is_empty());
+        match (self.pin.is_empty(), told) {
+            (false, _) => Some(format!(
+                "The person pinned this note. Keep to it in everything you do: {}",
+                self.pin
+            )),
+            (true, true) => {
+                Some("The person removed the pinned note. It does not count any more.".into())
+            }
+            (true, false) => None,
+        }
     }
 
     /// The message to work on next, if it may work now.
@@ -512,6 +584,8 @@ impl Agent {
                 text,
                 with,
                 answer: true,
+                auto: false,
+                same: true,
             },
         );
         true
@@ -529,6 +603,8 @@ impl Agent {
                 text: GO_ON.into(),
                 with,
                 answer: false,
+                auto: false,
+                same: true,
             });
         }
         self.settle();
@@ -611,6 +687,16 @@ pub mod tests {
             chat: "c1".into(),
             plan_changed: false,
             revived: 0,
+            used: 0,
+            light: false,
+            role: None,
+            pin: String::new(),
+            pin_told: false,
+            attempt: None,
+            tests: String::new(),
+            due: false,
+            touched: false,
+            signed: String::new(),
         }
     }
 
@@ -631,6 +717,8 @@ pub mod tests {
             text: id.into(),
             with: agent().with,
             answer: false,
+            auto: false,
+            same: false,
         }
     }
 

@@ -14,8 +14,9 @@ use serde_json::json;
 use crate::{
     files::Files,
     local::{self, Local},
-    record::Choice,
-    settings::{ABOUT_THE_PAGE, SLOW_ANSWER_MS},
+    memory,
+    record::{Choice, RoleCopy},
+    settings::{ABOUT_THE_PAGE, LIGHT, LIGHT_TOOLS, SLOW_ANSWER_MS},
 };
 
 /// The name of our own tools in Claude's program.
@@ -80,6 +81,9 @@ pub struct Run<'a> {
     /// US dollars left.
     pub left: f64,
     pub tools: &'a Path,
+    /// Few tools and short instructions, for a model with a small memory.
+    pub light: bool,
+    pub role: Option<&'a RoleCopy>,
 }
 
 fn is_local(with: &Choice) -> Option<&str> {
@@ -129,7 +133,15 @@ pub fn args(run: &Run) -> Vec<String> {
             .map(|t| format!("{TOOLS}{t}"))
             .join(","),
     );
-    add("--append-system-prompt", ABOUT_THE_PAGE);
+    let role = run.role.filter(|r| !r.text.is_empty());
+    let role = role.map(|r| format!("\n\nYour role is: {}. {}", r.name, r.text));
+    let role = role.unwrap_or_default();
+    if run.light {
+        add("--tools", LIGHT_TOOLS);
+        add("--system-prompt", &format!("{LIGHT}{role}"));
+    } else {
+        add("--append-system-prompt", &format!("{ABOUT_THE_PAGE}{role}"));
+    }
     if !run.trusted {
         args.push("--strict-mcp-config".into());
     }
@@ -162,6 +174,19 @@ pub fn command(
     with: &Choice,
     locals: &[Local],
 ) -> Result<Command, String> {
+    command_with(program, path, files, with, locals, None)
+}
+
+/// The same, with a command that runs after each tool of the agent. What it prints can add to
+/// what the agent knows.
+pub fn command_with(
+    program: &Path,
+    path: &str,
+    files: &Files,
+    with: &Choice,
+    locals: &[Local],
+    after_tool: Option<&str>,
+) -> Result<Command, String> {
     let mut command = Command::new(program);
     for (name, _) in env::vars_os() {
         if stays_out(&name.to_string_lossy()) {
@@ -178,6 +203,11 @@ pub fn command(
         .env("CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS", "0");
     // Claude deletes conversations after 30 days unless told otherwise
     let mut settings = json!({ "cleanupPeriodDays": 3650 });
+    if let Some(run) = after_tool {
+        let hook = json!({ "type": "command", "command": run, "timeout": 5 });
+        settings["hooks"] = json!({ "PostToolUse": [{ "hooks": [hook] }] });
+    }
+    let fit = memory::of(&with.model, locals);
     if let Some(name) = is_local(with) {
         let model = locals.iter().find(|m| m.name == name);
         let model =
@@ -188,6 +218,22 @@ pub fn command(
             .env("ANTHROPIC_DEFAULT_HAIKU_MODEL", name)
             .env("ANTHROPIC_DEFAULT_SONNET_MODEL", name)
             .env("ANTHROPIC_DEFAULT_OPUS_MODEL", name);
+        // The program takes every model that it does not know for one with a big memory. A step
+        // of a workflow with a model whose size nobody knows is left to that.
+        let known = model.memory.is_some() || after_tool.is_some();
+        for (name, tokens) in [
+            ("CLAUDE_CODE_MAX_CONTEXT_TOKENS", fit.told()),
+            ("CLAUDE_CODE_MAX_OUTPUT_TOKENS", fit.answer),
+            ("CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS", fit.one_tool()),
+            ("MAX_MCP_OUTPUT_TOKENS", fit.one_tool()),
+            // This one counts letters
+            ("BASH_MAX_OUTPUT_LENGTH", fit.one_tool() * 4),
+        ]
+        .into_iter()
+        .filter(|_| known)
+        {
+            command.env(name, tokens.to_string());
+        }
         // Without a graphics card, a model can take many minutes to read the instructions
         for name in SLOW_ANSWERS {
             command.env(name, SLOW_ANSWER_MS);
@@ -199,13 +245,18 @@ pub fn command(
         files
             .key()
             .ok_or("There is no Anthropic API key yet. Add one under More")?;
+        command.env("CLAUDE_CODE_AUTO_COMPACT_WINDOW", fit.told().to_string());
         // The program reads the key itself. In its environment, every command that an agent
         // runs would see it.
-        let file = files.key_file().to_string_lossy().replace('\'', r"'\''");
-        settings["apiKeyHelper"] = format!("cat '{file}'").into();
+        settings["apiKeyHelper"] = format!("cat {}", quoted(&files.key_file())).into();
     }
     command.args(["--settings", &settings.to_string()]);
     Ok(command)
+}
+
+/// A path as one word for a shell.
+pub fn quoted(path: &Path) -> String {
+    format!("'{}'", path.to_string_lossy().replace('\'', r"'\''"))
 }
 
 #[cfg(test)]
@@ -222,6 +273,8 @@ mod tests {
             own_copy: false,
             left: 1.5,
             tools: Path::new("/x/mcp.json"),
+            light: false,
+            role: None,
         }
     }
 
@@ -278,6 +331,7 @@ mod tests {
             via: String::new(),
             url: "http://127.0.0.1:11434".into(),
             think: true,
+            memory: None,
         };
         let local = make(&with, std::slice::from_ref(&model)).unwrap();
         assert!(!words(&local).contains("apiKeyHelper"));
@@ -302,6 +356,93 @@ mod tests {
                 .iter()
                 .any(|a| a == "--effort" || a == "--max-budget-usd")
         );
+    }
+
+    #[test]
+    fn a_small_memory_gets_the_light_setup() {
+        let with = agent().with;
+        let role = RoleCopy {
+            name: "Reviewer".into(),
+            text: "Change nothing.".into(),
+        };
+        let said = |args: &[String], name: &str| {
+            let at = args.iter().position(|a| a == name)?;
+            Some(args[at + 1].clone())
+        };
+        let full = args(&Run {
+            role: Some(&role),
+            ..run(&with)
+        });
+        let words = said(&full, "--append-system-prompt").unwrap();
+        assert!(words.starts_with(ABOUT_THE_PAGE));
+        assert!(words.ends_with("\n\nYour role is: Reviewer. Change nothing."));
+        assert_eq!(
+            (said(&full, "--tools"), said(&full, "--system-prompt")),
+            (None, None)
+        );
+        let empty = RoleCopy {
+            text: String::new(),
+            ..role.clone()
+        };
+        let light = args(&Run {
+            role: Some(&empty),
+            light: true,
+            ..run(&with)
+        });
+        assert_eq!(said(&light, "--tools").as_deref(), Some(LIGHT_TOOLS));
+        assert_eq!(said(&light, "--system-prompt").as_deref(), Some(LIGHT));
+        assert_eq!(said(&light, "--append-system-prompt"), None);
+    }
+
+    #[test]
+    fn the_program_is_told_how_much_a_model_remembers() {
+        let files = files();
+        files.set_key("sk-test").unwrap();
+        let mut with = agent().with;
+        let model = Local {
+            name: "small".into(),
+            via: String::new(),
+            url: "http://127.0.0.1:1".into(),
+            think: false,
+            memory: Some(16_384),
+        };
+        let locals = [model];
+        let claude = command(Path::new("claude"), "/bin", &files, &with, &locals).unwrap();
+        assert_eq!(
+            set(&claude, "CLAUDE_CODE_AUTO_COMPACT_WINDOW").unwrap(),
+            "400000"
+        );
+        assert_eq!(set(&claude, "CLAUDE_CODE_MAX_CONTEXT_TOKENS"), None);
+        with.model = "local:small".into();
+        let mut unknown = locals.clone();
+        unknown[0].memory = None;
+        let step = command(Path::new("claude"), "/bin", &files, &with, &unknown).unwrap();
+        assert_eq!(set(&step, "CLAUDE_CODE_MAX_OUTPUT_TOKENS"), None);
+        let hook = Some("'/a b/x' note");
+        let path = Path::new("claude");
+        let local = command_with(path, "/bin", &files, &with, &locals, hook).unwrap();
+        let careful = command_with(path, "/bin", &files, &with, &unknown, hook).unwrap();
+        assert_eq!(
+            set(&careful, "CLAUDE_CODE_MAX_OUTPUT_TOKENS").as_deref(),
+            Some("1000")
+        );
+        for (name, value) in [
+            ("CLAUDE_CODE_MAX_CONTEXT_TOKENS", "27233"),
+            ("CLAUDE_CODE_MAX_OUTPUT_TOKENS", "2048"),
+            ("CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS", "2048"),
+            ("MAX_MCP_OUTPUT_TOKENS", "2048"),
+            ("BASH_MAX_OUTPUT_LENGTH", "8192"),
+        ] {
+            assert_eq!(set(&local, name).as_deref(), Some(value), "{name}");
+        }
+        let settings = |command: &Command| {
+            let args: Vec<_> = command.get_args().map(|a| a.to_string_lossy()).collect();
+            serde_json::from_str::<serde_json::Value>(&args[1]).unwrap()
+        };
+        let hooks = settings(&local)["hooks"]["PostToolUse"][0]["hooks"][0].clone();
+        assert_eq!(hooks["command"], "'/a b/x' note");
+        assert_eq!(settings(&claude)["hooks"], serde_json::Value::Null);
+        assert_eq!(quoted(Path::new("/a'b")), r"'/a'\''b'");
     }
 
     #[test]

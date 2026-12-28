@@ -26,6 +26,36 @@ pub const MINUTES: u32 = 60;
 pub const HIGHEST_LIMIT: f64 = 1000.0;
 pub const MOST_MINUTES: u32 = 24 * 60;
 
+/// Memory (the context size of a model), in tokens. Everything else follows from these numbers,
+/// see `memory.rs`. Claude's models have this much.
+pub const CLAUDE_MEMORY: u64 = 1_000_000;
+/// An agent does not fit in less. A local model without a size is used as if it had this.
+pub const LEAST_MEMORY: u64 = 8_000;
+/// From here up an agent gets every tool. Below, it gets the light setup.
+pub const FULL_FROM: u64 = 32_000;
+/// What is loaded before the first message, about.
+pub const START_FULL: u64 = 12_500;
+pub const START_LIGHT: u64 = 3_700;
+/// The longest answer. A small memory keeps an eighth of itself free for it.
+pub const LONGEST_ANSWER: u64 = 32_000;
+/// The older part of a chat is shortened here at the latest.
+pub const SHORTEN_AT: u64 = 367_000;
+pub const LIGHT_TOOLS: &str = "Read,Edit,Write,Bash,Glob,Grep";
+/// How long a server with a local model may take to say how much memory it has.
+pub const ASK_FOR: Duration = Duration::from_secs(3);
+
+pub const LONGEST_NOTE: usize = 500;
+/// An agent hears its pinned note again after this many tools.
+pub const NOTE_EVERY: u32 = 20;
+pub const LONGEST_ROLE: usize = 4_000;
+pub const LONGEST_BUTTON: usize = 1_000;
+/// How many roles, and how many buttons.
+pub const MOST_ITEMS: usize = 40;
+/// How many ways one task can be tried.
+pub const MOST_TRIES: usize = 3;
+/// How long the other tries may take to stop, once a person kept one.
+pub const TRIES_STOP: Duration = Duration::from_secs(60);
+
 /// A run waits this long for an answer. Then it ends, and the answer starts a new one.
 pub const PATIENCE: Duration = Duration::from_secs(600);
 /// Time to stop by itself after being asked, before it is made to.
@@ -65,6 +95,18 @@ Ask with AskUserQuestion before anything that cannot be undone, or when a choice
 make. Tools that need permission are shown to them, and a refusal comes with their reason.
 Only the person merges your branch. Push nothing anywhere unless they ask for it.
 In a message you can point at a step by its id in square brackets, such as [s2].";
+
+/// All that an agent with a small memory is told: this takes the place of Claude's own
+/// instructions, which would fill most of it.
+pub const LIGHT: &str = "\
+You are an agent that works on a server, in the current folder. Use the tools to read, search and \
+change files and to run commands. Read a file before you change it, in parts if it is long. Keep \
+answers and command output short: your memory is small, and older messages are shortened.
+Tools that need permission are shown to the person, who may be away for hours.
+Report with the tools of the server called dashboard: plan first if the task has parts, then \
+progress when you begin a step, step_done when it is finished, and finish when all is done. \
+Changed files are committed for you. Never merge or push.
+If you need a decision from the person, end your answer with the question.";
 
 pub const GO_ON: &str = "Go on from where you stopped.";
 pub const RESTARTED: &str = "The server or this program was restarted while you worked. Check what \

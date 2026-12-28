@@ -55,6 +55,10 @@ dashboard depends on one. `sudo mainlib plugin add` puts one on the server. `PLU
 and permissions, a queue, a branch for each agent, past chats, Claude's models and local ones. It
 is in `plugins/agent-tasks/`.
 
+**Agents, second part.** Agents fit themselves to the memory of their model, from 8,000 tokens up, and
+the page shows how full it is. Roles, a pinned note, own buttons that can also send by themselves, and one task
+tried up to three ways at once, compared side by side.
+
 **The Blender plugin.** Blender without a display: a 3D view to move and change objects, scripts, a
 render queue and undo. Each job runs locked away from the person's other files and the network. Its
 `AGENTS.md` explains it.
@@ -117,6 +121,24 @@ A comparison with the mock-up, page by page, and a list of what stays different.
 - Agents with Claude's own program (2.1.358) against a stand-in for the model: from a task to a
   merged branch, questions, a permission left open for five minutes, stopping, the queue, and a
   restart in the middle of work. In light, dark and phone width.
+- The second part of Agents with Claude's own program (2.1.358) against stand-ins for models that refuse
+  what does not fit in their memory. It shortened chats close to the point that the page shows:
+
+  | Memory of the model | Shown | Measured |
+  | --- | --- | --- |
+  | 8,000 | 5,950 | 6,301 |
+  | 8,192 | 6,092 | 6,217 |
+  | 16,384 | 12,185 | 12,283 |
+  | 32,768 | 24,371 | 24,618 |
+  | 65,536 | 48,742 | 49,315 |
+  | 131,072 | 97,484 | 97,851 |
+
+  With 8,000 one shortening was refused as too long, and the next one worked. 4,000 failed in every setup.
+  Loaded at the start: about 3,500 with the light setup and 12,100 with the full one. For Claude's models the
+  program shortened at 378,660 (tried with the name of Opus only), and at over 500,000 without this setting.
+- In the same way: a pinned note that an agent heard in the middle of its work and its helper did not, a role, and
+  changing between a model with a small memory and one with a large one. In a browser: roles, buttons, the note,
+  three tries and keeping one, in light, dark and phone width.
 - An agent with a real local model (Qwen3 4B in llama.cpp, without a graphics card): it read a file
   and wrote another in its own copy, very slowly. It made no plan and did not end by itself, so
   use a larger model. Qwen2.5 1.5B was turned down, because it could not use a tool.
@@ -126,6 +148,7 @@ A comparison with the mock-up, page by page, and a list of what stays different.
 - Blender on a graphics card, `mainlib-blender get` against the real download site, and any Blender
   other than 5.3.1. The oldest it accepts is 4.2.
 - An agent with one of Claude's models. That needs a key.
+- Asking for the memory size against the real Ollama, llama.cpp and LM Studio. Their documented answers were tried.
 - Temperature of the processor against `sensors`. Virtual servers have none.
 - Pools and drives on real hardware. The disks above were virtual.
 - Virtual machines with a whole system in them. The three that were tried only had their firmware running.
@@ -165,6 +188,14 @@ A comparison with the mock-up, page by page, and a list of what stays different.
 - **A permission waits in the run for ten minutes.** After that the run ends, and the answer
   starts a new one. So an answer can also come days later.
 - **An agent goes on by itself after a restart**, but not twice within ten minutes.
+- **An agent with a small memory gets six tools and short instructions**, under 32,000 tokens. Otherwise the
+  instructions alone would fill most of it.
+- **An unknown memory counts as 8,000 tokens**, the least that works. The program asks the model's server for
+  the size after its first answer, because some only know it then.
+- **A change to a model that needs another setup starts a new conversation**, with the last part of the old one.
+  Claude's program cannot change the setup of a conversation.
+- **The button "Run the tests" does not send by itself until you say so**, because each message costs money.
+- **Several tries share one spending limit.** Each run gets a fair part of what is left.
 - **Blender's jobs run as the person, but locked away**, instead of as a user of their own, so that
   projects stay ordinary files of the person. A job works on a copy.
 - **Scripts of agents in Blender wait for a person** unless the settings say otherwise.

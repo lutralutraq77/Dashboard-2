@@ -72,6 +72,33 @@ export const dollars = (cost) => (cost > 0 && cost < 0.01 ? "under $0.01" : `$${
 /** Adds up lines over files. */
 export const lines = (files) => files.reduce((sum, file) => ({ plus: sum.plus + file.plus, minus: sum.minus + file.minus }), { plus: 0, minus: 0 });
 
+/** 32768 gives "32k", 367000 gives "367k", 1000000 gives "1M". */
+export function kilo(n) {
+  const step = n % 1024 ? 1000 : 1024;
+  const k = n / step;
+  if (k >= step) return `${+(k / step).toFixed(1)}M`;
+  return `${k < 10 ? +k.toFixed(1) : Math.round(k)}k`;
+}
+
+/** The least that an agent needs, in tokens. The same number is in src/settings.rs. */
+const LEAST_MEMORY = 8000;
+
+export const tooSmall = (size, via) => `${kilo(size)} of memory is too small. An agent needs at least ${kilo(LEAST_MEMORY)}.${via === "Ollama" ? ' In Ollama, raise "Context length" in its settings.' : ""}`;
+
+/** What an agent does with a memory of this size. `fit` is null when the size is not known. */
+export function fitSays(fit, via) {
+  if (!fit) return `Memory size not set, so it is used as if it had ${kilo(LEAST_MEMORY)}.`;
+  if (fit.small) return tooSmall(fit.size, via);
+  return `${fit.light ? "Light setup: 6 tools and short instructions" : "Full setup, every tool"}. Older messages are shortened at ${kilo(fit.shorten)}.`;
+}
+
+/** The memory of an agent as a meter: two places in percent, and words. */
+export function meterOf({ used, size, shorten }) {
+  const near = used > shorten * 0.85;
+  const round = Math.round(used / 100) * 100;
+  return { used: +((used / size) * 100).toFixed(1), shorten: +((shorten / size) * 100).toFixed(1), near, words: `${kilo(round)} of ${kilo(size)}${near ? ", nearly full" : ""}` };
+}
+
 export const LEVELS = { low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max" };
 
 const LOCAL = "local:";
@@ -88,6 +115,47 @@ export function sentWith(choice, models, locals) {
   }
   const name = models.find((model) => model.id === choice.model)?.name ?? choice.model;
   return `${name}, ${(LEVELS[choice.effort] ?? choice.effort).toLowerCase()} effort`;
+}
+
+/** The models to choose from, as groups of [id, name, disabled]. `now` stays in the list when it is gone. */
+export function modelChoices({ key, models, locals }, now = "") {
+  const gone = isLocal(now) && !locals.some((one) => localId(one.name) === now) ? [[now, localName(now), false]] : [];
+  return [
+    { label: key ? "Claude" : "Claude, needs an API key", list: models.map((one) => [one.id, one.name, !key]) },
+    { label: "Local", list: [...gone, ...locals.map((one) => (one.fit?.small ? [localId(one.name), `${one.name} (memory too small)`, true] : [localId(one.name), one.name, false]))] },
+  ];
+}
+
+/** The models that can be used now, the best first. */
+export const usable = (state) => modelChoices(state).flatMap((group) => group.list.filter(([, , off]) => !off).map(([id]) => id));
+
+/** All tries of the task that an agent tries, by their letters. Empty for an agent of its own. */
+export function triesOf(agents, agent) {
+  const group = agent?.attempt?.group;
+  if (!group) return [];
+  return agents.filter((one) => one.attempt?.group === group).sort((a, b) => a.attempt.letter.localeCompare(b.attempt.letter));
+}
+
+/** What the tries cost together, with the ones that were removed. */
+export const costOf = (tries) => tries.reduce((sum, one) => sum + one.cost, tries[0]?.attempt.gone ?? 0);
+
+/** What happens to the others when one try is kept. */
+export function keepSays(tries, kept) {
+  const others = tries.filter((one) => one !== kept).map((one) => one.attempt.letter);
+  const rest = `Try ${others.join(" and try ")} ${others.length === 1 ? "stops and its branch is" : "stop and their branches are"} removed. You can't undo that.`;
+  return [`It is merged into ${kept.branch.base}.`, others.length > 0 && rest].filter(Boolean).join(" ");
+}
+
+/** An agent's branch can be merged when its work has ended and something was committed. */
+export const isFinished = (agent) => isResting(agent) && agent.status !== "paused";
+export const canMerge = (agent) => isFinished(agent) && agent.branch?.commits > 0;
+
+/** A name that is not in the list yet: "New role", then "New role 2". */
+export function freeName(list, name) {
+  const has = (one) => list.some((item) => item.name === one);
+  let n = 1;
+  while (has(n === 1 ? name : `${name} ${n}`)) n += 1;
+  return n === 1 ? name : `${name} ${n}`;
 }
 
 /** What still needs an answer first, as { ask, question, index } or null. */

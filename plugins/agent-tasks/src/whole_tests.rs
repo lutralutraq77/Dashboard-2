@@ -20,6 +20,8 @@ use crate::{
     tools::Call,
 };
 
+mod features;
+
 const CLAUDE: &str = r##"#!/bin/bash
 here="$(dirname "$0")"
 session=none

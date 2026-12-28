@@ -1,9 +1,10 @@
 // The left side: the agents, the plan and log of the one on screen, its branch, and More.
 
 import { h, stateMark } from "/dom.js";
+import { about } from "./about.js";
 import { chosen, state } from "./store.js";
 import { changes } from "./text.js";
-import { ago, count, currentStep, dollars, doneSteps, isQuiet, isResting, lines, markOf, planOf, progressOf, time, tokens, waitingSteps, wordOf } from "./words.js";
+import { ago, canMerge, count, currentStep, dollars, doneSteps, isFinished, isQuiet, lines, markOf, planOf, progressOf, time, tokens, triesOf, waitingSteps, wordOf } from "./words.js";
 
 /** Under this width the two sides are below each other. The same number is in page.css. */
 export const narrow = matchMedia("(max-width: 719px)");
@@ -22,7 +23,9 @@ export function head() {
   const agent = chosen();
   if (!agent) return [h("h1", {}, "Agents")];
   const percent = progressOf(agent);
-  const others = state.agents.filter((one) => one !== agent && (one.asks.length || one.news));
+  // The comparison shows by itself how its tries are doing
+  const compared = state.view === "compare" ? triesOf(state.agents, agent) : [];
+  const others = state.agents.filter((one) => one !== agent && (one.asks.length || (one.news && !compared.includes(one))));
   return [
     h(
       "div",
@@ -37,8 +40,9 @@ export function head() {
       percent !== null && h("span", {}, `${percent}%`),
       h("span", { title: "Time it has worked" }, time(agent.worked)),
       h("span", { title: "Added up over all messages" }, tokens(agent.tokens)),
-      agent.cost > 0 && h("span", { title: `An estimate made by Claude's program. The limit is ${dollars(agent.limit)}.` }, dollars(agent.cost)),
+      agent.cost > 0 && h("span", { title: "An estimate made by Claude's program" }, `${dollars(agent.cost)} of ${dollars(agent.limit)}`),
     ),
+    about(agent),
     others.map((one) => {
       const needs = one.asks.length > 0;
       return h("button", { type: "button", class: `notice ${needs ? "blocked" : ""}`, "data-key": one.id, "data-do": "pick", "data-id": one.id }, stateMark(markOf(one)), needs ? `${one.title} needs you` : `News from ${one.title}`);
@@ -122,16 +126,19 @@ export function branch() {
   if (state.sure) {
     return [h("p", {}, `Merge ${count(its.commits, "commit")} into `, h("code", {}, its.base), "?"), h("div", { class: "row" }, button("Cancel", "unsure"), button("Merge", "merge", { class: "button small main" }))];
   }
-  const finished = isResting(agent) && agent.status !== "paused";
+  const finished = isFinished(agent);
+  const tries = triesOf(state.agents, agent);
   const says = its.merged
     ? `Merged into ${its.base}.`
     : its.conflicts.length
       ? `Nothing was merged. These files were changed on both sides: ${its.conflicts.join(", ")}.`
-      : !finished
-        ? "You can merge when the agent has finished."
-        : its.commits
-          ? "Finished. Look through the files, then merge."
-          : "Nothing has been committed yet.";
+      : tries.length
+        ? `This is one of ${tries.length} tries. You keep one of them in the comparison.`
+        : !finished
+          ? "You can merge when the agent has finished."
+          : its.commits
+            ? "Finished. Look through the files, then merge."
+            : "Nothing has been committed yet.";
   return [
     h("p", { class: "row" }, h("span", { class: "muted" }, "Branch"), h("code", {}, its.name), its.files.length > 0 && h("span", { class: "end" }, count(its.files.length, "file"), " ", plusMinus(lines(its.files)))),
     h("p", { class: its.conflicts.length ? "bad" : "muted" }, says),
@@ -140,7 +147,9 @@ export function branch() {
       { class: "row" },
       button("Copy checkout command", "checkout"),
       its.conflicts.length > 0 && button("Ask the agent to solve it", "conflict"),
-      !its.merged && button(`Merge into ${its.base}`, "sure", { disabled: !finished || !its.commits }),
+      tries.length > 0
+        ? state.view !== "compare" && button("Compare the tries", "compare", { class: "button small main" })
+        : !its.merged && button(`Merge into ${its.base}`, "sure", { disabled: !canMerge(agent) }),
     ),
   ];
 }
@@ -159,6 +168,8 @@ export function foot(now) {
         agent && item("Rename this agent", "rename"),
         agent && item("Limits", "limits", `${dollars(agent.limit)}, ${agent.minutes} minutes for a message`),
         agent && item("Remove this agent", "remove"),
+        item("Roles", "roles", "What a new agent can start as"),
+        item("Your buttons", "buttons", "Messages you send often"),
         item("Claude API key", "key", state.key ? "Saved on this server" : "Not set"),
         item("Local models", "models", state.locals.length ? count(state.locals.length, "model") : "None yet"),
         item("Commands", "commands", "Work with short text commands"),

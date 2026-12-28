@@ -24,6 +24,10 @@ pub enum Heard {
         failed: bool,
         text: String,
     },
+    /// What the model has in its memory now, in tokens.
+    Memory(u64),
+    /// The older part of the chat was shortened. This is left.
+    Shortened(u64),
     /// The run is over. `cost` is the total of the whole conversation, in US dollars.
     End {
         problem: Option<Problem>,
@@ -47,15 +51,23 @@ pub fn hear(text: &str) -> Vec<Heard> {
     let own = value["parent_tool_use_id"].is_null();
     match value["type"].as_str() {
         Some("stream_event") if own => partial(&value["event"]).into_iter().collect(),
-        Some("assistant") => blocks(&value)
-            .filter(|b| b["type"] == "tool_use")
-            .map(|b| Heard::Tool {
+        Some("assistant") => {
+            let tools = blocks(&value).filter(|b| b["type"] == "tool_use");
+            let tools = tools.map(|b| Heard::Tool {
                 id: string(&b["id"]),
                 name: string(&b["name"]),
                 input: b["input"].clone(),
                 helper: !own,
-            })
-            .collect(),
+            });
+            // A helper has a memory of its own
+            let used = tokens(&value["message"]["usage"]);
+            let used = Some(used.input + used.output).filter(|n| own && *n > 0);
+            used.map(Heard::Memory).into_iter().chain(tools).collect()
+        }
+        Some("system") if value["subtype"] == "compact_boundary" => {
+            let left = value["compact_metadata"]["post_tokens"].as_u64();
+            vec![Heard::Shortened(left.unwrap_or(0))]
+        }
         Some("user") => blocks(&value)
             .filter(|b| b["type"] == "tool_result")
             .map(|b| Heard::ToolDone {
@@ -99,9 +111,17 @@ fn plain(content: &Value) -> String {
     texts.join("\n")
 }
 
-fn end(value: &Value) -> Heard {
-    let usage = &value["usage"];
+fn tokens(usage: &Value) -> Tokens {
     let count = |name: &str| usage[name].as_u64().unwrap_or(0);
+    Tokens {
+        input: count("input_tokens")
+            + count("cache_creation_input_tokens")
+            + count("cache_read_input_tokens"),
+        output: count("output_tokens"),
+    }
+}
+
+fn end(value: &Value) -> Heard {
     let problem = match value["subtype"].as_str() {
         Some("error_max_budget_usd") => Some(Problem::Limit),
         Some("success") if value["is_error"] != true => None,
@@ -118,12 +138,7 @@ fn end(value: &Value) -> Heard {
     Heard::End {
         problem,
         cost: value["total_cost_usd"].as_f64().unwrap_or(0.0),
-        tokens: Tokens {
-            input: count("input_tokens")
-                + count("cache_creation_input_tokens")
-                + count("cache_read_input_tokens"),
-            output: count("output_tokens"),
-        },
+        tokens: tokens(&value["usage"]),
     }
 }
 
@@ -169,6 +184,11 @@ pub fn changes_files(name: &str) -> bool {
         name,
         "Edit" | "MultiEdit" | "Write" | "NotebookEdit" | "Bash" | "Task" | "Agent"
     )
+}
+
+/// Whether a tool changes files for sure. A command may only have looked at some.
+pub fn edits_files(name: &str) -> bool {
+    changes_files(name) && !matches!(name, "Bash" | "Task" | "Agent")
 }
 
 /// What a permission is about: a title, and the exact command or change.
@@ -326,6 +346,23 @@ mod tests {
             Some(Problem::Other("No such chat".into()))
         );
         assert!(matches!(end("odd", json!({})), Some(Problem::Other(words)) if !words.is_empty()));
+    }
+
+    #[test]
+    fn the_memory_in_use_is_told() {
+        let usage = json!({ "input_tokens": 1, "cache_creation_input_tokens": 20,
+            "cache_read_input_tokens": 300, "output_tokens": 4000 });
+        let mut said = json!({ "type": "assistant", "parent_tool_use_id": null,
+            "message": { "content": [], "usage": usage } });
+        assert_eq!(one(said.clone()), Heard::Memory(4321));
+        said["parent_tool_use_id"] = "t1".into();
+        assert!(hear(&said.to_string()).is_empty(), "a helper has its own");
+        let none = json!({ "type": "assistant", "message": { "content": [], "usage": {} } });
+        assert!(hear(&none.to_string()).is_empty());
+        let short = json!({ "type": "system", "subtype": "compact_boundary",
+            "compact_metadata": { "pre_tokens": 6000, "post_tokens": 1500 } });
+        assert_eq!(one(short), Heard::Shortened(1500));
+        assert!(edits_files("Edit") && !edits_files("Bash") && !edits_files("Read"));
     }
 
     #[test]

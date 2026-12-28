@@ -15,13 +15,20 @@ export const state = {
   key: false,
   claude: true,
   install: "",
+  roles: [],
+  roles_problem: null,
+  buttons: [],
+  buttons_problem: null,
+  /** How many ways one task can be tried. */
+  ways: 1,
   limit: 5,
   minutes: 60,
 
   loaded: false,
   lost: false,
   selected: "",
-  /** now: what the agent is doing. chat: the conversation. new: the form for a new agent. */
+  /** now: what the agent is doing. chat: the conversation. new: the form for a new
+   * agent. compare: the tries of one task beside each other. */
   view: "now",
   /** The conversation on screen: { agent, id, messages, live }. */
   chat: null,
@@ -35,11 +42,16 @@ export const state = {
   log: null,
   /** True while "Merge … into main?" is asked. */
   sure: false,
+  /** The comparison: the file shown, the try that "Keep try A?" is asked about, and the
+   * changes for each try as { key, diff }. */
+  compare: { path: "", sure: "", diffs: new Map() },
+  /** True while the details of the memory are open. */
+  memory: false,
   menu: false,
   /** Options ticked in a question where several may be chosen. */
   ticked: new Set(),
   /** The form for a new agent. */
-  fresh: { folder: "", about: null, problem: "", own_copy: true, limit: "", minutes: "", with: null },
+  fresh: { folder: "", about: null, problem: "", own_copy: true, limit: "", minutes: "", with: null, role: "", ways: 1, tries: [] },
 };
 
 let drawing = false;
@@ -111,6 +123,7 @@ export function select(id, view = "now") {
   if (!state.agents.some((agent) => agent.id === id)) return;
   if (id !== state.selected) Object.assign(state, { chat: null, writing: null, log: null });
   Object.assign(state, { selected: id, view, file: null, sure: false });
+  Object.assign(state.compare, { path: "", sure: "" });
   state.ticked.clear();
   if (chosen().news) act("seen");
   draw();
@@ -152,6 +165,23 @@ export async function followFile(agent, step) {
     // Only an extra: the plan still names the file
   }
   draw();
+}
+
+/** Loads what each try did to the file on screen, and again when that changes. */
+export function followTries(tries, path) {
+  const { diffs } = state.compare;
+  for (const { id, branch } of tries) {
+    const file = branch.files.find((one) => one.path === path);
+    const key = file ? [path, file.plus, file.minus].join("\n") : "";
+    const before = diffs.get(id);
+    if (!file || before?.key === key) continue;
+    const now = { key, path, diff: before?.path === path ? before.diff : null };
+    diffs.set(id, now);
+    tell({ get: "diff", id, path }).then((answer) => {
+      now.diff = answer?.diff ?? "";
+      draw();
+    });
+  }
 }
 
 /** Takes in what the program tells. */

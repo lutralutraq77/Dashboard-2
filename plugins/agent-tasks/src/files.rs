@@ -11,7 +11,7 @@ use std::{
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
-use crate::record::{Agent, Choice, LogLine, Time};
+use crate::record::{Agent, Choice, LogLine, RoleCopy, Time};
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -39,6 +39,9 @@ pub struct Message {
     pub with: Option<Choice>,
     /// Milliseconds it took.
     pub took: Time,
+    /// Sent by itself, by one of the person's buttons.
+    #[serde(default)]
+    pub auto: bool,
 }
 
 /// What the list of past chats needs to know about one.
@@ -54,6 +57,14 @@ pub struct Chat {
     pub session: String,
     /// What that conversation has cost so far, in US dollars.
     pub spent: f64,
+    /// How much of the model's memory it fills, and whether it began with the light setup.
+    #[serde(default)]
+    pub used: u64,
+    #[serde(default)]
+    pub light: bool,
+    /// The role of its agent, for when that is gone.
+    #[serde(default)]
+    pub role: Option<RoleCopy>,
     pub created: Time,
     pub changed: Time,
 }
@@ -166,6 +177,15 @@ impl Files {
             settings: place("XDG_CONFIG_HOME", ".config").join("agents.yaml"),
             home,
         })
+    }
+
+    /// The lists of `lists.rs`, beside the file with the local models.
+    pub fn roles(&self) -> PathBuf {
+        self.settings.with_file_name("agent-roles.yaml")
+    }
+
+    pub fn buttons(&self) -> PathBuf {
+        self.settings.with_file_name("agent-buttons.yaml")
     }
 
     pub fn socket(&self) -> PathBuf {
@@ -333,6 +353,9 @@ pub mod tests {
             with: agent().with,
             session: session.into(),
             spent: 0.0,
+            used: 0,
+            light: false,
+            role: None,
             created: 1,
             changed,
         }
@@ -396,6 +419,7 @@ pub mod tests {
             }],
             with: None,
             took: 0,
+            auto: false,
         };
         for (id, session, changed) in [("c1", "s1", 5), ("c2", "s1", 9), ("c3", "s3", 7)] {
             files.save_chat(&chat(id, session, changed)).unwrap();

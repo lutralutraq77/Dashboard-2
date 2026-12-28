@@ -9,11 +9,13 @@ use serde_json::{Value, json};
 
 use crate::{
     commands, git,
+    lists::{self, Button, Item, Role},
     local::Local,
-    office::{Done, New, Office, no, sentence, text_of},
-    record::{Choice, From, Need, Status, StepStatus},
+    memory,
+    office::{Done, New, Office, Way, no, sentence, text_of},
+    record::{Choice, From, Level, Need, RoleCopy, Status, StepStatus},
     run::How,
-    settings::{CHATS_SHOWN, LIMIT, LONGEST_MESSAGE, MINUTES, usual_effort},
+    settings::{CHATS_SHOWN, LIMIT, LONGEST_MESSAGE, LONGEST_NOTE, MINUTES, usual_effort},
 };
 
 pub struct Api(pub Arc<Office>);
@@ -59,10 +61,17 @@ struct Fields {
     via: String,
     url: String,
     think: bool,
+    role: String,
+    /// How often one task is tried, and with what. See `ways`.
+    tries: Value,
+    /// A size, as a person writes it.
+    memory: String,
+    /// The name that a role or button had before.
+    was: Option<String>,
 }
 
 /// What only a person may do. An agent that answers its own questions has no use for them.
-const ONLY_PEOPLE: [&str; 16] = [
+const ONLY_PEOPLE: [&str; 24] = [
     "answer",
     "allow",
     "merge",
@@ -79,6 +88,14 @@ const ONLY_PEOPLE: [&str; 16] = [
     "model-remove",
     "clear",
     "unqueue",
+    "pin",
+    "keep",
+    "role-save",
+    "role-remove",
+    "button-save",
+    "button-remove",
+    "model-memory",
+    "model-ask",
 ];
 
 impl Office {
@@ -104,7 +121,13 @@ impl Office {
                 if !caller.is_person() && ONLY_PEOPLE.contains(&what) {
                     return Err(no("Only a person can do that.").hint("Ask them."));
                 }
-                self.act(what, fields)
+                match what {
+                    "role-save" => self.save_item::<Role>(&self.files.roles(), &fields, &request),
+                    "button-save" => {
+                        self.save_item::<Button>(&self.files.buttons(), &fields, &request)
+                    }
+                    _ => self.act(what, fields),
+                }
             }
             _ => Err(no("That request is not known here.").hint("The command help lists all.")),
         }
@@ -137,6 +160,7 @@ impl Office {
                 json!({ "log": self.files.whole_log(&f.id) })
             }
             "folder" => self.about_folder(&f.folder)?,
+            "fit" => json!({ "fit": memory::fit_to(size(&f.memory)?) }),
             "folders" => json!({ "folders": self.folders(&f.folder) }),
             _ => return Err(no(format!("There is nothing called {what} to get."))),
         })
@@ -147,22 +171,19 @@ impl Office {
         let step = f.step.clone().unwrap_or_default();
         match what {
             "start" => {
-                let model = f.model.clone();
-                let with = choice(
-                    None,
-                    &f,
-                    model.unwrap_or(crate::settings::MODELS[0].0.into()),
-                );
-                let id = self.create(New {
+                let (ways, role) = self.ways(&f)?;
+                let limit = role.as_ref().map_or(LIMIT, |r| r.limit);
+                let minutes = role.as_ref().map_or(MINUTES, |r| r.minutes);
+                let ids = self.create(New {
                     task: f.text,
                     title: f.title,
                     folder: f.folder,
-                    own_copy: f.own_copy,
-                    with,
-                    limit: f.limit.unwrap_or(LIMIT),
-                    minutes: f.minutes.unwrap_or(MINUTES),
+                    own_copy: f.own_copy || ways.len() > 1,
+                    ways,
+                    limit: f.limit.unwrap_or(limit),
+                    minutes: f.minutes.unwrap_or(minutes),
                 })?;
-                return Ok(json!({ "id": id }));
+                return Ok(json!({ "id": ids[0], "ids": ids }));
             }
             "send" => {
                 let now = self.desk(id)?.lock().agent.with.clone();
@@ -223,6 +244,35 @@ impl Office {
                 Ok(())
             })?,
             "merge" => return self.merge(id),
+            "keep" => return self.keep(id),
+            "pin" => {
+                let text = f.text.trim();
+                if text.chars().count() > LONGEST_NOTE {
+                    let words = format!("A note has at most {LONGEST_NOTE} letters.");
+                    return Err(no(words).field("text"));
+                }
+                let words = match text {
+                    "" => "You removed the pinned note",
+                    _ => "You pinned a note",
+                };
+                let desk = self.desk(id)?;
+                let mut state = desk.lock();
+                if state.agent.pin != text {
+                    state.agent.pin = text.into();
+                    self.log(&mut state.agent, Level::Info, words);
+                    self.changed(&mut state);
+                }
+            }
+            "role-remove" => {
+                let _turn = crate::local::turn();
+                lists::remove::<Role>(&self.files.roles(), &f.name).map_err(sentence)?;
+                self.tell_all();
+            }
+            "button-remove" => {
+                let _turn = crate::local::turn();
+                lists::remove::<Button>(&self.files.buttons(), &f.name).map_err(sentence)?;
+                self.tell_all();
+            }
             "remove" => self.remove(id, f.branch_too)?,
             "new-chat" => self.new_chat(id)?,
             "chat-open" => return Ok(json!({ "id": self.open_chat(&f.chat)? })),
@@ -239,7 +289,29 @@ impl Office {
                 via: f.via.trim().into(),
                 url: f.url.trim().into(),
                 think: f.think,
+                memory: match f.memory.trim() {
+                    "" => None,
+                    _ => Some(size(&f.memory)?),
+                },
             })?,
+            "model-memory" => {
+                let size = size(&f.memory)?;
+                let saved = crate::local::set_memory(&self.files.settings, &f.name, size);
+                saved.map_err(sentence)?;
+                self.tell_all();
+                return Ok(json!({ "fit": memory::fit_to(size) }));
+            }
+            "model-ask" => {
+                let asked = memory::ask(&Local {
+                    name: f.name.trim().into(),
+                    via: f.via.trim().into(),
+                    url: f.url.trim().into(),
+                    think: false,
+                    memory: None,
+                });
+                let size = asked.map_err(|e| sentence(e).field("memory"))?;
+                return Ok(json!({ "memory": size, "fit": memory::fit_to(size) }));
+            }
             "model-remove" => {
                 crate::local::remove(&self.files.settings, &f.name).map_err(sentence)?;
                 self.tell_all();
@@ -247,6 +319,96 @@ impl Office {
             _ => return Err(no(format!("There is nothing called {what} to do."))),
         }
         Ok(json!({}))
+    }
+
+    /// Adds a role or a button, or changes the one with that name. What the request leaves out
+    /// stays as it was.
+    fn save_item<T: Item>(&self, file: &Path, f: &Fields, request: &Value) -> Answer {
+        let _turn = crate::local::turn();
+        let all: Vec<T> = lists::read(file).map_err(sentence)?;
+        let was = f.was.as_deref().unwrap_or(f.name.trim());
+        let old = all.iter().find(|item| item.name() == was);
+        if old.is_none() && f.was.is_some() {
+            return Err(no(format!("There is no {} {was}.", T::ONE)).field("was"));
+        }
+        let mut value = old.map_or(json!({}), |old| json!(old));
+        for field in T::FIELDS {
+            if let Some(new) = request.get(field) {
+                value[field] = match new.as_str() {
+                    Some(text) => text.trim().into(),
+                    None => new.clone(),
+                };
+            }
+        }
+        let item: T = serde_json::from_value(value).map_err(|e| sentence(e.to_string()))?;
+        let saved = lists::save(file, old.map(|_| was), &item).map_err(|problem| {
+            let field = problem.split(':').next().unwrap_or_default().to_string();
+            let refusal = sentence(problem);
+            match T::FIELDS.contains(&field.as_str()) {
+                true => refusal.field(&field),
+                false => refusal,
+            }
+        });
+        saved?;
+        self.tell_all();
+        Ok(json!({ "name": item.name() }))
+    }
+
+    /// With what a new task is tried: once, or in each way of `tries`. That is a list of
+    /// objects with role, model, effort and thinking, or the names of models with commas. The
+    /// role that gives the limits comes along.
+    fn ways(&self, f: &Fields) -> Done<(Vec<Way>, Option<Role>)> {
+        let roles: Vec<Role> = match f.role.is_empty() && f.tries.is_null() {
+            true => Vec::new(),
+            false => lists::read(&self.files.roles()).map_err(sentence)?,
+        };
+        let find = |name: &str| match name {
+            "" => Ok(None),
+            name => {
+                let role = roles.iter().find(|r| r.name == name);
+                let refusal = || no(format!("There is no role {name}.")).field("role");
+                role.cloned().map(Some).ok_or_else(refusal)
+            }
+        };
+        let way = |f: &Fields| -> Done<Way> {
+            let role = find(&f.role)?;
+            // A role brings its model and effort, unless others are asked for
+            let of_role = role.as_ref().map(|r| Choice {
+                model: r.model.clone(),
+                effort: r.effort.clone(),
+                thinking: true,
+            });
+            let model = f
+                .model
+                .clone()
+                .or(of_role.as_ref().map(|c| c.model.clone()));
+            let with = choice(
+                of_role.as_ref(),
+                f,
+                model.unwrap_or(crate::settings::MODELS[0].0.into()),
+            );
+            let role = role.map(|r| RoleCopy {
+                name: r.name,
+                text: r.text,
+            });
+            Ok(Way { with, role })
+        };
+        let list: Vec<Fields> = match &f.tries {
+            Value::Null => return Ok((vec![way(f)?], find(&f.role)?)),
+            Value::String(models) => {
+                let one = |model: &str| Fields {
+                    model: Some(model.trim().into()),
+                    role: f.role.clone(),
+                    effort: f.effort.clone(),
+                    ..Fields::default()
+                };
+                models.split(',').map(one).collect()
+            }
+            other => serde_json::from_value(other.clone())
+                .map_err(|_| no("tries is a list of ways to try the task.").field("tries"))?,
+        };
+        let ways = list.iter().map(way).collect::<Done<Vec<_>>>()?;
+        Ok((ways, find(&f.role)?))
     }
 
     fn set_key(&self, key: &str) -> Done {
@@ -431,6 +593,12 @@ fn says(agent: &crate::record::Agent) -> String {
         Status::Failed => agent.log.last().map(|l| l.text.clone()).unwrap_or_default(),
         _ => "Ready for your next message".into(),
     }
+}
+
+fn size(text: &str) -> Done<u64> {
+    memory::parse(text).ok_or_else(|| {
+        no("Write the memory size as a number, such as 32768 or 32k.").field("memory")
+    })
 }
 
 /// The model and effort for a message. Another model starts with its own usual effort.

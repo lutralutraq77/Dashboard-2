@@ -3,7 +3,7 @@
 //! passes each call on to the main program and brings the answer back.
 
 use std::{
-    env,
+    env, fs,
     io::{self, BufRead, BufReader, Write},
     os::unix::net::UnixStream,
     sync::Arc,
@@ -75,7 +75,10 @@ fn list() -> Value {
         tool(
             "finish",
             "The whole task is done.",
-            json!({ "summary": text("What was done, in one to three sentences") }),
+            json!({
+                "summary": text("What was done, in one to three sentences"),
+                "tests": text("If you ran tests: how they went, such as 24 of 24 pass"),
+            }),
             &["summary"],
         ),
         tool(
@@ -126,9 +129,40 @@ fn pass_on(tool: &str, input: Value) -> Result<String, String> {
         tool: tool.to_string(),
         input,
     };
+    send(&set("MAINLIB_AGENTS_SOCKET")?, &call)
+}
+
+/// Claude's program starts this after each tool. It prints the pinned note, when the agent
+/// should hear it. `config` is the file that `config` above makes. Any problem prints nothing:
+/// a reminder is never worth disturbing the work.
+pub fn note(config: &str) {
+    // A helper of the agent would keep the note to itself
+    let hook: Value = serde_json::from_reader(io::stdin().lock()).unwrap_or_default();
+    if !hook["agent_id"].is_null() {
+        return;
+    }
+    let text = fs::read_to_string(config).unwrap_or_default();
+    let config: Value = serde_json::from_str(&text).unwrap_or_default();
+    let env = &config["mcpServers"]["dashboard"]["env"];
+    let set = |name: &str| env[name].as_str().unwrap_or_default().to_string();
+    let call = Call {
+        agent: set("MAINLIB_AGENT"),
+        token: set("MAINLIB_AGENT_TOKEN"),
+        tool: "note".into(),
+        input: Value::Null,
+    };
+    if let Ok(words) = send(&set("MAINLIB_AGENTS_SOCKET"), &call)
+        && !words.is_empty()
+    {
+        let output = json!({ "hookEventName": "PostToolUse", "additionalContext": words });
+        println!("{}", json!({ "hookSpecificOutput": output }));
+    }
+}
+
+fn send(socket: &str, call: &Call) -> Result<String, String> {
     let talk = || -> io::Result<String> {
-        let mut stream = UnixStream::connect(set("MAINLIB_AGENTS_SOCKET").unwrap_or_default())?;
-        writeln!(stream, "{}", serde_json::to_string(&call)?)?;
+        let mut stream = UnixStream::connect(socket)?;
+        writeln!(stream, "{}", serde_json::to_string(call)?)?;
         let mut line = String::new();
         BufReader::new(stream).read_line(&mut line)?;
         Ok(line)

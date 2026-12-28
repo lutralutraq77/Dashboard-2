@@ -25,16 +25,17 @@ use serde_json::{Value, json};
 
 use crate::{
     claude::{self, Run},
-    files::{Part, PartKind, new_id, new_session, now},
+    files::{Message, Part, PartKind, new_id, new_session, now},
     git,
     local::{self, Local},
-    office::{Desk, Done, Live, Office, Why, interrupt, message, no, text_of},
+    memory::{self, Fit},
+    office::{Desk, Doing, Done, Live, Office, Why, interrupt, message, no, text_of},
     record::{
-        Ask, Choice, From, Level, Need, Queued, Status, StepStatus, Tokens, answers_in_words, line,
-        questions, title_of,
+        Agent, Ask, Choice, From, Level, Need, Queued, Status, StepStatus, Tokens,
+        answers_in_words, line, questions, title_of,
     },
-    settings::{LOOK_EVERY, PATIENCE, STOPPING, TRY_FOR},
-    stream::{Heard, Problem, changes_files, hear, in_words, wish},
+    settings::{LEAST_MEMORY, LOOK_EVERY, NOTE_EVERY, PATIENCE, STOPPING, TRY_FOR},
+    stream::{Heard, Problem, changes_files, edits_files, hear, in_words, wish},
     tools::{self, Call},
 };
 
@@ -100,7 +101,10 @@ impl Office {
             self.changed(&mut state);
             return Ok(None);
         }
-        self.say(&state.agent, &message(From::Person, &next.text));
+        state.agent.due |= !next.auto && !next.same;
+        let mut sent = message(From::Person, &next.text);
+        sent.auto = next.auto;
+        self.say(&state.agent, &sent);
         let mut answer = message(From::Agent, "");
         answer.parts.clear();
         answer.with = Some(next.with.clone());
@@ -112,6 +116,9 @@ impl Office {
             message: answer,
             tools: HashMap::new(),
             answers: HashMap::new(),
+            held: 0.0,
+            note: String::new(),
+            since_note: 0,
         });
         let mut agent = state.agent.clone();
         drop(state);
@@ -119,22 +126,29 @@ impl Office {
         // Git can take a while, so this part does not hold the desk
         let place = self.workplace(&mut agent)?;
         let is_local = next.with.model.starts_with(local::PREFIX);
-        let left = agent.limit - agent.cost;
+        let fit = self.fits(&next.with.model)?;
+        let left = match is_local {
+            true => 0.0,
+            false => self.budget(desk, &agent),
+        };
         if left <= 0.0 && !is_local {
-            return Err(limit_words(agent.limit));
+            return Err(limit_words(&agent));
         }
         let mut prompt = agent.prompt(&next.text);
-        if agent.begun && self.files.conversation(&agent.session).is_none() {
-            // Someone deleted Claude's own copy
-            agent.session = new_session();
+        let gone = agent.begun && self.files.conversation(&agent.session).is_none();
+        if let Some(why) = starts_again(&agent, &fit, gone) {
+            let before = std::mem::replace(&mut agent.session, new_session());
             agent.session_cost = 0.0;
             agent.begun = false;
-            prompt = format!("{}\n\n{prompt}", self.so_far(&agent.chat));
-            self.log(
-                &mut agent,
-                Level::Warn,
-                "Claude's copy of this chat was gone, so it starts again with a summary",
+            agent.used = 0;
+            prompt = format!(
+                "{}\n\n{prompt}",
+                self.so_far(&agent.chat, &before, fit.retold())
             );
+            self.log(&mut agent, Level::Warn, why);
+        }
+        if !agent.begun {
+            agent.light = fit.light;
         }
         let config = self.files.folder_of(&agent.id).join("tools.json");
         let text = tools::config(
@@ -144,7 +158,7 @@ impl Office {
             &token,
         );
         crate::files::write(&config, &text.to_string()).map_err(|e| e.to_string())?;
-        let mut command = self.claude(&next.with)?;
+        let mut command = self.claude(&next.with, &config)?;
         command.args(claude::args(&Run {
             with: &next.with,
             session: &agent.session,
@@ -153,6 +167,8 @@ impl Office {
             own_copy: agent.branch.is_some(),
             left,
             tools: &config,
+            light: agent.light,
+            role: agent.role.as_ref(),
         }));
 
         let mut state = desk.lock();
@@ -160,6 +176,9 @@ impl Office {
         state.agent.session = agent.session;
         state.agent.session_cost = agent.session_cost;
         state.agent.plan_changed = agent.plan_changed;
+        state.agent.pin_told = agent.pin_told;
+        state.agent.used = agent.used;
+        state.agent.light = agent.light;
         state.agent.log = agent.log;
         if state.live.as_ref().is_some_and(|l| l.why.is_some()) {
             return Err(String::new());
@@ -167,34 +186,36 @@ impl Office {
         let child = spawn(&mut command, &place, prompt)?;
         if let Some(live) = &mut state.live {
             live.pid = Some(child.id());
+            live.note = agent.pin;
         }
         state.agent.begun = true;
         self.changed(&mut state);
         Ok(Some(child))
     }
 
-    /// The last part of a chat, for an agent that has to start without its memory.
-    fn so_far(&self, chat: &str) -> String {
-        let mut words = Vec::new();
-        let mut size = 0;
-        for message in self.files.messages(chat).iter().rev().skip(1) {
-            let who = if message.from == From::Person {
-                "Person"
-            } else {
-                "You"
-            };
-            let text = format!("{who}: {}", text_of(message));
-            size += text.len();
-            if size > 20_000 {
-                break;
-            }
-            words.push(text);
+    /// What follows from the memory of a model, if an agent fits in it.
+    fn fits(&self, model: &str) -> Result<Fit, String> {
+        let locals = self.locals();
+        let fit = memory::of(model, &locals);
+        if !fit.small {
+            return Ok(fit);
         }
-        words.reverse();
-        format!(
-            "Your memory of this conversation is gone. This is how it went:\n\n{}",
-            words.join("\n\n")
-        )
+        let name = model.strip_prefix(local::PREFIX);
+        let via = locals.iter().find(|m| Some(m.name.as_str()) == name);
+        Err(memory::too_small(fit.size, via.map_or("", |m| &m.via)))
+    }
+
+    /// The last part of a conversation, for an agent that has to start without its memory. A
+    /// conversation can hold several chats.
+    fn so_far(&self, chat: &str, session: &str, most: usize) -> String {
+        let mut chats = self.files.chats();
+        chats.retain(|c| c.session == session && c.id != chat);
+        chats.sort_by_key(|c| c.created);
+        let ids = chats.iter().map(|c| c.id.as_str()).chain([chat]);
+        let mut messages: Vec<_> = ids.flat_map(|id| self.files.messages(id)).collect();
+        // The newest is the one that is being sent
+        messages.pop();
+        retell(&messages, most)
     }
 
     fn follow(self: &Arc<Self>, desk: &Arc<Desk>, mut child: Child) -> Ending {
@@ -323,9 +344,18 @@ impl Office {
                     });
                     message.parts.len() - 1
                 });
-                live.tools.insert(tool, (part, done, changes_files(&name)));
+                live.tools.insert(tool, Doing { part, done, name });
                 agent.now_doing(now(), &doing);
                 self.show(&id, &live.message);
+                self.changed(state);
+            }
+            Heard::Memory(used) => agent.used = used,
+            Heard::Shortened(left) => {
+                agent.used = left;
+                // The pinned note may be gone with the older part, so the next tool brings it
+                live.since_note = NOTE_EVERY;
+                let words = "Memory was nearly full, so the older part of the chat was shortened";
+                self.log(agent, Level::Info, words);
                 self.changed(state);
             }
             Heard::ToolDone {
@@ -333,9 +363,10 @@ impl Office {
                 failed,
                 text,
             } => {
-                let Some((part, done, changes)) = live.tools.remove(&tool) else {
+                let Some(Doing { part, done, name }) = live.tools.remove(&tool) else {
                     return false;
                 };
+                agent.touched |= !failed && edits_files(&name);
                 let words = match failed {
                     true => format!("{done}, which failed: {}", line(&text)),
                     false => done,
@@ -356,7 +387,7 @@ impl Office {
                     &words,
                 );
                 self.changed(state);
-                if changes && looked.elapsed() >= LOOK_EVERY {
+                if changes_files(&name) && looked.elapsed() >= LOOK_EVERY {
                     *looked = Instant::now();
                     return true;
                 }
@@ -390,7 +421,7 @@ impl Office {
             .push("live", json!({ "agent": agent, "message": message }));
     }
 
-    fn wrap_up(&self, desk: &Desk, next: &Queued, ending: Ending, began: Instant) {
+    fn wrap_up(self: &Arc<Self>, desk: &Desk, next: &Queued, ending: Ending, began: Instant) {
         let mut state = desk.lock();
         let Some(mut live) = state.live.take() else {
             return;
@@ -431,7 +462,7 @@ impl Office {
             (None, Some(problem)) => {
                 agent.status = Status::Failed;
                 Some(match problem {
-                    Problem::Limit => limit_words(agent.limit),
+                    Problem::Limit => limit_words(agent),
                     Problem::Other(words) => words,
                 })
             }
@@ -471,6 +502,10 @@ impl Office {
         let title = agent.title.clone();
         self.changed(&mut state);
         drop(state);
+        if let Some(name) = next.with.model.strip_prefix(local::PREFIX) {
+            let (office, name) = (self.clone(), name.to_string());
+            thread::spawn(move || office.learn_memory(&name));
+        }
         if let Some(branch) = leftover {
             // What was changed outside a step belongs to the branch too
             if let Err(error) = git::commit(Path::new(&branch.tree), &title, "") {
@@ -479,6 +514,7 @@ impl Office {
             self.look(desk);
             self.changed(&mut desk.lock());
         }
+        self.press_buttons(desk, next);
         desk.news.notify_all();
     }
 
@@ -520,6 +556,7 @@ impl Office {
             return Err("This run is over".into());
         }
         match call.tool.as_str() {
+            "note" => Ok(self.note(&desk)),
             "approve" => {
                 let name = call.input["tool_name"].as_str().unwrap_or_default();
                 Ok(self.permit(&desk, name, &call.input["input"]).to_string())
@@ -543,7 +580,8 @@ impl Office {
                 let steps: Vec<_> = steps.iter().map(|s| (title(s), field(s, "goal"))).collect();
                 let mut state = desk.lock();
                 state.agent.set_plan(&steps)?;
-                if !text("title").is_empty() {
+                // The tries of one task keep one title, so that they can be told apart
+                if !text("title").is_empty() && state.agent.attempt.is_none() {
                     state.agent.title = title_of(&text("title"));
                 }
                 let list = state
@@ -627,6 +665,7 @@ impl Office {
                     ));
                 }
                 state.agent.summary = text("summary");
+                state.agent.tests = line(&text("tests"));
                 self.changed(&mut state);
                 "Shown.".to_string()
             }
@@ -822,6 +861,8 @@ impl Office {
                 text: words,
                 with,
                 answer: true,
+                auto: false,
+                same: true,
             };
             state.agent.queue.insert(0, next);
             if state.live.is_none() {
@@ -851,7 +892,59 @@ fn refuse(why: &str) -> Value {
     json!({ "behavior": "deny", "message": why })
 }
 
-fn limit_words(limit: f64) -> String {
+/// The last part of what was said, in at most about this many bytes.
+fn retell(messages: &[Message], most: usize) -> String {
+    let mut words = Vec::new();
+    let mut left = most;
+    for message in messages.iter().rev() {
+        let text = text_of(message);
+        // Of a message that does not fit, its end is worth the most
+        let start = text.len().saturating_sub(left);
+        let cut = (start..text.len()).find(|at| text.is_char_boundary(*at));
+        // One that only used tools has no text
+        let Some(cut) = cut else { continue };
+        let who = match message.from {
+            From::Person => "Person",
+            From::Agent => "You",
+        };
+        let more = if cut > 0 { "… " } else { "" };
+        left -= text.len() - cut;
+        words.push(format!("{who}: {more}{}", &text[cut..]));
+        if cut > 0 || left == 0 {
+            break;
+        }
+    }
+    words.reverse();
+    format!(
+        "Your memory of this conversation is gone. This is how it went:\n\n{}",
+        words.join("\n\n")
+    )
+}
+
+/// Why an agent cannot go on with its conversation and gets a new one, if so. The new one
+/// begins with the last part of the chat.
+fn starts_again(agent: &Agent, fit: &Fit, gone: bool) -> Option<&'static str> {
+    if !agent.begun {
+        None
+    } else if gone {
+        Some("Claude's copy of this chat was gone, so it starts again with a summary")
+    } else if agent.light != fit.light {
+        // Instructions and tools stay as they were at the start of a conversation
+        Some("This model's memory needs another setup, so it starts again with a summary")
+    } else if agent.used + fit.answer > fit.size {
+        Some("This chat is too long for this model's memory, so it starts again with a summary")
+    } else {
+        None
+    }
+}
+
+fn limit_words(agent: &Agent) -> String {
+    let limit = agent.limit;
+    if agent.attempt.is_some() {
+        return format!(
+            "It has used its part of the ${limit:.2} that the tries may spend together. Continue gives it a part of what is left, or raise the limit under More."
+        );
+    }
     format!(
         "It has reached its spending limit of ${limit:.2}. Raise the limit under More, then continue."
     )
@@ -985,6 +1078,11 @@ pub fn try_model(office: &Office, program: &Path, model: &Local) -> Result<(), S
         effort: "medium".into(),
         thinking: false,
     };
+    // Its server may not know the size before the model has worked once
+    let model = &Local {
+        memory: model.memory.or(Some(LEAST_MEMORY)),
+        ..model.clone()
+    };
     let word = new_id('w');
     let place = office.files.state.join("try");
     crate::files::write(&place.join("word.txt"), &word).map_err(|e| e.to_string())?;
@@ -1069,6 +1167,51 @@ mod tests {
         let wait = "trap 'text no; end; exit' INT; text 12345678; for i in {1..20}; do sleep 0.1; done; text yes; end";
         assert_eq!(say(wait, 20, Some(2)).text, "12345678yes");
         assert_eq!(say(wait, 20, Some(1)).text, "12345678no");
+    }
+
+    #[test]
+    fn the_end_of_a_conversation_is_told_again() {
+        let person = message(From::Person, "Fix the café");
+        let you = message(From::Agent, "Done é");
+        let mut quiet = message(From::Agent, "");
+        quiet.parts.clear();
+        let all = [person, you, quiet];
+        let told = |most| retell(&all, most).split_once("\n\n").unwrap().1.to_string();
+        assert_eq!(told(1000), "Person: Fix the café\n\nYou: Done é");
+        assert_eq!(told(7 + 13), "Person: Fix the café\n\nYou: Done é");
+        assert_eq!(told(7 + 3), "Person: … fé\n\nYou: Done é");
+        // Half a letter is left out
+        assert_eq!(told(7 + 1), "You: Done é");
+        assert_eq!(told(7), "You: Done é");
+        assert_eq!(told(4), "You: … e é");
+        assert_eq!(told(0), "");
+    }
+
+    #[test]
+    fn a_conversation_starts_again_only_if_it_has_to() {
+        let mut agent = crate::record::tests::agent();
+        let (small, big) = (memory::fit_to(16_384), memory::fit_to(65_536));
+        assert_eq!(starts_again(&agent, &small, true), None);
+        agent.begun = true;
+        assert_eq!(starts_again(&agent, &big, false), None);
+        assert!(
+            starts_again(&agent, &big, true)
+                .unwrap()
+                .contains("was gone")
+        );
+        assert!(
+            starts_again(&agent, &small, false)
+                .unwrap()
+                .contains("another setup")
+        );
+        agent.used = big.size - big.answer;
+        assert_eq!(starts_again(&agent, &big, false), None);
+        agent.used += 1;
+        assert!(
+            starts_again(&agent, &big, false)
+                .unwrap()
+                .contains("too long")
+        );
     }
 
     #[test]

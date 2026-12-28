@@ -68,3 +68,57 @@ test("text that asks something back is not taken for an answer", () => {
   for (const text of ["Why do you ask?", "what is that", "Red or blue?", "explain the first one"]) assert.equal(words.readsLikeQuestion(text), true, text);
   for (const text of ["Red", "Use the second one", "island blue", ""]) assert.equal(words.readsLikeQuestion(text), false, text);
 });
+
+test("a memory size is short, and its meter shows where chats are shortened", () => {
+  assert.deepEqual([8000, 8192, 12_185, 32_768, 367_000, 131_072, 1_000_000, 1_048_576].map(words.kilo), ["8k", "8k", "12k", "32k", "367k", "128k", "1M", "1M"]);
+  assert.deepEqual(words.meterOf({ used: 96_040, size: 1_000_000, shorten: 367_000 }), { used: 9.6, shorten: 36.7, near: false, words: "96k of 1M" });
+  assert.deepEqual(words.meterOf({ used: 10_400, size: 16_384, shorten: 12_185 }), { used: 63.5, shorten: 74.4, near: true, words: "10k of 16k, nearly full" });
+});
+
+test("a memory size says what an agent does with it", () => {
+  const fit = { size: 16_384, small: false, light: true, shorten: 12_185 };
+  assert.equal(words.fitSays(fit), "Light setup: 6 tools and short instructions. Older messages are shortened at 12k.");
+  assert.equal(words.fitSays({ ...fit, light: false }), "Full setup, every tool. Older messages are shortened at 12k.");
+  assert.match(words.fitSays(null), /not set, so it is used as if it had 8k\.$/);
+  assert.equal(words.fitSays({ size: 4096, small: true }, "Other"), "4k of memory is too small. An agent needs at least 8k.");
+  assert.match(words.fitSays({ size: 4096, small: true }, "Ollama"), /In Ollama, raise "Context length"/);
+});
+
+test("models that cannot be used now stay in the list, but cannot be chosen", () => {
+  const state = { key: false, models: [{ id: "claude-opus-5-6", name: "Opus 5.6" }], locals: [{ name: "big", fit: null }, { name: "tiny", fit: { small: true } }] };
+  const [claude, locals] = words.modelChoices(state, "local:gone");
+  assert.deepEqual(claude, { label: "Claude, needs an API key", list: [["claude-opus-5-6", "Opus 5.6", true]] });
+  assert.deepEqual(locals.list, [["local:gone", "gone", false], ["local:big", "big", false], ["local:tiny", "tiny (memory too small)", true]]);
+  assert.deepEqual(words.modelChoices(state, "local:big")[1].list.length, 2);
+  assert.deepEqual(words.usable(state), ["local:big"]);
+  assert.deepEqual(words.usable({ ...state, key: true }), ["claude-opus-5-6", "local:big"]);
+});
+
+test("tries of one task are found, counted and kept", () => {
+  const one = (letter, cost, group = "g1") => agent({ cost, attempt: { group, letter, gone: 0.5 }, branch: { base: "main", commits: 1 } });
+  const [c, a, b] = [one("C", 0.09), one("A", 1.12), one("B", 0.38)];
+  const all = [c, one("A", 9, "g2"), a, agent({ attempt: null }), b];
+  assert.deepEqual(words.triesOf(all, b), [a, b, c]);
+  assert.deepEqual(words.triesOf(all, all[3]), []);
+  assert.deepEqual(words.triesOf(all, undefined), []);
+  assert.equal(words.costOf([a, b, c]).toFixed(2), "2.09");
+  assert.equal(words.costOf([]), 0);
+  assert.equal(words.keepSays([a, b, c], b), "It is merged into main. Try A and try C stop and their branches are removed. You can't undo that.");
+  assert.equal(words.keepSays([a, b], b), "It is merged into main. Try A stops and its branch is removed. You can't undo that.");
+  assert.equal(words.keepSays([b], b), "It is merged into main.");
+});
+
+test("only finished work with a commit can be merged", () => {
+  const can = (more, commits = 1) => words.canMerge(agent({ live: false, status: "done", branch: { commits }, ...more }));
+  assert.equal(can(), true);
+  assert.equal(can({}, 0), false);
+  assert.equal(can({ live: true }), false);
+  assert.equal(can({ status: "paused" }), false);
+  assert.equal(can({ branch: null }), false);
+});
+
+test("a new entry gets a name that is free", () => {
+  const list = [{ name: "New role" }, { name: "New role 2" }];
+  assert.equal(words.freeName([], "New role"), "New role");
+  assert.equal(words.freeName(list, "New role"), "New role 3");
+});

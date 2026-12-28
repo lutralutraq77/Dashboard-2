@@ -52,6 +52,14 @@ pub fn head(folder: &Path) -> Result<String, String> {
     one_line(folder, &["rev-parse", "--verify", "HEAD"])
 }
 
+/// A name for everything that a commit holds. Two commits with the same files have the same.
+pub fn content(folder: &Path, commit: &str) -> Result<String, String> {
+    one_line(
+        folder,
+        &["rev-parse", "--verify", &format!("{commit}^{{tree}}")],
+    )
+}
+
 /// Letters, digits and dashes from a title, for the name of a branch.
 pub fn branch_name(title: &str) -> String {
     let mut name = String::new();

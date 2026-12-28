@@ -3,8 +3,11 @@
 //   store.js    what the page knows, and requests to the program
 //   side.js     the left side: agents, plan, log, branch, More
 //   now.js      the opening view, chat.js the conversation, fresh.js the form for a new agent
-//   bar.js      the box to type in
-//   windows.js  past chats, models, key, limits, commands
+//   compare.js  several tries of one task beside each other
+//   about.js    an agent's memory, role and pinned note, on the left side
+//   bar.js      the box to type in, pick.js the options of its lists
+//   windows.js  past chats, key, limits, commands
+//   models.js   the window for local models, lists.js those for roles, buttons and the note
 //   words.js    states, times and numbers in words; read.js the text of answers (both tested)
 //
 // A button has `data-do`, the name of one of the ACTIONS below, and its other data-… values.
@@ -13,7 +16,10 @@ import { h, stateMark, toast } from "/dom.js";
 import { dashboard } from "/kit.js";
 import { makeBar } from "./bar.js";
 import { chat, fileView, waiting } from "./chat.js";
+import { compare } from "./compare.js";
 import * as form from "./fresh.js";
+import * as lists from "./lists.js";
+import { models } from "./models.js";
 import { now } from "./now.js";
 import { patch } from "./patch.js";
 import * as side from "./side.js";
@@ -33,12 +39,13 @@ const parts = {
   top: part("div", { class: "row over" }),
   view: part("div", { class: "view", tabindex: "0" }),
   waiting: part("div", { class: "waiting" }),
+  quick: part("div", { class: "row quick", role: "group", "aria-label": "Your buttons" }),
 };
 const step = h("input", { class: "input", maxlength: "90", autocomplete: "off", "aria-label": "New step", placeholder: "Add a step" });
 const addStep = h("form", { class: "row addstep", onsubmit: add }, step, h("button", { class: "button small" }, "Add"));
-const bar = makeBar({ begin, models: windows.models });
+const bar = makeBar({ begin, models });
 const split = h("div", { class: "between", role: "separator", "aria-orientation": "vertical", "aria-label": "Resize the two sides", tabindex: "0" });
-const page = h("div", { class: "agents-page" }, h("section", { class: "left", "aria-label": "Plan and progress" }, parts.head, parts.plan, addStep, parts.branch, parts.foot), split, h("main", { class: "right", "aria-label": "Talk to the agent" }, parts.top, parts.view, parts.waiting, bar.el));
+const page = h("div", { class: "agents-page" }, h("section", { class: "left", "aria-label": "Plan and progress" }, parts.head, parts.plan, addStep, parts.branch, parts.foot), split, h("main", { class: "right", "aria-label": "Talk to the agent" }, parts.top, parts.view, parts.waiting, parts.quick, bar.el));
 
 function top(agent) {
   if (state.view === "new" || !agent) return [h("b", {}, "Start an agent"), h("span", { class: "gap" }), side.button("Past chats", "past")];
@@ -56,14 +63,27 @@ function top(agent) {
 
 function view() {
   if (state.view === "new") return form.fresh();
+  if (state.view === "compare") return compare();
   if (state.file && !side.narrow.matches) return fileView();
   return state.view === "chat" ? chat() : now();
+}
+
+/** The person's own buttons, above the box to type in. */
+function quick() {
+  if (state.view === "new" || state.view === "compare" || !chosen()) return [];
+  const own = state.buttons.filter((one) => one.text.trim());
+  return [
+    own.map((one) => side.button(one.name, "press", { "data-key": one.name, "data-text": one.text, title: one.text })),
+    h("button", { type: "button", class: "quiet small", "data-key": "+", "data-do": "buttons" }, state.buttons.length ? "Edit buttons" : "Add your own buttons"),
+  ];
 }
 
 let drawn = "";
 function paint() {
   if (!state.loaded) return;
   const agent = chosen();
+  // The last try that is left is an agent of its own
+  if (state.view === "compare" && !agent?.attempt) state.view = "now";
   const at = Date.now();
   patch(parts.head, side.head());
   patch(parts.plan, side.plan());
@@ -77,12 +97,13 @@ function paint() {
   // A new view starts at its top, a chat at its end, and a chat follows what is being written
   const place = [state.view, state.selected, state.file?.path, state.view === "chat" && state.chat?.id].join("\n");
   const follow = place !== drawn || parts.view.scrollHeight - parts.view.scrollTop - parts.view.clientHeight < NEAR;
-  const kind = state.view === "new" ? "form" : state.file && !side.narrow.matches ? "file" : state.view;
+  const kind = state.view === "new" ? "form" : state.file && state.view !== "compare" && !side.narrow.matches ? "file" : state.view;
   if (parts.view.dataset.kind !== kind) parts.view.replaceChildren();
   parts.view.dataset.kind = kind;
   patch(parts.top, top(agent));
   patch(parts.view, view());
   patch(parts.waiting, waiting());
+  patch(parts.quick, quick());
   if (kind === "form") form.fill();
   bar.update();
   if (kind === "chat" && follow) parts.view.scrollTop = parts.view.scrollHeight;
@@ -92,14 +113,16 @@ function paint() {
 }
 
 async function begin(text) {
-  const id = await form.begin(text);
+  const ids = await form.begin(text);
+  if (!ids) return false;
   // The event about it may come after the answer
-  if (id && !state.agents.some((agent) => agent.id === id)) {
+  const known = (id) => state.agents.some((agent) => agent.id === id);
+  for (const id of ids.filter((id) => !known(id))) {
     const answer = await tell({ get: "agent", id });
-    if (answer && !state.agents.some((agent) => agent.id === id)) state.agents.unshift(answer.agent);
+    if (answer && !known(id)) state.agents.unshift(answer.agent);
   }
-  if (id) select(id);
-  return id;
+  select(ids[0], ids.length > 1 ? "compare" : "now");
+  return true;
 }
 
 async function add(event) {
@@ -129,6 +152,10 @@ async function copy(text, button) {
 
 const quoted = (path) => (/^[\w./-]+$/.test(path) ? path : `'${path.replaceAll("'", "'\\''")}'`);
 const need = () => firstNeed(chosen());
+const say = async ({ text }) => {
+  if (await act("send", { text })) Object.assign(state, { view: "chat", file: null });
+  draw();
+};
 const answer = (more) => {
   const { ask, index } = need();
   state.ticked.clear();
@@ -186,10 +213,24 @@ const ACTIONS = {
     bar.write(`Merge ${base} into your branch and solve the conflicts in ${conflicts.join(", ")}.`);
   },
 
-  suggest: async ({ text }) => {
-    if (await act("send", { text })) state.view = "chat";
-    draw();
+  suggest: say,
+  press: say,
+  memory: () => ((state.memory = !state.memory), draw()),
+
+  compare: () => (Object.assign(state, { view: "compare", file: null }), Object.assign(state.compare, { path: "", sure: "" }), draw()),
+  "compare-file": ({ path }) => ((state.compare.path = path), draw()),
+  "keep-ask": ({ id }) => ((state.compare.sure = id), (parts.view.scrollTop = 0), draw()),
+  "keep-cancel": () => ((state.compare.sure = ""), draw()),
+  keep: async ({ id }) => {
+    const kept = state.agents.find((agent) => agent.id === id);
+    const { letter } = kept.attempt;
+    const { base } = kept.branch;
+    state.compare.sure = "";
+    select(id);
+    const answer = await tell({ do: "keep", id });
+    if (answer) toast(answer.conflicts.length ? "Nothing was merged or removed. Some files were changed on both sides." : `Try ${letter} is merged into ${base}. The other tries are removed.`);
   },
+  ways: ({ n }) => form.tryWays(Number(n)),
   option: ({ text }) => answer({ text }),
   tick: ({ text }) => (state.ticked.delete(text) || state.ticked.add(text), draw()),
   ticked: () => answer({ text: [...state.ticked].join(", ") }),
@@ -215,7 +256,10 @@ const ACTIONS = {
   limits: windows.limits,
   remove: windows.remove,
   key: windows.key,
-  models: windows.models,
+  models,
+  roles: () => lists.roles(state.view === "new" ? state.fresh.role : ""),
+  buttons: () => lists.buttons(),
+  note: lists.note,
   commands: windows.commands,
 };
 
