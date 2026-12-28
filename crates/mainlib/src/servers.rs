@@ -670,6 +670,11 @@ mod tests {
         put("nas", "nas:1").unwrap();
         assert_eq!(names(), ["nas"]);
 
+        // One that cannot be read is not taken for an empty one.
+        let folder = File::linked(temp_dir());
+        let error = folder.remove::<Linked>("nas").unwrap_err();
+        assert!(error.contains("mainlib-test-"), "{error}");
+
         // Written by hand in another way, it is left alone.
         let other = format!("version: 1\nservers: [{{name: nas, address: 'nas:1', key: {key}}}]\n");
         fs::write(&path, &other).unwrap();

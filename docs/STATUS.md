@@ -8,7 +8,8 @@ Update this file when a milestone changes. The plan is in `PLAN.md`.
 one or on both.
 
 1. In progress, waits for the merge: the link, both servers on every dashboard, and hiding one that does not answer.
-2. Not started: agents and workflows on either server, from one page.
+2. In progress: agents and workflows on either server, from one page. The program of Agents is ready for it. The link
+   for plugins, the pages and Workflow are left.
 3. Not started: one agent or one workflow that works on both.
 
 ## Done
