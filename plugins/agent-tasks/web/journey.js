@@ -2,7 +2,7 @@
 // what one gives and hands it to the other. The steps are in src/moves.rs. No page elements, so
 // `node --test` can check it.
 
-import { newName, surely } from "./servers.js";
+import { isAway, isUp, newName, surely } from "./servers.js";
 
 /** So many parts may get lost before the move is given up. */
 const MOST_LOST = 5;
@@ -14,6 +14,7 @@ export class Halted extends Error {
   constructor(error, sure) {
     super(error.message);
     this.hint = error.hint;
+    this.answer = error.answer;
     this.sure = sure;
   }
 }
@@ -103,6 +104,14 @@ export function waysOut(agent, other, up) {
   if (other) return ["cancel"];
   if (!up) return agent.moving.arrived ? [] : ["stay"];
   return agent.moving.arrived ? ["go", "drop"] : ["cancel"];
+}
+
+/** What happened when a move ended early. `sure` means that everything is as it was before. */
+export function haltSays(error, { title, from, sure }) {
+  // The reason that the dashboard gives for silence is about the network, not about the agent
+  const why = [error.message, !isAway(error) && error.hint].filter(Boolean).join(" ");
+  if (sure) return `${why} ${title} stays on ${from.name}.`;
+  return `${why} It is not certain yet whether ${title} moved. Open it ${isUp(from) ? "" : `when ${from.name} answers again `}to see what you can do.`;
 }
 
 /** What a move does, as [subject, words]. `fit` is what the other server says about the folder. */

@@ -146,6 +146,11 @@ A comparison with the mock-up, page by page, and a list of what stays different.
 - Agents with Claude's own program (2.1.358) against a stand-in for the model: from a task to a
   merged branch, questions, a permission left open for five minutes, stopping, the queue, and a
   restart in the middle of work. In light, dark and phone width.
+- Agents over a real link: two copies of the dashboard on one computer, and a relay between them that could cut
+  the connection, make it break often, or stay silent. An agent was started on the other server and a command there
+  allowed once. An agent moved both ways with a 6 MB file, and to the other server with one of 40 MB. In eight
+  moves that were cut in the middle, the agent was on one server afterwards or waited for a choice, and never
+  worked on both. The model was a stand-in.
 - The second part of Agents with Claude's own program (2.1.358) against stand-ins for models that refuse
   what does not fit in their memory. It shortened chats close to the point that the page shows:
 
