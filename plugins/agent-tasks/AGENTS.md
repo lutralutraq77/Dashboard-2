@@ -31,6 +31,8 @@ told the real size, or a long chat would fail instead of being shortened.
 | `src/tries.rs` | One task tried several ways: starting, sharing the money, keeping one |
 | `src/moves.rs` | Moving an agent to another server. Its first lines list the steps |
 | `src/link.rs` | What a person may do here from the dashboard of another server |
+| `src/helpers.rs` | An agent on both servers: the side of the one that leads, and the courier that visits its helper |
+| `src/helping.rs` | The same on the side of the helper, and the only requests that a program may make here |
 | `src/once.rs` | Requests that may come twice, and are done once |
 | `src/auto.rs` | What happens without a person: buttons that send by themselves, the pinned note, learning a memory size |
 | `src/memory.rs` | What follows from the size of a model's memory, and asking a server for it |
@@ -68,7 +70,15 @@ told the real size, or a long chat would fail instead of being shortened.
   done. What it sends of an agent goes through `welcome()` in `moves.rs`: no permissions, no paths, and
   nothing that Git could read as an option. The project's own rules in its branch stay off until a person
   here trusts the folder again.
-- **An agent never works on two servers.** From `move-pack` until `move-go` it rests on both.
+- **An agent never works on two servers.** From `move-pack` until `move-go` it rests on both. One that works "on
+  both" is two agents: one leads on the server whose dashboard has the link, and a helper works on the other.
+- **A job for a helper is done once.** It keeps its name until the answer is here, so asking again is safe. A
+  refusal with the code `server_offline` or `no_answer` means that nas cannot be reached now. Every other one is an answer.
+- **A helper always hears that it is over.** Until its server has answered, the key of one that was given up or whose lead
+  was removed stays in `farewells.json`.
+- **A helper is an agent like any other there.** It has its own rules and asks the person there. Its lead is a program, so it
+  can never allow anything, and people can stop the helper or talk to it.
+- **Both spend from the limit of the lead.** The half for the helper is set aside for as long as it is there.
 - **On the page, an id says which server it is on.** `nas/a1` is `a1` on nas. `send()` and `tell()` in
   `web/store.js` find the way by it. A request without an id, such as one for folders, names the server.
   `here()` has the models, roles and buttons of the agent on screen, and `home` those of this server.
