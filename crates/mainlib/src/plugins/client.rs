@@ -20,13 +20,31 @@ async fn open(socket: &Path, caller: Caller, request: Value) -> std::io::Result<
     Ok(stream)
 }
 
+/// Why a program gave no answer.
+#[derive(Debug, PartialEq)]
+pub enum Failed {
+    /// It may still do what it was asked.
+    TooLong,
+    Broken(String),
+}
+
+impl std::fmt::Display for Failed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::TooLong => write!(f, "its program took too long"),
+            Self::Broken(why) => write!(f, "{why}"),
+        }
+    }
+}
+
 /// Asks once. The answer is a JSON object with `ok`.
 pub async fn ask(
     socket: &Path,
     caller: Caller,
     request: Value,
     longest: Duration,
-) -> Result<Value, String> {
+) -> Result<Value, Failed> {
+    let broken = |why: String| Err(Failed::Broken(why));
     let talk = async {
         let stream = open(socket, caller, request).await?;
         let mut answer = Vec::new();
@@ -36,9 +54,9 @@ pub async fn ask(
     };
     match tokio::time::timeout(longest, talk).await {
         Ok(Ok(answer)) if answer["ok"].is_boolean() => Ok(answer),
-        Ok(Ok(_)) => Err("its program answered something odd".into()),
-        Ok(Err(error)) => Err(format!("its program did not answer: {error}")),
-        Err(_) => Err("its program took too long".into()),
+        Ok(Ok(_)) => broken("its program answered something odd".into()),
+        Ok(Err(error)) => broken(format!("its program did not answer: {error}")),
+        Err(_) => Err(Failed::TooLong),
     }
 }
 
@@ -104,9 +122,18 @@ mod tests {
             let answer = ask(&file, Caller::person("alex"), json!({}), second).await;
             match wanted {
                 None => assert_eq!(answer.unwrap()["a"], 1),
-                Some(words) => assert!(answer.unwrap_err().contains(words), "{name}"),
+                Some(words) => assert!(answer.unwrap_err().to_string().contains(words), "{name}"),
             }
         }
+    }
+
+    #[tokio::test]
+    async fn a_program_gets_only_so_much_time() {
+        let file = crate::testing::temp_dir().join("silent");
+        let _silent = UnixListener::bind(&file).unwrap();
+        let short = Duration::from_millis(20);
+        let answer = ask(&file, Caller::person("alex"), json!({}), short).await;
+        assert_eq!(answer, Err(Failed::TooLong));
     }
 
     #[tokio::test]

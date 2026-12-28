@@ -7,11 +7,14 @@ import { act } from "./doing.js";
 import { h, icon, openDialog, toast } from "./dom.js";
 import { waitBefore } from "./live.js";
 import { openPanel } from "./panel.js";
+import { forPlugin } from "./servers.js";
 
 /** A page that says nothing for this long after opening is not working. */
 const HELLO_WITHIN = 8_000;
 const NOTE_EVERY = 2_000;
 const LONGEST_NOTE = 200;
+/** A linked server says by itself when a program takes too long. That takes a bit more than here. */
+const FAR_PATIENCE = 35_000;
 
 /** What the server listed last. Tiles of plugins look here too. */
 let list = [];
@@ -43,7 +46,8 @@ export function readMessage(data) {
   if (data === null || typeof data !== "object") return null;
   if (data.hello === true) return ["hello", null];
   if (data.events === true) return ["events", null];
-  if (Number.isSafeInteger(data.id) && data.request !== null && typeof data.request === "object") return ["request", data];
+  if (data.servers === true) return ["servers", null];
+  if (Number.isSafeInteger(data.id) && data.request !== null && typeof data.request === "object" && ["string", "undefined"].includes(typeof data.server)) return ["request", data];
   if (typeof data.notify === "string" && data.notify.trim()) return ["notify", data.notify.slice(0, LONGEST_NOTE)];
   if (typeof data.key === "string" && /^[1-9]$/.test(data.key)) return ["key", data.key];
   return null;
@@ -57,8 +61,15 @@ function look() {
   return { mode: page.dataset.mode, style };
 }
 
-/** Holds the frames. `pressed(key)` runs when a number is pressed inside one. */
-export function createFrames(user, pressed) {
+/** Where the browser keeps which servers a person wants to see in a plugin. */
+const choiceKey = (user, id) => `servers of ${id} for ${user}`;
+
+/**
+ * Holds the frames. `pressed(key)` runs when a number is pressed inside one. `own` is the name of
+ * this server and `linked()` lists the others. `changed()` runs when a page says that it can show
+ * several servers.
+ */
+export function createFrames(user, pressed, own, linked, changed) {
   const el = h("div", { class: "frames", hidden: true });
   /** Plugin id → what is open. A frame stays when you go to another tab, so its page goes on. */
   const open = new Map();
@@ -67,7 +78,7 @@ export function createFrames(user, pressed) {
     const frame = h("iframe", { sandbox: "allow-scripts allow-forms", src: `/plugins/${plugin.id}/${plugin.page}`, title: plugin.name });
     const trouble = h("div", { class: "trouble", role: "alert", hidden: true });
     const box = h("div", { class: "frame" }, frame, trouble);
-    const me = { plugin, box, frame, ready: false, wants: null, noted: -Infinity };
+    const me = { plugin, box, frame, ready: false, wants: null, noted: -Infinity, told: null, follows: false, far: new Map() };
     const send = (message) => frame.contentWindow?.postMessage(message, "*");
     me.send = send;
     me.look = () => me.ready && send({ look: look() });
@@ -82,10 +93,29 @@ export function createFrames(user, pressed) {
       );
     }, HELLO_WITHIN);
 
-    async function ask({ id, request }) {
+    /** Tells the page about the servers, and follows the events of the ones that answer. */
+    me.tellServers = () => {
+      if (me.told === null) return;
+      const news = forPlugin(plugin.id, user, own, linked(), localStorage.getItem(choiceKey(user, plugin.id)));
+      const text = JSON.stringify(news);
+      const back = news.servers.filter(({ id, down }) => !down && me.servers?.find((one) => one.id === id)?.down);
+      if (text !== me.told) send({ servers: news });
+      me.told = text;
+      me.servers = news.servers;
+      me.show = news.show;
+      for (const [id, one] of me.far) {
+        if (news.servers.some((server) => server.id === id)) continue;
+        one.stop();
+        me.far.delete(id);
+      }
+      if (me.follows) for (const { id, down } of news.servers) if (!down && !me.far.has(id)) me.far.set(id, listen(plugin.id, send, id));
+      for (const { id } of back) me.far.get(id)?.hurry();
+    };
+
+    async function ask({ id, request, server }) {
       let result;
       try {
-        result = await api("POST", `plugins/${plugin.id}/ask`, { request });
+        result = await (server ? api("POST", `plugins/${plugin.id}/ask`, { request, server }, FAR_PATIENCE) : api("POST", `plugins/${plugin.id}/ask`, { request }));
       } catch (error) {
         result = { ok: false, error: error.message, hint: error.hint, ...error.body };
       }
@@ -101,7 +131,16 @@ export function createFrames(user, pressed) {
         if (me.wants) send({ open: me.wants });
         me.wants = null;
       },
-      events: () => (me.stopEvents ??= listen(plugin.id, send)),
+      events() {
+        me.follows = true;
+        me.events ??= listen(plugin.id, send);
+        me.tellServers();
+      },
+      servers() {
+        me.told = "";
+        me.tellServers();
+        changed();
+      },
       request: ask,
       notify(text) {
         if (!plugin.allowed.includes("notify") || performance.now() - me.noted < NOTE_EVERY) return;
@@ -119,7 +158,8 @@ export function createFrames(user, pressed) {
     me.stop = () => {
       clearTimeout(lost);
       removeEventListener("message", me.heard);
-      me.stopEvents?.();
+      me.events?.stop();
+      for (const one of me.far.values()) one.stop();
       box.remove();
     };
     el.append(box);
@@ -148,6 +188,20 @@ export function createFrames(user, pressed) {
     el,
     show,
     relook,
+    /** The linked servers changed. */
+    tellServers: () => open.forEach((me) => me.tellServers()),
+    /** The linked servers in one plugin, and which are shown: { servers, show }. Null if its page
+     * only knows this server. */
+    serversOf(id) {
+      const me = open.get(id);
+      return me?.servers ? { servers: me.servers, show: me.show } : null;
+    },
+    /** Remembers which servers to show in a plugin: null for all of them. */
+    choose(id, name) {
+      if (name === null) localStorage.removeItem(choiceKey(user, id));
+      else localStorage.setItem(choiceKey(user, id), name);
+      open.get(id)?.tellServers();
+    },
     /** Closes what is no longer here or was updated. */
     refresh() {
       for (const [id, me] of open) {
@@ -162,32 +216,43 @@ export function createFrames(user, pressed) {
   };
 }
 
-/** Passes on the events of a plugin, and connects again after a break. Returns a way to stop. */
-function listen(id, send) {
+/** Passes on the events of a plugin, here or on a linked server, and connects again after a break.
+ * `hurry` does that at once. */
+function listen(id, send, server) {
+  const from = server ? `&server=${encodeURIComponent(server)}` : "";
+  const mark = (event) => ({ event: server ? { ...event, server } : event });
   let socket;
   let timer;
   let tries = 0;
   let last = 0;
   let stopped = false;
   function connect() {
-    socket = new WebSocket(`wss://${location.host}/api/plugins/${id}/events?since=${last}`);
+    socket = new WebSocket(`wss://${location.host}/api/plugins/${id}/events?since=${last}${from}`);
     socket.onmessage = ({ data }) => {
       tries = 0;
       const event = JSON.parse(data);
       last = event.seq;
-      send({ event });
+      send(mark(event));
     };
     socket.onclose = () => {
       if (stopped) return;
-      send({ event: { type: "lost", data: null } });
+      send(mark({ type: "lost", data: null }));
       timer = setTimeout(connect, waitBefore(tries++));
     };
   }
   connect();
-  return () => {
-    stopped = true;
-    clearTimeout(timer);
-    socket.close();
+  return {
+    stop() {
+      stopped = true;
+      clearTimeout(timer);
+      socket.close();
+    },
+    hurry() {
+      if (socket.readyState !== WebSocket.CLOSED) return;
+      clearTimeout(timer);
+      tries = 0;
+      connect();
+    },
   };
 }
 

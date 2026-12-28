@@ -164,8 +164,8 @@ file. `server: linked` means the first linked server, whatever it is called.
 - The button with the two servers at the top right shows both or only one, and lets the sides change places. Each
   dashboard keeps its own choice, as `show: this` or `show: nas` in its file.
 - When a server does not answer, its part hides by itself after some seconds, and comes back when it answers again.
-- **You can only look at the other server from here.** To change something on it, open its own dashboard. Its alerts
-  and logs are there too.
+- **You can only look at the other server from here**, apart from [agents and workflows](#agents-and-workflows-on-either-server).
+  To change something else on it, open its own dashboard. Its alerts and logs are there too.
 - Its action log is only shown to the person whose view was shared, and to root.
 
 | Command | What it does |
@@ -176,6 +176,29 @@ file. `server: linked` means the first linked server, whatever it is called.
 
 `share` takes the view of whoever runs it. Choose someone else with `--user PERSON`, and another address with
 `--address ADDRESS:PORT`.
+
+### Agents and workflows on either server
+
+The pages of Agents and Workflow can work on both servers. Each server does its own work with its own copy of the
+plugin, so it goes on when the other one is away. This needs a key that says so, and your Linux name must be the same on
+both. Install the plugin on both servers for that name, then run this on `nas`:
+
+```bash
+sudo mainlib server share mainlib --agents alex --allow-once
+```
+
+Run the line it prints on `mainlib`. It takes the place of an earlier key. Only `alex` can then use them from there.
+
+- Each workflow carries the name of its server. The button with the two servers shows all of them, or those of one server.
+- "Starts on" in the summary of a workflow moves it to the other server. Its past runs stay behind, and a schedule has to be
+  turned on again.
+- When you run a workflow on `nas` from `mainlib`, each step that changes `nas` waits until you press **Allow once**. An approval
+  card in the workflow does not replace that.
+- Without `--allow-once` you can still see, edit and start them, but what they ask can only be allowed on `nas` itself. A schedule
+  or alert with a step that changes `nas` can always only be turned on there.
+- A tile of a plugin can show the other server too, with `server: nas`.
+
+[What such a key lets the other server do](SECURITY.md#a-linked-server)
 
 ## Doing things
 

@@ -204,13 +204,20 @@ impl Line {
 
     /// Asks, and gives the status of the answer and how long it is. The key goes along only now:
     /// writing starts with the check of the certificate.
-    fn ask(&mut self, server: &Linked, path: &str, more: &str) -> io::Result<(u16, usize)> {
+    fn ask(
+        &mut self,
+        server: &Linked,
+        what: &str,
+        more: &str,
+        body: &[u8],
+    ) -> io::Result<(u16, usize)> {
         let key = Key::read(&server.key).ok_or(invalid("its key is not right"))?;
         let request = format!(
-            "GET {path} HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer {}\r\n{more}\r\n",
+            "{what} HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer {}\r\n{more}\r\n",
             server.address, key.secret
         );
         self.stream.write_all(request.as_bytes())?;
+        self.stream.write_all(body)?;
         self.stream.flush()?;
         let end = loop {
             if let Some(at) = self.waiting.windows(4).position(|end| end == b"\r\n\r\n") {
@@ -252,9 +259,36 @@ fn refused(status: u16, answer: &Value) -> Problem {
 
 /// Asks for one thing. `path` starts with a slash. Gives the status and the answer.
 pub fn get(server: &Linked, path: &str, limit: Duration) -> Result<(u16, Value), Problem> {
+    let more = "Connection: close\r\n";
+    answer(server, &format!("GET {path}"), more, &[], limit)
+}
+
+/// The same with something to read for the other server.
+pub fn post(
+    server: &Linked,
+    path: &str,
+    body: &Value,
+    limit: Duration,
+) -> Result<(u16, Value), Problem> {
+    let body = body.to_string();
+    let more = format!(
+        "Connection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n",
+        body.len()
+    );
+    let what = format!("POST {path}");
+    answer(server, &what, &more, body.as_bytes(), limit)
+}
+
+fn answer(
+    server: &Linked,
+    what: &str,
+    more: &str,
+    body: &[u8],
+    limit: Duration,
+) -> Result<(u16, Value), Problem> {
     let mut line = Line::open(server, limit)?;
     line.until = Some(Instant::now() + limit);
-    let (status, length) = line.ask(server, path, "Connection: close\r\n")?;
+    let (status, length) = line.ask(server, what, more, body)?;
     if length > defaults::MAX_LINK_ANSWER {
         return Err(invalid("its answer is too long").into());
     }
@@ -292,12 +326,16 @@ pub struct Events {
 impl Events {
     /// `since` is the time of the last reading that is here already.
     pub fn open(server: &Linked, since: u64) -> Result<Self, Problem> {
+        Self::of(server, &format!("/api/link/events?since={since}"))
+    }
+
+    /// The events at this path.
+    pub fn of(server: &Linked, path: &str) -> Result<Self, Problem> {
         let mut line = Line::open(server, defaults::LINK_SILENCE)?;
         let more = format!(
             "Connection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: {SOCKET_KEY}\r\n"
         );
-        let (status, length) =
-            line.ask(server, &format!("/api/link/events?since={since}"), &more)?;
+        let (status, length) = line.ask(server, &format!("GET {path}"), &more, &[])?;
         if status != 101 {
             let body = line.take(length.min(64 * 1024))?;
             return Err(refused(
@@ -440,6 +478,19 @@ mod tests {
         let secret = "5".repeat(32);
         assert!(heard.contains(&format!("Authorization: Bearer {secret}\r\n")));
         assert!(heard.contains(&format!("Host: {}\r\n", server.address)));
+    }
+
+    #[test]
+    fn sends_something_to_read_after_the_key() {
+        let (server, reads) = answers_with(answer("400 Bad Request", r#"{"ok":false}"#));
+        let body = json!({ "request": { "do": "add", "text": "é" } });
+        let got = post(&server, "/api/link/plugins/notes/ask", &body, SOON).unwrap();
+        assert_eq!(got, (400, json!({ "ok": false })));
+        let heard = String::from_utf8(reads.join().unwrap()).unwrap();
+        let (head, sent) = heard.split_once("\r\n\r\n").unwrap();
+        assert!(head.starts_with("POST /api/link/plugins/notes/ask HTTP/1.1\r\n"));
+        assert!(head.contains(&format!("Content-Length: {}", sent.len())));
+        assert_eq!(sent, body.to_string());
     }
 
     #[test]

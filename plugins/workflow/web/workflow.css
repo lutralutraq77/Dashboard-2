@@ -66,6 +66,7 @@ hr { width: 28px; margin: 5px auto; border: 0; border-top: 1px solid var(--line)
 .files button:not(.button), .tabs-line button { position: relative; flex: none; display: inline-flex; align-items: center; gap: 7px; min-height: 30px; padding: 4px 0; border: 0; background: none; color: var(--muted); white-space: nowrap; outline-offset: -2px; }
 .files [aria-current], .tabs-line [aria-selected="true"] { color: var(--text) !important; font-weight: 500; box-shadow: inset 0 -2px color-mix(in srgb, var(--text) 32%, var(--card)); }
 .files .button { position: sticky; right: 0; min-height: 30px; background: var(--card); }
+.on-server { padding: 0 5px; border: 1px solid var(--rim); border-radius: 4px; color: var(--muted); font-size: 11px; font-weight: 400; line-height: 16px; }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }
 .dot.needs { background: var(--warning); }
 .buttons { display: flex; gap: 6px; }
@@ -124,10 +125,10 @@ hr { width: 28px; margin: 5px auto; border: 0; border-top: 1px solid var(--line)
 .who { right: 10px; background: var(--text); }
 .badge.edited { max-width: 85%; background: var(--link); }
 .badge.running, .badge.done { background: var(--ok); }
-.badge.needs_you, .badge.unknown { background: var(--warning); }
+.badge.needs_you, .badge.asks_first, .badge.unknown { background: var(--warning); }
 .badge.failed, .badge.declined { background: var(--critical); }
 .node.is-running:not([aria-pressed="true"]) { outline: 2px solid var(--ok); outline-offset: 1px; }
-.node.is-needs_you:not([aria-pressed="true"]), .node.is-unknown:not([aria-pressed="true"]) { outline: 2px solid var(--warning); outline-offset: 1px; }
+.node.is-needs_you:not([aria-pressed="true"]), .node.is-asks_first:not([aria-pressed="true"]), .node.is-unknown:not([aria-pressed="true"]) { outline: 2px solid var(--warning); outline-offset: 1px; }
 .node.is-waiting, .node.is-not_run { opacity: 0.55; }
 .port { position: absolute; z-index: 1; top: calc(50% - 9px); display: grid; place-items: center; width: 18px; height: 18px; background: var(--card); border: 1px solid var(--rim); color: var(--ink); cursor: crosshair; }
 .port::before { content: ""; position: absolute; inset: -9px; }

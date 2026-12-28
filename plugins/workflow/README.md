@@ -31,6 +31,7 @@ mainlib-workflow schema                   # what a file may contain
 | `src/requests.rs`, `commands.rs` | What the page and agents can ask |
 | `web/state.js` | What the page knows: saving, undo, runs |
 | `web/canvas.js`, `details.js`, `activity.js`, `top.js`, `yaml.js` | The parts of the page |
+| `web/servers.js` | Which workflows of which server are shown. Tested in `web/servers.test.js` |
 | `web/model.js` | The rules of the page without the page. Tested in `web/model.test.js` |
 
 **Add a card type.** Add it to `TYPES` in `cards.rs`, with its settings. If it is a step, add what it does
@@ -68,6 +69,10 @@ cards:
 - The same workflow never runs twice at once. One more can wait.
 - Turning on a schedule or alert keeps the version of that moment. A later change only counts once a
   person turns it on again.
+- A run that is started, answered or tried again from another server asks before each step that changes this one, tests and
+  renders too. The step waits in the state `asks_first` for `{do: "answer", …, "answer": "allow"}`. From another server that
+  needs a key with `--allow-once`.
+- From another server, a schedule or alert with such a step cannot be turned on.
 - Runs are deleted after 90 days, unless a card has "Keep a record".
 
 ## Agents
@@ -83,6 +88,7 @@ seconds. Check the file first with `mainlib-workflow check`.
 
 - AI steps need the Agents plugin, and render needs the Blender plugin. Their cards say so if it is not there.
 - AI steps cannot run commands.
+- One workflow with steps on two servers. Each works on the server where it starts.
 - Chat, webhooks, and searching by meaning (embed).
 - The controls Role-based access, Local network only and Dry run first. A run with one is refused.
 - Steps that need the root helper, such as restarting a system service without rights to it.

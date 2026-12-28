@@ -236,6 +236,7 @@ async fn pages_hear_of_what_changed_and_a_restart_keeps_it() {
                     folder: site.dir.clone(),
                 },
                 watcher: site.dir.join("watch.sock"),
+                uid_of: |_| Some(7),
                 groups_of: |_| vec![],
             },
             System {

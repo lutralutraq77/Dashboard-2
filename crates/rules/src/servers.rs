@@ -44,6 +44,18 @@ pub fn may_see_linked_log(viewer: &str, person: &str) -> bool {
     super::may_see_log_of(viewer, person)
 }
 
+/// Whether `viewer` may use the agents and workflows of a linked server that belong to `person`
+/// there. Not even root here gets those of someone else.
+pub fn may_use_linked_agents(viewer: &str, person: &str) -> bool {
+    viewer == person
+}
+
+/// Whether something that changes a plugin is written to the action log. `move-part` is one piece
+/// of a large thing that is sent in many; the requests around it are written down.
+pub fn is_logged(action: &str) -> bool {
+    action != "move-part"
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -99,5 +111,16 @@ mod tests {
         assert!(may_see_linked_log("alex", "alex"));
         assert!(may_see_linked_log("root", "alex"));
         assert!(!may_see_linked_log("sam", "alex"));
+        assert!(may_use_linked_agents("alex", "alex"));
+        assert!(!may_use_linked_agents("root", "alex"));
+        assert!(!may_use_linked_agents("alex", "root"));
+    }
+
+    #[test]
+    fn only_the_pieces_of_a_move_stay_out_of_the_log() {
+        assert!(!is_logged("move-part"));
+        for action in ["move-pack", "move-in", "move-done", "move", "start", ""] {
+            assert!(is_logged(action), "{action}");
+        }
     }
 }

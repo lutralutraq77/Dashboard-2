@@ -35,6 +35,12 @@ pub struct Shared {
     pub user: String,
     /// The hash of its key.
     pub hash: String,
+    /// The person here whose agents and workflows it may use. Without one, it only looks.
+    #[serde(default)]
+    pub agents: Option<String>,
+    /// Whether it may also answer when one of those agents asks to do something once.
+    #[serde(default)]
+    pub allow_once: bool,
 }
 
 /// An entry of one of the two files.
@@ -86,6 +92,17 @@ impl Entry for Shared {
         if !is_hex(&self.hash, 64) {
             return Err(format!("{}: hash: this is not a hash", self.name));
         }
+        match &self.agents {
+            Some(person) if !rules::is_user_name(person) => Err(format!(
+                "{}: agents: {person:?} is not a Linux user name",
+                self.name
+            )),
+            None if self.allow_once => Err(format!(
+                "{}: allow_once: this needs agents, with the person whose agents they are",
+                self.name
+            )),
+            _ => Ok(()),
+        }?;
         Ok(())
     }
 }
@@ -177,17 +194,21 @@ const LINKED_HEAD: &str = "\
 # Servers whose readings this dashboard shows beside its own.
 # Add one with the line that this command prints on the other server:
 #   sudo mainlib server share NAME
-# The keys in this file only let someone look, but keep them to yourself.
+# Keep the keys in this file to yourself. Some also let their holder use someone's agents and
+# workflows on that server, which is nearly all that person can do there.
 version: 1
 servers:
 ";
 
 const SHARED_HEAD: &str = "\
-# Servers that may look at this one, each with its own key. They can change nothing here.
+# Servers that may look at this one, each with its own key. They can change nothing here,
+# unless agents is set.
 # Add one with: sudo mainlib server share NAME
 #
 #   user   the person here whose view it gets
 #   hash   of its key, which is only shown once
+#   agents      the person here whose agents and workflows it may use
+#   allow_once  true: it may also allow what those agents ask, one thing at a time
 version: 1
 shared:
 ";
@@ -382,6 +403,9 @@ pub struct Here<'a> {
     /// Whose view a server gets, and where it can find this one, if that was said.
     pub user: Option<String>,
     pub address: Option<String>,
+    /// Whose agents and workflows a server may use, and whether it may allow what they ask.
+    pub agents: Option<String>,
+    pub allow_once: bool,
 }
 
 pub const HELP: &str = "\
@@ -391,6 +415,8 @@ On the server to look at:
   sudo mainlib server share NAME      let the server NAME look here; prints the line to use there
        [--user PERSON]                whose view it gets; without it, yours
        [--address ADDRESS:PORT]       where it finds this server
+       [--agents PERSON]              also let it use the agents and workflows of PERSON here
+       [--allow-once]                 and allow what those agents ask, one thing at a time
   sudo mainlib server unshare NAME    end that
 
 On the server whose dashboard you open:
@@ -479,6 +505,18 @@ fn share(here: &Here, name: &str, is_user: impl Fn(&str) -> bool) -> Result<Stri
             "{user} may not sign in here. Choose someone who may with --user, or run: sudo mainlib set"
         ));
     }
+    if let Some(person) = here.agents.as_deref() {
+        if !is_user(person) {
+            return Err(format!("there is no Linux user called {person}"));
+        }
+        if !rules::may_sign_in(&here.config.allowed_users, person) {
+            return Err(format!(
+                "{person} may not sign in here, so nobody can use their agents"
+            ));
+        }
+    } else if here.allow_once {
+        return Err("--allow-once needs --agents PERSON".into());
+    }
     let found = addresses(&here.config.listen, &interfaces());
     let address = match (&here.address, found.first()) {
         (Some(address), _) => address.clone(),
@@ -500,8 +538,15 @@ fn share(here: &Here, name: &str, is_user: impl Fn(&str) -> bool) -> Result<Stri
     }
     let certificate = cert::print(here.tls)?;
     let secret = random_hex(16);
-    here.shared
-        .put::<Shared>(name, &[("user", user), ("hash", &hash(&secret))])?;
+    let hash = hash(&secret);
+    let mut lines = vec![("user", user), ("hash", &*hash)];
+    if let Some(person) = here.agents.as_deref() {
+        lines.push(("agents", person));
+    }
+    if here.allow_once {
+        lines.push(("allow_once", "true"));
+    }
+    here.shared.put::<Shared>(name, &lines)?;
     let others: Vec<_> = found
         .iter()
         .map(SocketAddr::to_string)
@@ -518,9 +563,23 @@ fn share(here: &Here, name: &str, is_user: impl Fn(&str) -> bool) -> Result<Stri
     Ok(format!(
         "Run this on {name}. The key is shown only this once:\n\n  \
          sudo mainlib server add {} {address} {KEY_START}{certificate}{secret}\n\n\
-         It lets {name} see what {user} sees here, and change nothing. An earlier key of {name} no longer works.{more}",
-        own_name(&here.hostname)
+         {} An earlier key of {name} no longer works.{more}",
+        own_name(&here.hostname),
+        may_do(name, user, here.agents.as_deref(), here.allow_once)
     ))
+}
+
+/// What a key lets another server do, in words.
+fn may_do(name: &str, user: &str, agents: Option<&str>, allow_once: bool) -> String {
+    let looks = format!("It lets {name} see what {user} sees here");
+    match agents {
+        None => format!("{looks}, and change nothing."),
+        Some(person) => format!(
+            "{looks}, and use the agents and workflows of {person} here. They work with the rights of {person}. \
+             {name} {} allow what those agents ask.",
+            if allow_once { "can also" } else { "cannot" }
+        ),
+    }
 }
 
 fn list(here: &Here) -> Result<String, String> {
@@ -538,7 +597,17 @@ fn list(here: &Here) -> Result<String, String> {
         ));
     }
     for one in &shared {
-        lines.push(format!("{} may see what {} sees here", one.name, one.user));
+        let more = match &one.agents {
+            Some(person) if one.allow_once => {
+                format!(", use the agents of {person}, and allow what they ask")
+            }
+            Some(person) => format!(" and use the agents of {person}"),
+            None => String::new(),
+        };
+        lines.push(format!(
+            "{} may see what {} sees here{more}",
+            one.name, one.user
+        ));
     }
     if lines.is_empty() {
         return Ok(format!("No other server is linked.\n\n{HELP}"));
@@ -635,6 +704,13 @@ mod tests {
         assert_eq!(shared("alex", &hash).unwrap()[0].user, "alex");
         assert!(shared("a b", &hash).unwrap_err().contains("user name"));
         assert!(shared("alex", "cc").unwrap_err().contains("hash"));
+        let with = |more: &str| shared("alex", &format!("{hash}, {more}"));
+        let one = with("agents: sam, allow_once: true").unwrap().remove(0);
+        assert_eq!((one.agents.as_deref(), one.allow_once), (Some("sam"), true));
+        let one = shared("alex", &hash).unwrap().remove(0);
+        assert_eq!((one.agents, one.allow_once), (None, false));
+        assert!(with("agents: a b").unwrap_err().contains("agents:"));
+        assert!(with("allow_once: true").unwrap_err().contains("allow_once"));
     }
 
     #[test]
@@ -750,6 +826,8 @@ mod tests {
             config: Config::parse(settings).unwrap(),
             user: Some("alex".into()),
             address: None,
+            agents: None,
+            allow_once: false,
         }
     }
 
@@ -810,6 +888,48 @@ mod tests {
         assert!(run(&here, "unshare box").is_ok());
         assert!(run(&here, "unshare box").unwrap_err().contains("box"));
         assert!(here.shared.all::<Shared>().unwrap().is_empty());
+    }
+
+    #[test]
+    fn agents_are_only_shared_when_that_was_said() {
+        let dir = temp_dir();
+        cert::make(&dir, vec!["nas".into()]).unwrap();
+        let mut here = here(&dir);
+        let shared = |here: &Here| here.shared.all::<Shared>().unwrap().remove(0);
+        let said = run(&here, "share box").unwrap();
+        assert!(said.contains("and change nothing"), "{said}");
+        assert_eq!(shared(&here).agents, None);
+
+        here.allow_once = true;
+        let error = run(&here, "share box").unwrap_err();
+        assert!(error.contains("--agents"), "{error}");
+        for (person, words) in [("nobody-here", "no Linux user"), ("sam", "may not sign in")] {
+            here.agents = Some(person.into());
+            let error = run(&here, "share box").unwrap_err();
+            assert!(error.contains(words), "{error}");
+        }
+
+        here.agents = Some("alex".into());
+        let said = run(&here, "share box").unwrap();
+        assert!(said.contains("box can also allow"), "{said}");
+        let one = shared(&here);
+        assert_eq!(
+            (one.agents.as_deref(), one.allow_once),
+            (Some("alex"), true)
+        );
+        let list = run(&here, "list").unwrap();
+        assert!(list.contains("use the agents of alex, and allow"), "{list}");
+
+        // A new key without it takes it back.
+        here.allow_once = false;
+        let said = run(&here, "share box").unwrap();
+        assert!(said.contains("box cannot allow"), "{said}");
+        assert!(!shared(&here).allow_once);
+        let list = run(&here, "list").unwrap();
+        assert!(list.ends_with("and use the agents of alex"), "{list}");
+        here.agents = None;
+        run(&here, "share box").unwrap();
+        assert_eq!(shared(&here).agents, None);
     }
 
     #[test]

@@ -42,6 +42,11 @@ struct Two {
 
 impl Two {
     async fn new() -> Self {
+        Self::sharing("").await
+    }
+
+    /// `more` is what `mainlib server share` gets besides the name.
+    async fn sharing(more: &str) -> Self {
         let (main, mut nas) = (Site::new(), Site::new());
         let all = ["containers", "drives", "gpus"];
         let sources = all.map(|name| Box::new(Things(name)) as Box<dyn Source>);
@@ -74,7 +79,7 @@ impl Two {
             open: Some(open),
         };
         two.nas.app.hub.collect(1_000);
-        let said = two.tool(&two.nas, "share box");
+        let said = two.tool(&two.nas, &format!("share box{more}"));
         two.nas.app.links.refresh();
         let line = said.split_once("sudo mainlib server ").unwrap().1;
         let line = line.lines().next().unwrap().replace("add box", "add nas");
@@ -99,8 +104,11 @@ impl Two {
             config: (*site.app.config.current()).clone(),
             user: Some("alex".into()),
             address: Some(self.address.to_string()),
+            agents: line.contains("--agents").then(|| "alex".into()),
+            allow_once: line.contains("--allow-once"),
         };
-        let words: Vec<_> = line.split(' ').map(str::to_string).collect();
+        let words = line.split(' ').filter(|word| !word.starts_with("--"));
+        let words: Vec<_> = words.map(str::to_string).collect();
         tokio::task::block_in_place(|| files::tool(&here, &words, |_| true)).unwrap()
     }
 
@@ -223,7 +231,7 @@ async fn a_server_that_is_switched_off_is_not_offline_at_once() {
         answer["hint"]
             .as_str()
             .unwrap()
-            .contains("cannot be reached"),
+            .starts_with("It cannot be reached"),
         "{answer}"
     );
 }
@@ -471,4 +479,206 @@ async fn commands_choose_and_swap_the_servers_of_a_dashboard() {
     );
     let (status, answer) = says(&two, &cookie, "swap-servers live").await;
     assert_eq!(status, 400, "{answer}");
+}
+
+/// Both have the plugin "notes", and nas lets main use what belongs to alex there.
+async fn with_notes(more: &str, open: bool) -> (Two, Arc<super::plugins::Notes>) {
+    let two = Two::sharing(more).await;
+    super::plugins::add_notes(&two.main, false);
+    let program = super::plugins::add_notes(&two.nas, open);
+    let shares = more.contains("--agents");
+    for _ in 0..500 {
+        // The next round of the link says which plugins there are.
+        two.nas.app.hub.collect(now());
+        let far = two.main.app.links.find("nas").unwrap();
+        if !shares || far.look(|copy| copy.about["agents"]["plugins"] == json!(["notes"])) {
+            return (two, program);
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("nas never said that it has notes");
+}
+
+async fn ask_notes(two: &Two, cookie: &str, what: &str, body: Value) -> (u16, Value) {
+    let path = format!("/api/plugins/notes/{what}");
+    let wanted = request("POST", &path, cookie, &body.to_string());
+    let (parts, answer) = two.main.send(wanted).await;
+    (parts.status.as_u16(), answer)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_uses_a_plugin_on_the_other_server_as_the_person_of_the_key() {
+    let (two, _) = with_notes(" --agents --allow-once", true).await;
+    let alex = two.main.cookie("alex").await;
+    let sam = two.main.cookie("sam").await;
+    let forged = json!({ "do": "add", "id": "n1", "once": "x", "user": "root",
+        "via": { "server": "forged", "allow": false } });
+    let body = json!({ "request": forged, "server": "nas" });
+    let (status, answer) = ask_notes(&two, &alex, "ask", body.clone()).await;
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(
+        answer["from"],
+        json!({ "user": "alex", "by": { "kind": "person", "name": "alex" },
+            "via": { "server": "box", "allow": true } })
+    );
+    // What was asked arrives unchanged.
+    assert_eq!(answer["got"], forged);
+
+    // A refusal comes back as it is.
+    let refuse = json!({ "request": { "do": "refuse" }, "server": "nas" });
+    let (status, answer) = ask_notes(&two, &alex, "ask", refuse).await;
+    let same = json!({ "ok": false, "error": "No.", "hint": "Ask again." });
+    assert_eq!((status, answer), (400, same));
+
+    let tile = json!({ "tile": "last", "settings": { "note": "n1" }, "server": "nas" });
+    let (status, answer) = ask_notes(&two, &alex, "tile", tile).await;
+    assert_eq!((status, &answer["got"]["tile"]), (200, &json!("last")));
+    assert_eq!(answer["from"]["via"]["server"], "box");
+    let other = json!({ "tile": "other", "settings": {}, "server": "nas" });
+    assert_eq!(ask_notes(&two, &alex, "tile", other).await.0, 404);
+
+    // It is written down where it was done, with where it came from.
+    let there = two.nas.cookie("alex").await;
+    let (_, log) = two.nas.send(request("GET", "/api/log", &there, "")).await;
+    let lines = log["lines"].as_array().unwrap();
+    let line = lines.iter().find(|one| one["action"] == "Notes: add");
+    let line = line.unwrap_or_else(|| panic!("{log}"));
+    assert_eq!(
+        (&line["via"], &line["target"]),
+        (&json!("server box"), &json!("n1"))
+    );
+    let (_, log) = two.main.send(request("GET", "/api/log", &alex, "")).await;
+    assert!(!log.to_string().contains("Notes"), "{log}");
+
+    // Someone else here cannot use what belongs to alex there, even with the same plugin.
+    let settings = two.main.app.plugins.places.settings_of("notes");
+    let both = fs::read_to_string(&settings)
+        .unwrap()
+        .replace("[alex]", "[alex, sam]");
+    assert!(both.contains("sam"), "{both}");
+    fs::write(&settings, both).unwrap();
+    two.main.app.plugins.refresh();
+    let (status, answer) = ask_notes(&two, &sam, "ask", body.clone()).await;
+    assert_eq!(
+        (status, &answer["field"]),
+        (403, &json!("server")),
+        "{answer}"
+    );
+    let mine = json!({ "request": {} });
+    assert_eq!(ask_notes(&two, &sam, "ask", mine).await.0, 200);
+    assert_eq!(ask_notes(&two, "", "ask", body).await.0, 401);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn plugins_stay_closed_unless_the_key_and_the_program_open_them() {
+    let (two, _) = with_notes("", true).await;
+    let alex = two.main.cookie("alex").await;
+    let body = json!({ "request": {}, "server": "nas" });
+    let (status, answer) = ask_notes(&two, &alex, "ask", body.clone()).await;
+    assert_eq!(status, 403, "{answer}");
+    assert_eq!(answer["error"], "nas does not share its agents.");
+    // The other server refuses too, whatever this one thinks.
+    for path in ["ask", "tile"] {
+        let body = match path {
+            "ask" => json!({ "request": {} }),
+            _ => json!({ "tile": "last", "settings": {} }),
+        };
+        let path = format!("/api/link/plugins/notes/{path}");
+        let wanted = request("POST", &path, "", &body.to_string());
+        let wanted = with_header(wanted, header::AUTHORIZATION, &two.bearer());
+        assert_eq!(two.nas.send(wanted).await.0.status, 403, "{path}");
+        let cookie = two.nas.cookie("alex").await;
+        let wanted = request("POST", &path, &cookie, &body.to_string());
+        assert_eq!(two.nas.send(wanted).await.0.status, 401, "{path}");
+    }
+
+    let (two, _) = with_notes(" --agents", false).await;
+    let alex = two.main.cookie("alex").await;
+    let (status, answer) = ask_notes(&two, &alex, "ask", body.clone()).await;
+    assert_eq!(status, 400, "{answer}");
+    let words = "This plugin cannot be used from another server.";
+    assert_eq!(answer["error"], words);
+
+    // The person may no longer sign in there.
+    let without = SETTINGS.replace("[alex, sam]", "[sam]");
+    fs::write(two.nas.dir.join("config.yaml"), without).unwrap();
+    two.nas.app.config.refresh();
+    let (status, answer) = ask_notes(&two, &alex, "ask", body).await;
+    assert_eq!((status, &answer["code"]), (503, &json!("server_offline")));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn events_end_when_the_key_is_given_to_someone_else() {
+    let (two, program) = with_notes(" --agents", true).await;
+    let settings = two.nas.app.plugins.places.settings_of("notes");
+    let both = fs::read_to_string(&settings).unwrap();
+    fs::write(&settings, both.replace("[alex]", "[alex, sam]")).unwrap();
+    two.nas.app.plugins.refresh();
+    let cookie = two.main.cookie("alex").await;
+    let path = "plugins/notes/events?since=0&server=nas";
+    let mut page = live(&two.main, &cookie, path).await;
+    read_until(&mut page, r#""type":"again""#).await;
+
+    let shared = two.nas.dir.join("shared.yaml");
+    let text = fs::read_to_string(&shared).unwrap();
+    assert!(text.contains("agents: alex"), "{text}");
+    fs::write(&shared, text.replace("agents: alex", "agents: sam")).unwrap();
+    two.nas.app.links.refresh();
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    program.0.push("note", json!({ "id": "secret of alex" }));
+    let mut said = Vec::new();
+    let rest = tokio::io::AsyncReadExt::read_to_end(&mut page, &mut said);
+    let ended = tokio::time::timeout(Duration::from_secs(10), rest).await;
+    assert!(ended.is_ok(), "the events went on");
+    assert!(!String::from_utf8_lossy(&said).contains("secret"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn events_of_a_plugin_come_from_both_servers() {
+    let (mut two, program) = with_notes(" --agents", true).await;
+    let cookie = two.main.cookie("alex").await;
+    let path = "plugins/notes/events?since=0&server=nas";
+    let mut page = live(&two.main, &cookie, path).await;
+    let first = read_until(&mut page, r#""type":"again""#).await;
+    // Longer than the silence that would end it.
+    tokio::time::sleep(defaults::LINK_SILENCE + Duration::from_secs(1)).await;
+    program.0.push("note", json!({ "id": "n1" }));
+    let new = read_until(&mut page, r#""type":"note""#).await;
+    assert!(new.contains(r#""id":"n1""#), "{new}");
+    // What only says that the other side is there stays between the servers.
+    assert!(!first.contains("{}") && !new.contains("{}"), "{new}");
+
+    // When the page goes, so does its connection to nas.
+    let used = |site: &Site| {
+        let pages = site.app.plugin_pages.lock().unwrap();
+        let free = pages.values().map(|places| places.available_permits());
+        defaults::PLUGIN_PAGES - free.min().unwrap_or(defaults::PLUGIN_PAGES)
+    };
+    assert_eq!((used(&two.main), used(&two.nas)), (1, 1));
+    drop(page);
+    for _ in 0..500 {
+        if (used(&two.main), used(&two.nas)) == (0, 0) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!((used(&two.main), used(&two.nas)), (0, 0));
+
+    // A server that is gone ends the events, and the page tries again.
+    let mut page = live(&two.main, &cookie, path).await;
+    read_until(&mut page, r#""type":"again""#).await;
+    two.switch_off();
+    let ended = tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            let mut piece = [0; 256];
+            if tokio::io::AsyncReadExt::read(&mut page, &mut piece)
+                .await
+                .unwrap_or(0)
+                == 0
+            {
+                return;
+            }
+        }
+    });
+    ended.await.expect("the events went on");
 }

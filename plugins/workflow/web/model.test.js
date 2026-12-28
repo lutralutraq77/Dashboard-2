@@ -144,3 +144,9 @@ test("times name the day only when it is another one", () => {
   assert.equal(model.when(new Date(2026, 11, 24, 3, 5).getTime(), now), "03:05");
   assert.equal(model.when(new Date(2026, 11, 23, 3, 5).getTime(), now), "23 Dec 03:05");
 });
+
+test("a run waits first for what nobody knows, then for a yes, then for an answer", () => {
+  const cards = ["a", "b", "c", "d"].map((id) => ({ id }));
+  const steps = { a: { state: "needs_you" }, b: { state: "asks_first" }, c: { state: "unknown" }, d: { state: "running" } };
+  assert.deepEqual(model.waitsFor({ workflow: { cards }, steps }).map(({ id }) => id), ["c", "b", "a"]);
+});

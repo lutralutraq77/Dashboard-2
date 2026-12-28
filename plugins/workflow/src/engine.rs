@@ -113,6 +113,26 @@ impl Engine {
         workflow: Workflow,
         by: &str,
     ) -> Result<i64, Refusal> {
+        self.begin(file, workflow, by, false)
+    }
+
+    /// The same for someone on another server: each step that changes this one asks first.
+    pub fn start_asking(
+        self: &Arc<Self>,
+        file: &str,
+        workflow: Workflow,
+        by: &str,
+    ) -> Result<i64, Refusal> {
+        self.begin(file, workflow, by, true)
+    }
+
+    fn begin(
+        self: &Arc<Self>,
+        file: &str,
+        workflow: Workflow,
+        by: &str,
+        asks: bool,
+    ) -> Result<i64, Refusal> {
         if !workflow.cards.iter().any(Card::is_step) {
             return Err("there is nothing to run yet; add a step first".into());
         }
@@ -127,7 +147,8 @@ impl Engine {
         }
         let busy = same().next().is_some();
         let id = self.store.new_run(file, now())?;
-        let run = Run::new(id, file, workflow, by, now());
+        let mut run = Run::new(id, file, workflow, by, now());
+        run.asks = asks;
         self.store.save(&run)?;
         live.insert(id, run);
         if busy {
@@ -263,11 +284,42 @@ impl Engine {
         answer: Answer,
         by: &str,
     ) -> Result<(), String> {
+        self.answer_as(id, card, answer, by, false)
+    }
+
+    /// The same for someone on another server. Each step that changes this one then asks first.
+    pub fn answer_from_afar(
+        self: &Arc<Self>,
+        id: i64,
+        card: &str,
+        answer: Answer,
+        by: &str,
+    ) -> Result<(), String> {
+        self.answer_as(id, card, answer, by, true)
+    }
+
+    fn answer_as(
+        self: &Arc<Self>,
+        id: i64,
+        card: &str,
+        answer: Answer,
+        by: &str,
+        afar: bool,
+    ) -> Result<(), String> {
         let mut live = self.live();
         let run = live.get_mut(&id).ok_or("this run is over")?;
         run.answer(card, answer, by, now())?;
+        // Only an answer that counted changes how the run goes on
+        run.asks |= afar;
         self.go_on(&mut live, id);
         Ok(())
+    }
+
+    /// Whether a run of this workflow is not over.
+    pub fn is_going(&self, file: &str) -> bool {
+        let live = self.live();
+        live.values()
+            .any(|run| run.file == file && !run.state.is_over())
     }
 
     pub fn stop(self: &Arc<Self>, id: i64, by: &str) -> Result<(), String> {
@@ -289,12 +341,22 @@ impl Engine {
     }
 
     pub fn retry(self: &Arc<Self>, id: i64, by: &str) -> Result<(), String> {
+        self.retry_as(id, by, false)
+    }
+
+    /// The same for someone on another server, see `answer_from_afar`.
+    pub fn retry_from_afar(self: &Arc<Self>, id: i64, by: &str) -> Result<(), String> {
+        self.retry_as(id, by, true)
+    }
+
+    fn retry_as(self: &Arc<Self>, id: i64, by: &str, afar: bool) -> Result<(), String> {
         let mut live = self.live();
         let mut run = self.store.run(id)?.ok_or("there is no such run")?;
         if live.values().any(|other| other.file == run.file) {
             return Err("this workflow is running already".into());
         }
         run.retry(by, now())?;
+        run.asks |= afar;
         live.insert(id, run);
         self.go_on(&mut live, id);
         Ok(())

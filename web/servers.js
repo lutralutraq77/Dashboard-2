@@ -104,3 +104,31 @@ export function spacing(root, gap, servers, isOn) {
     twin: (part) => (!match ? null : part === own ? far : part === far ? own : null),
   };
 }
+
+/* ----- plugins ----- */
+
+/**
+ * What the page of a plugin hears about servers: { own, servers: [{ id, down, allow }], show }.
+ * `linked` are the servers as the dashboard knows them. Only those are listed that let `user` use
+ * this plugin there. `saved` is what they chose; a server that is away does not count.
+ */
+export function forPlugin(plugin, user, own, linked, saved) {
+  const servers = linked
+    .filter(({ agents }) => agents?.user === user && agents.plugins.includes(plugin))
+    .map(({ name, state, agents }) => ({ id: name, down: state !== "up", allow: agents.allow }));
+  const there = saved === THIS ? servers.some(({ down }) => !down) : servers.some(({ id, down }) => id === saved && !down);
+  return { own, servers, show: there ? saved : null };
+}
+
+/** What a linked server lets people here do, in words. `agents` comes from its key. */
+export function rightsOn(agents) {
+  if (!agents) return "look, not change";
+  return `look. ${agents.user} can also use agents and workflows${agents.allow ? ", and allow what they ask" : ""}`;
+}
+
+/** The same as `choicesOf` for a plugin. */
+export function pluginChoices({ servers, show }) {
+  const up = servers.filter(({ down }) => !down);
+  if (!up.length) return null;
+  return { choices: [null, THIS, ...up.map(({ id }) => id)].map((one) => ({ show: one, on: one === show })), swap: false };
+}

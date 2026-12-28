@@ -65,7 +65,7 @@ export default {
     async function load() {
       if (document.hidden) return;
       try {
-        const answer = await api("POST", `plugins/${id}/tile`, { tile, settings });
+        const answer = await api("POST", `plugins/${id}/tile`, { tile, settings, server: page.feed.server });
         if (stopped) return;
         problem = "";
         draw(clean(answer));

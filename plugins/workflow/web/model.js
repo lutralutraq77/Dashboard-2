@@ -176,10 +176,10 @@ export function put(holder, name, value) {
   else holder[name] = value;
 }
 
-/** What a run waits for, first what nobody knows the end of. */
+/** What a run waits for: first what nobody knows the end of, then what needs a yes. */
 export function waitsFor(run) {
   const waiting = (state) => run.workflow.cards.filter((card) => run.steps[card.id]?.state === state);
-  return [...waiting("unknown"), ...waiting("needs_you")];
+  return [...waiting("unknown"), ...waiting("asks_first"), ...waiting("needs_you")];
 }
 
 export const isOver = (run) => ["done", "failed", "stopped"].includes(run.state);

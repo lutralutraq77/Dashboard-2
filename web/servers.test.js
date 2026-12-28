@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as L from "./layout.js";
-import { choicesOf, isHeaded, serverOf, sidesOf, spacing, tilesOn } from "./servers.js";
+import { choicesOf, forPlugin, isHeaded, pluginChoices, rightsOn, serverOf, sidesOf, spacing, tilesOn } from "./servers.js";
 
 const nas = { name: "nas", state: "up" };
 const off = { name: "nas", state: "down" };
@@ -100,4 +100,32 @@ test("rows of both sides stand at the same height, with more room between the si
   assert.equal(gaps.twin(uneven.columns[0]), null);
   assert.equal(gaps.gap(uneven.columns[0]), 10);
   assert.equal(gaps.gap(uneven), 30);
+});
+
+test("a plugin hears of the servers that share it with this person", () => {
+  const agents = { user: "alex", allow: true, plugins: ["notes", "workflow"] };
+  const all = [
+    { name: "nas", state: "up", agents },
+    { name: "tower", state: "down", agents: { ...agents, allow: false } },
+    { name: "looks", state: "up", agents: null },
+    { name: "older", state: "up" },
+    { name: "sams", state: "up", agents: { ...agents, user: "sam" } },
+    { name: "without", state: "up", agents: { ...agents, plugins: [] } },
+  ];
+  const of = (saved, linked = all) => forPlugin("notes", "alex", "main", linked, saved);
+  const servers = [{ id: "nas", down: false, allow: true }, { id: "tower", down: true, allow: false }];
+  assert.deepEqual(of(null), { own: "main", servers, show: null });
+  assert.deepEqual([of("nas").show, of("this").show], ["nas", "this"]);
+  // A choice for one that is away or gone does not count.
+  assert.deepEqual([of("tower").show, of("other").show, of("this", all.slice(1)).show, of("this", []).show], [null, null, null, null]);
+
+  assert.deepEqual(pluginChoices(of("nas")), { choices: [{ show: null, on: false }, { show: "this", on: false }, { show: "nas", on: true }], swap: false });
+  assert.equal(pluginChoices(of(null, all.slice(1))), null);
+});
+
+test("the panel says what a linked server lets people do", () => {
+  assert.equal(rightsOn(null), "look, not change");
+  assert.equal(rightsOn(undefined), "look, not change");
+  assert.equal(rightsOn({ user: "alex", allow: false }), "look. alex can also use agents and workflows");
+  assert.equal(rightsOn({ user: "alex", allow: true }), "look. alex can also use agents and workflows, and allow what they ask");
 });

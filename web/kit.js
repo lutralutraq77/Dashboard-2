@@ -16,6 +16,7 @@ let next = Date.now() * 1000;
 let started;
 let onEvent;
 let onOpen;
+let onServers;
 let toOpen = null;
 /** { user, allowed, look } once the dashboard has answered. */
 const start = new Promise((resolve) => (started = resolve));
@@ -38,6 +39,7 @@ addEventListener("message", ({ source, data }) => {
     waiting.get(data.reply)?.(data.result);
     waiting.delete(data.reply);
   } else if (data.event) onEvent?.(data.event);
+  else if (data.servers) onServers?.(data.servers);
   else if (data.open !== undefined) onOpen ? onOpen(data.open) : (toOpen = data.open);
 });
 
@@ -45,10 +47,14 @@ export const dashboard = {
   /** Resolves with { user, allowed } when the page may begin. */
   start,
 
-  /** Sends a request to your own program. Gives its answer, or throws Refused. */
-  ask(request) {
+  /**
+   * Sends a request to your own program, or to the same one on a linked server. Gives its answer,
+   * or throws Refused. Its `answer.code` is "server_offline" or "no_answer" when none came: then
+   * nobody knows whether something was done.
+   */
+  ask(request, server) {
     const id = next++;
-    parent.postMessage({ id, request }, "*");
+    parent.postMessage({ id, request, server }, "*");
     return new Promise((resolve, reject) => {
       waiting.set(id, (answer) => (answer.ok ? resolve(answer) : reject(new Refused(answer))));
     });
@@ -57,13 +63,27 @@ export const dashboard = {
   /**
    * Runs `take({ type, data })` for each event of your program. Two types come from here:
    * "again" means load everything again, "lost" means that the connection is gone for now.
+   * An event from a linked server also has `server`. Those only come after `servers`.
    */
   events(take) {
     onEvent = take;
     parent.postMessage({ events: true }, "*");
   },
 
-  /** Runs `take(what)` when a tile of yours asks to show something. */
+  /**
+   * Runs `take({ own, servers, show })` now and at each change. `own` is the name of this server.
+   * `servers` are the linked ones that you can ask: { id, down, allow }. `show` is what the person
+   * chose in the menu at the top: null for all, "this", or an id.
+   */
+  servers(take) {
+    onServers = take;
+    parent.postMessage({ servers: true }, "*");
+  },
+
+  /**
+   * Runs `take(what)` when a tile of yours asks to show something. From a tile of a linked server
+   * it begins with the name of that server and a slash.
+   */
   opened(take) {
     onOpen = take;
     if (toOpen !== null) take(toOpen);
