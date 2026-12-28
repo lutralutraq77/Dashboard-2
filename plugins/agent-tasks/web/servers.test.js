@@ -116,3 +116,15 @@ test("a refusal is not repeated, and a server that stays away ends it", async ()
   assert.deepEqual(names.slice(0, 2), [undefined, undefined]);
   assert.notEqual(names[2], names[3]);
 });
+
+test("a hidden server says how many agents it has", () => {
+  const sides = new Map([[HERE, { ...servers.blank(HERE, "mainlib"), loaded: true }], ["nas", { ...servers.blank("nas", "nas"), down: true, agents: [{ id: "nas/a1" }] }]]);
+  assert.deepEqual(servers.awayLines(sides), ["nas is offline. 1 agent there is hidden until it answers."]);
+  sides.get("nas").agents.push({ id: "nas/a2" });
+  assert.deepEqual(servers.awayLines(sides), ["nas is offline. 2 agents there are hidden until it answers."]);
+});
+
+test("before the dashboard has said so, no command can be allowed on another server", () => {
+  assert.equal(servers.blank(HERE, "mainlib").allow, true);
+  assert.equal(servers.blank("nas", "nas").allow, false);
+});

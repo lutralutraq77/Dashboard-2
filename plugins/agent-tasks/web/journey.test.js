@@ -159,6 +159,7 @@ test("before a move the page says what goes along", () => {
   const [main, nas] = [{ id: "", name: "mainlib", allow: true }, { id: "nas", name: "nas", allow: true }];
   const says = (more) => Object.fromEntries(moveSays({ agent, from: main, to: nas, fit: { same: true, base: "main" }, limit: 5, minutes: 60, ...more }));
   assert.match(says({}).Files, /goes along with 2 changed files\. The original stays on mainlib/);
+  assert.match(says({ agent: { ...agent, branch: { files: [{}] } } }).Files, /with 1 changed file\./);
   assert.match(says({ fit: { same: false, base: "main" } }).Files, /stays on mainlib.*It gets a new branch there\./);
   assert.match(says({ fit: { same: false, base: null } }).Files, /It has no branch there\./);
   assert.equal(says({ fit: null }).Files, undefined, "not known before a folder is chosen");
@@ -167,6 +168,7 @@ test("before a move the page says what goes along", () => {
   assert.match(says({ to: { ...nas, allow: false } }).Permissions, /only be allowed on nas itself/);
   assert.match(says({ from: nas, to: main }).Permissions, /^Your rules on mainlib apply/);
   assert.equal(says({}).Limits, undefined);
+  assert.equal(says({ agent: { ...agent, limit: 6 } }).Limits, undefined, "exactly what is allowed there");
   assert.match(says({ agent: { ...agent, limit: 20 } }).Limits, /\$5\.00 more at most, and work 60 minutes/);
   assert.match(says({ agent: { ...agent, minutes: 90 } }).Limits, /60 minutes/);
   assert.equal(says({ agent: { ...agent, limit: 20 }, from: nas, to: main }).Limits, undefined);
