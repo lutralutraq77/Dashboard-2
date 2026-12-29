@@ -973,6 +973,29 @@ mod tests {
     }
 
     #[test]
+    fn a_process_that_runs_is_left_alone_until_the_person_leaves() {
+        let dir = temp_dir();
+        let log = dir.join("log");
+        let file = dir.join("one.sock");
+        let listener = listen(&file, None).unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let start = sh(format!("echo x >>{}; exec sleep 33", log.display()));
+        let stopping = stop.clone();
+        let thread =
+            thread::spawn(move || when_asked(&listener, Part::Session(7), &stopping, &start));
+        let _open = UnixStream::connect(&file).unwrap();
+        wait_for(|| log.exists());
+        // Long enough for a second one, if the first did not stay
+        thread::sleep(Duration::from_millis(1500));
+        assert_eq!(lines(&log), 1);
+        let asked = Instant::now();
+        stop.store(true, Ordering::SeqCst);
+        thread.join().unwrap();
+        assert!(asked.elapsed() < Duration::from_secs(2), "it ends at once");
+        assert_eq!(lines(&log), 1);
+    }
+
+    #[test]
     fn the_web_service_starts_again_but_not_for_ever() {
         let log = temp_dir().join("log");
         let count = AtomicUsize::new(0);

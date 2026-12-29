@@ -52,7 +52,7 @@ of all tests without a failure.
 
 ## A test of the Agents plugin needs a name for Git on the computer
 
-Waiting for a person's decision.
+Found and corrected on 29 December 2026, after a person agreed to the proposal below.
 
 - `whole_tests::moves::another_project_gives_a_new_branch_without_the_changes` in
   `plugins/agent-tasks/src/whole_tests/moves.rs`

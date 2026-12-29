@@ -227,10 +227,9 @@ fn a_branch_the_other_server_has_already_needs_no_commits() {
 #[test]
 fn another_project_gives_a_new_branch_without_the_changes() {
     let (main, nas) = (Place::new(), Place::new());
-    git(
-        &nas.project,
-        &["commit", "--amend", "--quiet", "-m", "Other"],
-    );
+    let who = ["-c", "user.name=a", "-c", "user.email=a@b"];
+    let amend = ["commit", "--amend", "--quiet", "-m", "Other"];
+    git(&nas.project, &[&who[..], &amend].concat());
     let id = main.start("write it", true);
     main.is(&id, "done");
     {
