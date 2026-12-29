@@ -32,7 +32,8 @@ function page() {
       return { width: 0, height: 0 };
     }
     focus() {
-      state.caret = true;
+      state.focus = this;
+      state.caret = this.tag === "textarea";
     }
     setSelectionRange() {
       state.caret = true;
@@ -64,14 +65,16 @@ function page() {
   tile.create(new El("div"), {}, { server: { user: "alex" } });
   made.find((el) => el.tag === "button").dispatchEvent(new Event("click"));
   const keys = made.find((el) => el.tag === "textarea");
-  const press = (key) => {
-    const event = Object.assign(new Event("keydown", { cancelable: true }), { key });
-    keys.dispatchEvent(event);
+  const press = (key, more) => {
+    const event = Object.assign(new Event("keydown", { cancelable: true }), { key, ...more });
+    state.focus.dispatchEvent(event);
     if (event.defaultPrevented || !state.caret) return;
     keys.value += key;
     keys.dispatchEvent(new Event("input"));
   };
-  return { state, press };
+  const paper = made.find((el) => el.tag === "div" && el.children.length === 2);
+  const again = made.findLast((el) => el.tag === "button");
+  return { state, press, keys, paper, again };
 }
 
 test("after Enter the next line can be typed without a click", () => {
@@ -86,4 +89,38 @@ test("typing clears what is selected and goes on", () => {
   for (const key of ["Enter", "a", "b"]) press(key);
   assert.equal(state.selected, false);
   assert.equal(state.sent, "\rab");
+});
+
+test("a key pressed while text is selected goes to the shell", () => {
+  const { state, press, keys, paper } = page();
+  // As a double click does: the text is selected, and what holds it has the focus.
+  paper.focus();
+  state.selected = true;
+  press("Shift");
+  assert.equal(state.focus, paper);
+  press("l");
+  assert.equal(state.focus, keys);
+  press("s");
+  press("Enter");
+  assert.equal(state.sent, "ls\r");
+});
+
+test("copying leaves the text selected and sends nothing", () => {
+  const { state, press, paper } = page();
+  paper.focus();
+  state.selected = true;
+  press("c", { ctrlKey: true });
+  press("c", { metaKey: true });
+  assert.equal(state.focus, paper);
+  assert.equal(state.selected, true);
+  assert.equal(state.sent, "");
+});
+
+test("after Start again one can type at once", () => {
+  const { state, press, again, keys } = page();
+  again.focus();
+  again.dispatchEvent(new Event("click"));
+  assert.equal(state.focus, keys);
+  press("x");
+  assert.equal(state.sent, "x");
 });

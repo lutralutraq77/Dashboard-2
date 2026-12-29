@@ -510,6 +510,16 @@ mod tests {
         assert!(tower.over.load(Ordering::Relaxed));
         assert!(!nas.over.load(Ordering::Relaxed));
 
+        // Nobody answers at these addresses. Each says so once, whenever it finds out.
+        let tower = links.find("tower").unwrap();
+        while [&nas, &tower]
+            .iter()
+            .any(|far| far.look(|copy| copy.problem.is_none()))
+        {
+            thread::sleep(Duration::from_millis(5));
+        }
+        thread::sleep(Duration::from_millis(100));
+
         // A mistake changes nothing.
         std::fs::write(&linked, "version: 1\nservers: [{name: nas}]\n").unwrap();
         news.mark_unchanged();
