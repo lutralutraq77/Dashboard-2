@@ -160,6 +160,10 @@ fn an_upload_that_does_not_fit_is_refused() {
     let one = place.upload("b", b"bb");
     let many = vec![one.clone(); crate::settings::MOST_ATTACHED + 1];
     assert!(place.refused(send(json!(many))).contains("at most"));
+    assert!(
+        place.office.check_files(&many[1..]).is_ok(),
+        "as many as it may have"
+    );
     // A message that is refused keeps its file for the next try
     place.refused(
         json!({ "do": "send", "id": agent, "text": "Look", "files": [one], "effort": "odd" }),
