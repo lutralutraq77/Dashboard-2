@@ -302,3 +302,24 @@ fn an_upload_never_names_another_folder() {
     }
     assert_eq!(place.uploads(), 1);
 }
+
+#[test]
+fn an_agent_that_cannot_begin_leaves_nothing_behind() {
+    let place = Place::new();
+    let state = &place.office.files.state;
+    let file = place.upload("a.txt", b"ab");
+    // No room for its branch: a file is where the folder should be
+    let _ = fs::remove_dir_all(state.join("trees"));
+    fs::write(state.join("trees"), "").unwrap();
+    let new = |own_copy: bool| {
+        json!({ "do": "start", "text": "Hello", "folder": place.project,
+            "files": [file], "own_copy": own_copy })
+    };
+    place.refused(new(true));
+    let agents = || fs::read_dir(state.join("agents")).map_or(0, Iterator::count);
+    assert_eq!(agents(), 0, "not even the copy of the file");
+    assert_eq!(place.uploads(), 1, "which is still there for the next try");
+    let id = place.ok(new(false))["id"].as_str().unwrap().to_string();
+    place.is(&id, "done");
+    assert_eq!(agents(), 1);
+}
