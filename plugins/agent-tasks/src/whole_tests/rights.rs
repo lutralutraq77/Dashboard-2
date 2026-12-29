@@ -163,3 +163,17 @@ fn asking_before_each_change_ends_what_was_always_allowed() {
     place.ok(json!({ "do": "rights", "id": id, "rights": "edit" }));
     assert!(desk.lock().agent.may("Write", &write));
 }
+
+#[test]
+fn every_try_of_a_task_gets_the_permission_that_was_chosen() {
+    let place = Place::new();
+    let new = json!({
+        "do": "start", "text": "Hello", "folder": place.project, "rights": "read",
+        "tries": "claude-opus-5-6, claude-haiku-5-5",
+    });
+    let ids: Vec<String> = serde_json::from_value(place.ok(new)["ids"].clone()).unwrap();
+    assert_eq!(ids.len(), 2);
+    for id in &ids {
+        assert_eq!(place.is(id, "done")["rights"], "read");
+    }
+}
