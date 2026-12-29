@@ -90,6 +90,8 @@ fn a_person_changes_what_an_agent_may_do() {
     let far = |request: Value| place.office.answer_request(&linked(true), request);
     assert!(far(rights("edit")).is_err());
     far(rights("read")).unwrap();
+    // Saying the same again is not more
+    far(rights("read")).unwrap();
     assert!(far(rights("ask")).is_err());
     assert_eq!(place.agent(&id)["rights"], "read");
     place.ok(rights("edit"));
