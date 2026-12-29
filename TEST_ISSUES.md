@@ -4,7 +4,7 @@ Tests that look wrong. Nobody changes them before a person has decided.
 
 ## A test of linked servers fails now and then
 
-Found on 29 December 2026. It waits for a person's decision.
+Found and corrected on 29 December 2026, after a person agreed to the proposal below.
 
 - `links::tests::follows_its_two_files` in `crates/mainlib/src/links.rs`
 
