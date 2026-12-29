@@ -66,5 +66,6 @@ lets those people without a password.
 | Whether images of containers have a newer version, from the places they come from | Twice a day | `check_images: false` in `/etc/mainlib/config.yaml` |
 | What changes in an update, from the makers of the package | When you open that update | Nothing is asked unless you open one |
 | Whether Claude Code has a newer version, which is then installed for you. Only with the Agents plugin | Once a day, while no agent works | `DISABLE_AUTOUPDATER` or `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` set to `1` under `env` in your `~/.claude/settings.json` |
+| How much of your Claude plan is used. Claude Code asks Anthropic. Only with the Agents plugin, and only when you are signed in with a plan | After each message of an agent with one of Claude's models, every 5 minutes while one works, every 30 minutes otherwise, and when you open "Claude account" | Choose the API key under More, Claude account, or sign out with `claude auth logout` |
 
 Plugins and tiles that you add can ask for more. A plugin says so before you add it.

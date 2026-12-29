@@ -78,7 +78,7 @@ in `dist/plugins`:
 
 | Plugin | What it does | Add it with, inside `dist` | It also needs |
 | --- | --- | --- | --- |
-| Agents | AI agents that work on this server and keep going when you close the page | `sudo mainlib plugin add plugins/agent-tasks` | [Claude Code](https://code.claude.com/docs/en/setup), and an Anthropic API key or a model on your own network |
+| Agents | AI agents that work on this server and keep going when you close the page | `sudo mainlib plugin add plugins/agent-tasks` | [Claude Code](https://code.claude.com/docs/en/setup), and your Claude plan, an Anthropic API key or a model on your own network |
 | Workflow | Steps that run one after another, by hand or on a schedule, with your approval where you want it | `sudo mainlib plugin add plugins/workflow` | Agents for AI steps, Blender for renders |
 | Blender | Change and render Blender projects on a server without a screen | `sudo mainlib plugin add plugins/blender` | Blender 4.2 or newer; `sudo mainlib-blender get` fetches it |
 

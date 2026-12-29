@@ -141,11 +141,11 @@ export function sentWith(choice, models, locals, older = []) {
 }
 
 /** The models to choose from, as groups of [id, name, disabled]. `now` stays in the list when it is gone. */
-export function modelChoices({ key, models, older = [], locals }, now = "") {
+export function modelChoices({ key, account, models, older = [], locals }, now = "") {
   const gone = isLocal(now) && !locals.some((one) => localId(one.name) === now) ? [[now, localName(now), false]] : [];
   const left = !now || isLocal(now) || models.some((one) => one.id === now) ? [] : [{ id: now, name: `${claudeName(now, models, older)} (older)` }];
   return [
-    { label: key ? "Claude" : "Claude, needs an API key", list: [...left, ...models].map((one) => [one.id, one.name, !key]) },
+    { label: key ? "Claude" : account ? "Claude, needs your plan or an API key" : "Claude, needs an API key", list: [...left, ...models].map((one) => [one.id, one.name, !key]) },
     { label: "Local", list: [...gone, ...locals.map((one) => (one.fit?.small ? [localId(one.name), `${one.name} (memory too small)`, true] : [localId(one.name), one.name, false]))] },
   ];
 }
@@ -155,6 +155,48 @@ export const usable = (state) => modelChoices(state).flatMap((group) => group.li
 
 /** Whether a new agent can start with it. A model that left the list still works. */
 export const canUse = (state, model) => usable(state).includes(model) || (state.key && state.older.some((one) => one.id === model));
+
+/** Whether Claude's models are used with the person's plan on a server. An older version there
+ * only knows keys. */
+const usesPlan = ({ account }) => account?.uses === "plan" && account.plan.signed_in;
+
+/** What pays for agents on a server, for a sentence such as "It is paid with …". */
+export const paidWith = (side) => (usesPlan(side) ? `your Claude plan on ${side.name}` : `the key on ${side.name}`);
+
+/** What the dollars of an agent mean when a plan pays. */
+export function dollarsSay(side) {
+  if (!usesPlan(side)) return "";
+  const covers = side.account.plan.extra ? "Your plan covers this up to its limits. Work above them is charged to you as extra usage." : "Your plan covers this.";
+  return `${covers} The dollars are what it would cost with an API key.`;
+}
+
+/** The account in a few words, for the menu. */
+export function accountSays({ uses, key, plan }) {
+  if (uses === "key") return "Uses your API key";
+  if (plan.signed_in) return `Uses your ${[plan.name, "plan"].filter(Boolean).join(" ")}`;
+  return key ? "Sign in to your plan again" : "Not set";
+}
+
+const DAY = 86_400_000;
+
+/** One of the plan's limits as a ring: how full it is in percent, whether that is nearly or
+ * wholly full, and when it starts again. */
+export function limitSays({ name, used, resets }, now) {
+  const left = resets ? Date.parse(resets) - now : NaN;
+  // It has started again since the program was asked
+  if (left <= 0) return { name, used: 0, level: "", when: "Has started again" };
+  const day = (t) => new Date(t).toLocaleDateString("en", { weekday: "long" });
+  const at = (t) => new Date(t).toLocaleTimeString("en", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  const when = Number.isNaN(left) ? "" : left < DAY ? `Starts again in ${time(left)}` : `Starts again ${left < 7 * DAY ? "" : "next "}${day(now + left)} at ${at(now + left)}`;
+  return { name, used: Math.floor(used), level: used >= 100 ? "full" : used >= 80 ? "near" : "", when };
+}
+
+/** The limits that have a ring by the message box: the first two, and any other that is nearly
+ * full. Only for a model that uses them. */
+export function ringsOf(side, model, now) {
+  if (!usesPlan(side) || !model || isLocal(model)) return [];
+  return side.account.plan.limits.map((one) => limitSays(one, now)).filter((one, at) => at < 2 || one.level);
+}
 
 /** What the page says about Claude's program: a line for the menu, and the details for its window. */
 export function programSays({ version, tried, problem, unread, updating, by_itself }, now) {

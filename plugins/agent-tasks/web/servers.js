@@ -57,7 +57,9 @@ export const blank = (id, name) => ({
   locals: [],
   locals_problem: null,
   tries: {},
+  /** Whether Claude's models can be used there, and with which account. */
   key: false,
+  account: null,
   claude: true,
   install: "",
   roles: [],

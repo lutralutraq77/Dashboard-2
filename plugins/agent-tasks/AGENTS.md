@@ -12,7 +12,8 @@ same program started as `mainlib-agents mcp` and talks to it over a socket.
 
 What it keeps is in `~/.local/state/mainlib/agent-tasks/`: `agents/` (a record and a log for each),
 `chats/`, `models.json` (Claude's models, and the version of its program), `trees/` (each agent's own copy of a project), `steps/` (results for Workflow), `key` and
-`trusted.json`. `leaving/` and `arriving/` hold agents on their way to or from another server, and
+`trusted.json`. `plan.json` is what Claude's program last said about the person's plan, and `plan-chosen` is there when
+agents use the plan although there is a key. `leaving/` and `arriving/` hold agents on their way to or from another server, and
 `answered.json` what was answered to requests that may come twice. In `~/.config/mainlib/` are the lists that a person may also edit by hand: local
 models in `agents.yaml`, roles in `agent-roles.yaml` and own buttons in `agent-buttons.yaml`.
 
@@ -41,6 +42,7 @@ told the real size, or a long chat would fail instead of being shortened.
 | `src/stream.rs` | Reads Claude's JSON lines and puts tools in plain words |
 | `src/claude.rs` | Finds Claude's program and starts it with the right options |
 | `src/models.rs` | Which of Claude's models there are: asks Claude's program, and keeps the list |
+| `src/plan.rs` | The person's Claude plan: is the program signed in with it, and how much of its limits is used |
 | `src/update.rs` | Keeps Claude's program up to date, while no agent works |
 | `src/tools.rs` | The tools an agent reports with |
 | `src/git.rs` | Copies, commits, changes and merging |
@@ -56,6 +58,12 @@ told the real size, or a long chat would fail instead of being shortened.
 - **Only people answer, allow, merge, skip, reorder, stop and continue.** The list is `ONLY_PEOPLE`
   in `api.rs`. A new request that decides for a person goes in it.
 - **The key never leaves.** It is not in an answer, a log, the environment or an argument.
+- **The sign-in to a Claude plan is Claude's own.** Anthropic does not let other programs offer it or handle it, so the
+  person runs `claude auth login` in a terminal. Never add a form for it, and never read the file it leaves, only its
+  size and time. What the program says about the account goes to the page without the address.
+- **The account that a person chose is never swapped.** When the sign-in has ended, an agent does not go on with the
+  key, and a run for the plan that starts with a key is stopped before it can cost anything (`Why::Key`). The program says nothing about other accounts, such as Bedrock, so
+  `brings_account()` in `claude.rs` looks for those in the settings of a trusted project.
 - **Nothing from a project folder runs before the person trusts it.** See `claude.rs`.
 - **A merge is all or nothing**, and only for an agent that has stopped.
 - **A step for Workflow never runs twice.** If it is not sure, it says `unknown`.
@@ -99,7 +107,8 @@ yet. Move it along when you are there anyway. The usual effort of a kind of mode
 
 **After an update of Claude's program.** It updates by itself, so look now and then. Check that it still
 answers `ask()` in `models.rs` with its models, that `problem_in()` in `update.rs` still understands what
-`claude update` prints, and that it still shortens a chat where the page says:
+`claude update` prints, that `plan.rs` still understands `claude auth status` and the answer to `get_usage`, that a run
+still begins with a line that has `apiKeySource` (`none` for a plan), and that it still shortens a chat where the page says:
 `PROGRAM_STOPS` and `PROGRAM_KEEPS` in `memory.rs`. How it was measured is in `docs/STATUS.md`.
 
 **Add something the page can do.** Add it to `act()` or `get()` in `api.rs`, to `COMMANDS` in

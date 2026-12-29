@@ -9,7 +9,7 @@ import { optionsOf } from "./pick.js";
 import { pageId } from "./servers.js";
 import { button } from "./side.js";
 import { draw, here, home, reachable, send, state, tell } from "./store.js";
-import { LEVELS, isLocal, localId, canUse, modelChoices, usable } from "./words.js";
+import { LEVELS, isLocal, localId, canUse, dollarsSay, modelChoices, usable } from "./words.js";
 
 /** After the last key, before the folder is looked at. */
 const PAUSE = 300;
@@ -59,6 +59,7 @@ export function fresh() {
         paid && h("div", { class: "field", "data-key": "limit" }, h("label", { for: "limit" }, many ? "Spending limit in dollars, together" : "Spending limit in dollars"), h("input", { id: "limit", class: "input", inputmode: "decimal", autocomplete: "off", placeholder: String(role?.limit ?? here().limit) })),
         h("div", { class: "field", "data-key": "minutes" }, h("label", { for: "minutes" }, "Minutes for one message"), h("input", { id: "minutes", class: "input", inputmode: "numeric", autocomplete: "off", placeholder: String(role?.minutes ?? here().minutes) })),
       ),
+      paid && dollarsSay(here()) && h("p", { class: "muted", "data-key": "covered" }, dollarsSay(here())),
       h("p", { class: "muted", "data-key": "asks" }, "It may read and change files in its folder and make a plan. It asks you before it runs programs or reaches the internet."),
     ),
   ];
@@ -130,11 +131,11 @@ function missing() {
   if (here() !== home) {
     if (!here().claude) return h("p", { class: "message", "data-key": "missing" }, `Claude's program is not installed for you on ${name}.`);
     if (here().key || here().locals.length) return null;
-    return h("p", { class: "message", "data-key": "missing" }, `There is no model for agents on ${name} yet. Add an API key or a local model on its own dashboard.`);
+    return h("p", { class: "message", "data-key": "missing" }, `There is no model for agents on ${name} yet. Add a Claude account or a local model on its own dashboard.`);
   }
   if (!here().claude) return h("p", { class: "message", "data-key": "missing" }, `Claude's program is not installed for you on this server. ${here().install} tells how. Start this plugin again after that.`);
-  if (here().key || here().locals.length) return null;
-  return h("div", { class: "message", "data-key": "missing" }, h("p", {}, "An agent needs a model. Add an Anthropic API key for Claude, or a model that runs on your own network."), h("div", { class: "row" }, button("Add an API key", "key"), button("Add a local model", "models")));
+  if (here().key || (here().locals.length && isLocal(state.fresh.with?.model ?? ""))) return null;
+  return h("div", { class: "message", "data-key": "missing" }, h("p", {}, "An agent needs a model. Use your Claude plan or an API key, or add a model that runs on your own network."), h("div", { class: "row" }, button("Set up Claude", "account"), button("Add a local model", "models")));
 }
 
 function describe({ folder, branch }) {

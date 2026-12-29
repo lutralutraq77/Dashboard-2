@@ -89,6 +89,16 @@ pub fn now() -> Time {
     now.map_or(0, |d| d.as_millis() as Time)
 }
 
+/// The account that pays for Claude's models.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Account {
+    /// The Claude plan that the person signed in with in Claude's program.
+    Plan,
+    /// The API key that is saved here.
+    Key,
+}
+
 fn random(bytes: &mut [u8]) {
     let read = fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(bytes));
     read.expect("this system has no random numbers");
@@ -336,6 +346,31 @@ impl Files {
         match key.is_empty() {
             true => fs::remove_file(self.key_file()),
             false => write(&self.key_file(), key),
+        }
+    }
+
+    /// What Claude's program said about its sign-in. The sign-in itself is not in it.
+    pub fn plan(&self) -> PathBuf {
+        self.state.join("plan.json")
+    }
+
+    fn plan_chosen(&self) -> PathBuf {
+        self.state.join("plan-chosen")
+    }
+
+    /// What Claude's models are used with. Whoever has a key stays with it until they choose.
+    pub fn account(&self) -> Account {
+        match self.plan_chosen().exists() || self.key().is_none() {
+            true => Account::Plan,
+            false => Account::Key,
+        }
+    }
+
+    pub fn choose_plan(&self, plan: bool) -> io::Result<()> {
+        match plan {
+            true => write(&self.plan_chosen(), ""),
+            false if self.plan_chosen().exists() => fs::remove_file(self.plan_chosen()),
+            false => Ok(()),
         }
     }
 

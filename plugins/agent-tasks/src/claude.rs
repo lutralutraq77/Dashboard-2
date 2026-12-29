@@ -9,12 +9,12 @@ use std::{
     time::Duration,
 };
 
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::{
-    files::Files,
+    files::{Account, Files, read},
     local::{self, Local},
-    memory,
+    memory, plan,
     record::{Choice, RoleCopy},
     settings::{ABOUT_THE_PAGE, LIGHT, LIGHT_TOOLS, SLOW_ANSWER_MS},
 };
@@ -29,6 +29,13 @@ const SLOW_ANSWERS: [&str; 4] = [
     "CLAUDE_BYTE_STREAM_IDLE_TIMEOUT_MS",
 ];
 pub const INSTALL: &str = "https://code.claude.com/docs/en/setup";
+/// Settings that decide which account pays. Those for cloud providers have names of their own.
+const ACCOUNTS: [&str; 4] = [
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "ANTHROPIC_BASE_URL",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+];
 
 /// The folders with programs that the person has when they sign in in a terminal. A service
 /// gets a much shorter list, without the tools an agent needs for their projects.
@@ -182,8 +189,29 @@ pub fn clean(program: &Path, path: &str, files: &Files) -> Command {
     command
 }
 
-/// Claude's program with a clean environment and the right account: the person's key, or
-/// their own server for a local model.
+/// Claude's program, to ask it something about itself. No message goes to a model.
+pub fn question(program: &Path, path: &str, files: &Files) -> Command {
+    let mut command = clean(program, path, files);
+    command.args([
+        "-p",
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--setting-sources",
+        "user",
+        "--strict-mcp-config",
+        "--no-session-persistence",
+        // Nothing starts here, so the person's own hooks for a start stay out
+        "--settings",
+        r#"{"disableAllHooks":true}"#,
+    ]);
+    command
+}
+
+/// Claude's program with a clean environment and the right account: the person's plan or key,
+/// or their own server for a local model.
 pub fn command(
     program: &Path,
     path: &str,
@@ -196,6 +224,28 @@ pub fn command(
 
 /// The same, with a command that runs after each tool of the agent. What it prints can add to
 /// what the agent knows.
+/// What in the settings of a project would make Claude's program use another account than the
+/// person's plan. The program itself only tells about API keys.
+pub fn brings_account(place: &Path) -> Option<String> {
+    ["settings.json", "settings.local.json"]
+        .iter()
+        .find_map(|name| {
+            let settings: Value = read(&place.join(".claude").join(name))?;
+            if settings["apiKeyHelper"].is_string() {
+                return Some("apiKeyHelper".into());
+            }
+            let env = settings["env"].as_object()?;
+            let decides =
+                |name: &str| ACCOUNTS.contains(&name) || name.starts_with("CLAUDE_CODE_USE_");
+            let is_set =
+                |value: &Value| !["", "0", "false"].contains(&value.as_str().unwrap_or("x"));
+            let mut found = env
+                .iter()
+                .filter(|(name, value)| decides(name) && is_set(value));
+            found.next().map(|(name, _)| name.clone())
+        })
+}
+
 pub fn command_with(
     program: &Path,
     path: &str,
@@ -250,13 +300,15 @@ pub fn command_with(
             command.env("MAX_THINKING_TOKENS", "0");
         }
     } else {
-        files
-            .key()
-            .ok_or("There is no Anthropic API key yet. Add one under More")?;
+        if let Some(problem) = plan::missing(files) {
+            return Err(format!("{problem}. Set it up under More"));
+        }
         command.env("CLAUDE_CODE_AUTO_COMPACT_WINDOW", fit.told().to_string());
         // The program reads the key itself. In its environment, every command that an agent
-        // runs would see it.
-        settings["apiKeyHelper"] = format!("cat {}", quoted(&files.key_file())).into();
+        // runs would see it. Without one, the program uses the plan that it is signed in with.
+        if files.account() == Account::Key {
+            settings["apiKeyHelper"] = format!("cat {}", quoted(&files.key_file())).into();
+        }
     }
     command.args(["--settings", &settings.to_string()]);
     Ok(command)
@@ -313,6 +365,40 @@ mod tests {
         assert!(has(&later, "--resume", "S") && has(&later, "--permission-mode", "acceptEdits"));
         assert!(has(&later, "--setting-sources", "user,project,local"));
         assert!(!later.contains(&"--strict-mcp-config".to_string()));
+    }
+
+    #[test]
+    fn other_accounts_in_the_settings_of_a_project_are_found() {
+        let files = files();
+        let folder = files.home.join(".claude");
+        std::fs::create_dir_all(&folder).unwrap();
+        for (text, found) in [
+            (
+                r#"{"env":{"CLAUDE_CODE_USE_VERTEX":1}}"#,
+                Some("CLAUDE_CODE_USE_VERTEX"),
+            ),
+            (
+                r#"{"env":{"A":"1","ANTHROPIC_AUTH_TOKEN":"t"}}"#,
+                Some("ANTHROPIC_AUTH_TOKEN"),
+            ),
+            (r#"{"apiKeyHelper":"cat key"}"#, Some("apiKeyHelper")),
+            (
+                r#"{"env":{"CLAUDE_CODE_USE_VERTEX":"0","ANTHROPIC_API_KEY":""}}"#,
+                None,
+            ),
+            (r#"{"env":{"DEBUG":"1"},"permissions":{}}"#, None),
+        ] {
+            for name in ["settings.json", "settings.local.json"] {
+                std::fs::write(folder.join(name), text).unwrap();
+                assert_eq!(
+                    brings_account(&files.home).as_deref(),
+                    found,
+                    "{name} {text}"
+                );
+                std::fs::remove_file(folder.join(name)).unwrap();
+            }
+        }
+        assert_eq!(brings_account(&files.home), None);
     }
 
     #[test]

@@ -236,7 +236,8 @@ fn attempt(step: &Step, files: &Files, path: &str) -> Result<Outcomes, String> {
         other => format!("{}\n\n<input>\n{other}\n</input>", step.prompt),
     };
     let longest = Duration::from_secs(step.time_limit.unwrap_or(600).clamp(1, 24 * 3600));
-    let out = run::plain(command, &place, prompt, longest, step.token_budget)?;
+    let plan = run::uses_plan(&with, &command);
+    let out = run::plain_with(command, &place, prompt, longest, step.token_budget, plan)?;
     let used = out.tokens.input + out.tokens.output;
     let over = step.token_budget.filter(|most| used > *most);
     let error = match (over, out.problem) {
@@ -333,6 +334,33 @@ mod tests {
         );
         assert_eq!(perform_in(&place, json!({ "prompt": "Other" })), first);
         assert_eq!(place.file("count").trim(), "1");
+    }
+
+    #[test]
+    fn a_step_with_the_plan_uses_no_key() {
+        let place = Place::signed(crate::whole_tests::plan::IN);
+        place.office.read_plan();
+        let good = perform_in(&place, json!({}));
+        assert_eq!(
+            (good.status, good.text.as_str()),
+            (Outcome::Done, "Hello there")
+        );
+        assert!(!place.file("args").contains("apiKeyHelper"));
+        place.says("source", "apiKeyHelper");
+        let bad = perform_in(&place, json!({ "id": "run-2", "prompt": "wait" }));
+        assert_eq!(bad.status, Outcome::Failed);
+        assert!(bad.error.unwrap().contains("you chose your plan"));
+    }
+
+    #[test]
+    fn a_step_with_the_key_goes_on_when_the_program_says_so() {
+        let place = Place::signed(crate::whole_tests::plan::IN);
+        let key = concat!("sk-ant", "-a-key-for-tests");
+        place.office.files.set_key(key).unwrap();
+        place.says("source", "apiKeyHelper");
+        let good = perform_in(&place, json!({}));
+        assert_eq!((good.status, good.error), (Outcome::Done, None));
+        assert!(place.file("args").contains("apiKeyHelper"));
     }
 
     #[test]

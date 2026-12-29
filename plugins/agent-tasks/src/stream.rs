@@ -26,6 +26,8 @@ pub enum Heard {
     },
     /// What the model has in its memory now, in tokens.
     Memory(u64),
+    /// The program begins, and uses an API key.
+    Key,
     /// The older part of the chat was shortened. This is left.
     Shortened(u64),
     /// The run is over. `cost` is the total of the whole conversation, in US dollars.
@@ -67,6 +69,11 @@ pub fn hear(text: &str) -> Vec<Heard> {
         Some("system") if value["subtype"] == "compact_boundary" => {
             let left = value["compact_metadata"]["post_tokens"].as_u64();
             vec![Heard::Shortened(left.unwrap_or(0))]
+        }
+        Some("system") if value["subtype"] == "init" => {
+            let key = value["apiKeySource"].as_str().unwrap_or("none");
+            let is_key = !matches!(key, "none" | "oauth");
+            is_key.then_some(Heard::Key).into_iter().collect()
         }
         Some("user") => blocks(&value)
             .filter(|b| b["type"] == "tool_result")

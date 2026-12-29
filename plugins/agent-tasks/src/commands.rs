@@ -28,7 +28,7 @@ const fn c(
     }
 }
 
-const COMMANDS: [Command; 44] = [
+const COMMANDS: [Command; 46] = [
     c("help", "get help", "", "List every command"),
     c(
         "state",
@@ -241,6 +241,18 @@ const COMMANDS: [Command; 44] = [
         "do model-remove",
         "name*",
         "Take a local model off the list",
+    ),
+    c(
+        "account",
+        "do account",
+        "uses*",
+        "Choose what Claude's models are used with: uses is plan or key. state says what there is",
+    ),
+    c(
+        "plan-look",
+        "do plan-look",
+        "",
+        "Ask Claude's program again how much of the Claude plan is used. The answer is in everything, a moment later",
     ),
     c(
         "update",

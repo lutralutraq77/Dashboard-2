@@ -23,6 +23,7 @@ use crate::{
     memory,
     models::Known,
     once::Answered,
+    plan,
     record::{
         Agent, Choice, FileChange, From, Helper, Lead, Level, Queued, RoleCopy, Status, StepStatus,
     },
@@ -37,6 +38,8 @@ pub enum Why {
     /// It waited too long for an answer. The answer starts a new run.
     Parked,
     Time,
+    /// It began to use an API key although the person chose their plan.
+    Key,
 }
 
 /// The run that is going on.
@@ -55,6 +58,8 @@ pub struct Live {
     /// The pinned note as the agent knows it, and how many tools it used since it heard it.
     pub note: String,
     pub since_note: u32,
+    /// It uses the person's plan.
+    pub plan: bool,
 }
 
 /// A tool that runs now.
@@ -112,6 +117,9 @@ pub struct Office {
     tries: Mutex<BTreeMap<String, String>>,
     /// Claude's program is being updated.
     pub updating: AtomicBool,
+    /// A run with the plan has ended, so its limits are asked for again.
+    pub used_plan: AtomicBool,
+    pub asking_plan: Mutex<()>,
     /// Held while the list of models changes.
     pub learning: Mutex<()>,
     /// What was answered to requests that may come twice.
@@ -185,6 +193,8 @@ impl Office {
             own_program,
             tries: Mutex::default(),
             updating: AtomicBool::default(),
+            used_plan: AtomicBool::default(),
+            asking_plan: Mutex::default(),
             learning: Mutex::default(),
             till: Mutex::default(),
             courier: Courier::open(&files),
@@ -320,7 +330,10 @@ impl Office {
             "buttons_problem": buttons.as_ref().err(),
             "ways": MOST_TRIES,
             "tries": *self.tries.lock().unwrap(),
-            "key": self.files.key().is_some(),
+            // Whether Claude's models can be used. The page of an older version knows it by
+            // this name, from when a key was the only account
+            "key": plan::missing(&self.files).is_none(),
+            "account": self.about_account(),
             "claude": self.program.is_some(),
             "install": claude::INSTALL,
             "helpers": self.courier.servers(),
@@ -345,9 +358,8 @@ impl Office {
             }
         } else if !Known::read(&self.files).has(&with.model) {
             return Err(no("That model is not known here.").field("model"));
-        } else if self.files.key().is_none() {
-            return Err(no("Claude's models need an Anthropic API key.")
-                .hint("Add one under More, or choose a local model."));
+        } else if let Some(problem) = plan::missing(&self.files) {
+            return Err(sentence(problem).hint("Set it up under More, or choose a local model."));
         }
         if !EFFORTS.contains(&with.effort.as_str()) {
             return Err(no("That effort is not known here.").field("effort"));

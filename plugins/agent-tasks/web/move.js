@@ -11,7 +11,7 @@ import { optionsOf } from "./pick.js";
 import { pageId, route } from "./servers.js";
 import { chosen, draw, fetchAgent, home, reachable, select, send, sideOf, state, tell } from "./store.js";
 import { button } from "./side.js";
-import { isLocal, modelChoices, sentWith } from "./words.js";
+import { isLocal, modelChoices, paidWith, sentWith } from "./words.js";
 
 /** journey.js asks again by itself, under the same name. */
 const ask = (request, server) => dashboard.ask(request, server);
@@ -108,13 +108,13 @@ function folderOf(to, move, says = "The project folder that the helper works in.
   ];
 }
 
-function model(agent, to, move, paid = `New costs are paid with the key on ${to.name}.`) {
+function model(agent, to, move, paid = `New costs are paid with ${paidWith(to)}.`) {
   if (!move.fit?.model_problem && !move.model) {
     const from = sideOf(agent);
     return [`${sentWith(agent.with, from.models, from.locals, from.older)}.${isLocal(agent.with.model) ? "" : ` ${paid}`}`];
   }
   const groups = modelChoices(to);
-  if (!groups.some(({ list }) => list.some(([, , off]) => !off))) return [`There is no model for agents on ${to.name} yet. Add an API key or a local model there.`];
+  if (!groups.some(({ list }) => list.some(([, , off]) => !off))) return [`There is no model for agents on ${to.name} yet. Add a Claude account or a local model there.`];
   return [`It can't use the same model on ${to.name}, so choose one. ${paid}`, h("select", { id: "move-model", "aria-label": `Model on ${to.name}` }, optionsOf([["", "Choose a model"], ...groups]))];
 }
 

@@ -217,6 +217,23 @@ button.step:hover, .step[aria-expanded="true"] { background: var(--tint); }
 .go:disabled { background: var(--press); cursor: not-allowed; }
 .go:disabled::before { background: var(--muted); }
 
+/* The limits of a Claude plan: rings by the message box, and bars in the window */
+.plan-rings:empty { display: none; }
+.plan-rings button { display: flex; flex-wrap: wrap; gap: 2px 12px; min-height: 34px; align-items: center; }
+.plan-rings span { display: flex; align-items: center; gap: 6px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.plan-rings svg { width: 18px; height: 18px; fill: none; stroke: var(--edge); stroke-width: 3; transform: rotate(-90deg); }
+.plan-rings .used { stroke: var(--text); }
+.plan-rings .near .used { stroke: var(--warning); }
+.plan-rings .full .used { stroke: var(--critical); }
+.plan-limit { display: grid; grid-template-columns: 1fr auto; gap: 3px 12px; }
+.plan-limit > :nth-child(2) { font-variant-numeric: tabular-nums; }
+.plan-limit progress, .plan-limit small { grid-column: 1 / -1; width: 100%; }
+progress.near::-webkit-progress-value { background: var(--warning); }
+progress.near::-moz-progress-bar { background: var(--warning); }
+.steps { display: grid; gap: 8px; margin: 0; padding-left: 22px; list-style: decimal; }
+.steps .code { margin-top: 6px; }
+dialog > .work { margin-top: 14px; }
+
 /* The person's own buttons */
 .quick { flex-wrap: wrap; padding-bottom: 8px; }
 .quick:empty { display: none; }

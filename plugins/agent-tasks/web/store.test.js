@@ -155,6 +155,13 @@ test("news of an agent goes to the server it came from", () => {
   assert.deepEqual(state.agents.map((one) => one.id), ["a1", "a2", "nas/b1"]);
 });
 
+test("what is known about the account goes to the server it came from", () => {
+  const account = { uses: "plan", key: false, plan: { signed_in: true, limits: [] } };
+  store.take({ type: "account", server: "nas", data: account });
+  assert.deepEqual(state.sides.get("nas").account, account);
+  assert.ok(!store.home.account);
+});
+
 test("a server whose news was missed is asked until it answers", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const { answer } = globalThis;
