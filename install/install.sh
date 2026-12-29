@@ -23,6 +23,7 @@ LISTEN=""
 BINARY="$HERE/mainlib"
 REMOVE=no
 PURGE=no
+GIVEN=("$@")
 while [ $# -gt 0 ]; do
   case "$1" in
     --user) USER_NAME="${2:?--user needs a name}"; shift ;;
@@ -36,6 +37,15 @@ while [ $# -gt 0 ]; do
 done
 
 [ "$(id -u)" = 0 ] || stop "run it with sudo"
+
+# A terminal of the dashboard ends when the dashboard restarts. That would end this script before it
+# can put the previous version back, so from there it goes on in a unit of its own.
+if grep -q 'mainlib-act@' /proc/self/cgroup; then
+  echo "This goes on by itself, because this terminal ends when the dashboard restarts. To see how it went:"
+  say "sudo journalctl -u mainlib-install"
+  exec systemd-run --quiet --collect --unit=mainlib-install --same-dir --setenv=SUDO_USER="$USER_NAME" \
+    bash "$HERE/install.sh" "${GIVEN[@]}"
+fi
 
 if [ "$REMOVE" = yes ]; then
   # Plugins first, while the program that knows them is still here

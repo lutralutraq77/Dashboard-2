@@ -249,6 +249,15 @@ printf '#!/bin/sh\n[ "$1" = web ] && exit 1\nexec /usr/local/bin/mainlib.previou
 bash install.sh --binary /tmp/bad >/dev/null 2>&1; ok $? 1 "a new version that does not work is reported"
 sleep 2; ok "$(sign_in pat right-pat)" 200 "and the previous one is back"
 has "$(get dashboards)" '"name":"Overview"' "and the dashboards are still there"
+shell_of >/dev/null
+# The same from a terminal of the dashboard: its shells run in this control group
+sed "s|/usr/local/bin/mainlib.previous|$PWD/mainlib|" /tmp/bad >/tmp/bad-too; chmod +x /tmp/bad-too
+TERMINAL="/sys/fs/cgroup$(systemctl show -p ControlGroup --value "mainlib-act@$PAT.service")/cgroup.procs"
+FROM_TERMINAL="$(bash -c 'echo $$ >"$1" && exec bash install.sh --binary /tmp/bad-too' - "$TERMINAL" 2>&1)"
+has "$FROM_TERMINAL" "journalctl -u mainlib-install" "from the dashboard's own terminal it goes on by itself"
+for _ in $(seq 90); do systemctl is-active --quiet mainlib-install || break; sleep 1; done
+has "$(journalctl -u mainlib-install -o cat --no-pager)" "the previous one is back" "says there how it went"
+sleep 2; ok "$(sign_in pat right-pat)" 200 "and the previous one is back there too"
 bash install.sh --remove >/dev/null; ok "$(systemctl is-active mainlib)" inactive "removes"
 ok "$(ls /etc/mainlib/config.yaml)" /etc/mainlib/config.yaml "and keeps the settings"
 bash install.sh --remove --purge >/dev/null; ok "$(ls -d /etc/mainlib /var/lib/mainlib* 2>/dev/null)" "" "or takes everything"

@@ -94,6 +94,9 @@ mistake the last working settings stay in use, and the page says what is wrong. 
    sudo mainlib plugin add plugins/workflow
    ```
 
+You can also do this in a terminal of the dashboard. That terminal ends when the dashboard restarts, but the
+installer goes on. `sudo journalctl -u mainlib-install` says how it went.
+
 Your settings, dashboards and history stay. If the new version does not answer within a minute, the installer puts
 the previous one back.
 
