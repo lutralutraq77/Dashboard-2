@@ -285,3 +285,16 @@ fn a_full_or_broken_disk_is_told_in_words() {
         "{said:?}"
     );
 }
+
+#[test]
+fn an_upload_never_names_another_folder() {
+    let place = Place::new();
+    place.upload("a.txt", b"ab");
+    let kept = place.office.files.state.join("kept");
+    fs::create_dir(&kept).unwrap();
+    for item in ["..", "../kept", kept.to_str().unwrap()] {
+        place.refused(json!({ "do": "detach", "item": item }));
+        assert!(kept.is_dir(), "{item}");
+    }
+    assert_eq!(place.uploads(), 1);
+}
