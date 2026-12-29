@@ -13,6 +13,8 @@ services:
       context: .
       dockerfile: install/container/Dockerfile
     image: mainlib-dashboard
+    # The page knows itself by this name, so that nobody stops it from there
+    container_name: mainlib-dashboard
     restart: unless-stopped
     environment:
       # Who may sign in at first, with their password on this server
@@ -53,7 +55,7 @@ services:
       # Logs of services that are only kept until the next start
       - /run/log:/run/log:ro
       # Everyone's own dashboards, in ~/.config/mainlib. Without it they are kept in "people"
-      - /home:/home
+      - /home:/home:rslave
       - settings:/etc/mainlib
       - history:/var/lib/mainlib
       - helper:/var/lib/mainlib-helper

@@ -37,9 +37,12 @@ use nix::{
 
 use crate::{
     defaults,
+    runs::processes,
     sources::{Reading, Source},
 };
 
+/// What `compose.yaml` calls the container.
+pub const NAME: &str = "mainlib-dashboard";
 /// The image has this file, and nothing else does.
 const MARK: &str = "/usr/local/lib/mainlib/container";
 /// Where the server outside is mounted.
@@ -78,19 +81,22 @@ pub fn path_inside(path: &str, outside: &Path) -> PathBuf {
 /// A source for something the server may have and the container cannot look at.
 pub struct Unseen {
     name: &'static str,
+    metrics: &'static [&'static str],
     /// Files that say that the server has it.
     signs: Vec<PathBuf>,
 }
 
-/// Everything of `runs::all` that cannot be seen from the container.
-pub fn unseen(outside: &Path) -> Vec<Unseen> {
-    let one = |name, signs: &[&str]| Unseen {
+/// Everything that cannot be seen from the container.
+fn unseen(outside: &Path) -> Vec<Unseen> {
+    let one = |name, metrics, signs: &[&str]| Unseen {
         name,
+        metrics,
         signs: signs.iter().map(|sign| outside.join(sign)).collect(),
     };
     vec![
         one(
             "updates",
+            &[],
             &[
                 "var/lib/dpkg/status",
                 "var/lib/rpm",
@@ -98,9 +104,22 @@ pub fn unseen(outside: &Path) -> Vec<Unseen> {
                 "var/lib/pacman/local",
             ],
         ),
-        one("shares", &["etc/samba/smb.conf", "etc/exports"]),
-        one("vms", &["etc/libvirt"]),
+        one("shares", &[], &["etc/samba/smb.conf", "etc/exports"]),
+        one("vms", &[], &["etc/libvirt"]),
+        one(
+            "ups",
+            &["upsb", "upsl"],
+            &["etc/nut/upsmon.conf", "etc/ups/upsmon.conf", "etc/apcupsd"],
+        ),
     ]
+}
+
+/// Puts them in the place of the sources that would look at the container.
+pub fn replace_unseen(sources: &mut Vec<Box<dyn Source>>, outside: &Path) {
+    for one in unseen(outside) {
+        sources.retain(|source| source.name() != one.name);
+        sources.push(Box::new(one));
+    }
 }
 
 impl Source for Unseen {
@@ -109,7 +128,7 @@ impl Source for Unseen {
     }
 
     fn metrics(&self) -> &'static [&'static str] {
-        &[]
+        self.metrics
     }
 
     fn every(&self) -> Duration {
@@ -154,9 +173,9 @@ fn people(
 ) -> String {
     let fit = |line: &str| {
         let mut parts: Vec<_> = line.split(':').map(str::to_string).collect();
-        if let [name, _, _, _, _, home, shell] = &mut parts[..] {
+        if let [name, _, uid, _, _, home, shell] = &mut parts[..] {
             if !has_home(home) {
-                *home = format!("{HOMES}/{name}");
+                *home = format!("{HOMES}/{name}-{uid}");
             }
             if !shell.is_empty() && !has_shell(shell) && !shell.ends_with("/nologin") {
                 *shell = "/bin/bash".into();
@@ -188,7 +207,9 @@ pub fn copy_accounts(outside: &Path, etc: &Path) -> Result<(), String> {
     ];
     for (file, own, mode) in own {
         let from = outside.join("etc").join(file);
-        let text = fs::read_to_string(&from).map_err(|e| format!("{}: {e}", from.display()))?;
+        // An old name can have letters that are not UTF-8, and nobody needs those to sign in.
+        let text = fs::read(&from).map_err(|e| format!("{}: {e}", from.display()))?;
+        let text = String::from_utf8_lossy(&text);
         let text = match file {
             "passwd" => people(&text, &own, is_mounted, |shell| Path::new(shell).exists()),
             _ => with_service(&text, &own),
@@ -293,15 +314,50 @@ fn ended(child: &mut Child) -> bool {
     !matches!(child.try_wait(), Ok(None))
 }
 
-/// Asks a program to end, and makes it after a while.
+/// Every program that `from` started, and what those started, with the moment they began.
+fn started_by(from: u32) -> Vec<(u32, u64)> {
+    let numbers = fs::read_dir("/proc").into_iter().flatten().flatten();
+    let numbers = numbers.filter_map(|one| one.file_name().to_str()?.parse::<u32>().ok());
+    let all: Vec<_> = numbers
+        .filter_map(|number| Some((number, processes::stat(&folder_of(number))?)))
+        .collect();
+    let mut found = vec![(from, 0)];
+    let mut at = 0;
+    while let Some(&(parent, _)) = found.get(at) {
+        let children = all.iter().filter(|(_, stat)| stat.parent == parent);
+        found.extend(children.map(|(number, stat)| (*number, stat.started)));
+        at += 1;
+    }
+    found.split_off(1)
+}
+
+fn folder_of(number: u32) -> PathBuf {
+    Path::new("/proc").join(number.to_string())
+}
+
+/// Asks a program and all that it started to end, and makes them after a while.
 fn end(child: &mut Child, patience: Duration) {
     let asked = Instant::now();
-    let _ = kill(Pid::from_raw(child.id() as i32), Signal::SIGTERM);
-    while !ended(child) && asked.elapsed() < patience {
+    let others = started_by(child.id());
+    let runs = |(number, started): &(u32, u64)| {
+        processes::stat(&folder_of(*number))
+            .is_some_and(|now| now.started == *started && !now.is_over())
+    };
+    let tell = |signal| {
+        for one in others.iter().filter(|one| runs(one)) {
+            let _ = kill(Pid::from_raw(one.0 as i32), signal);
+        }
+    };
+    if !ended(child) {
+        let _ = kill(Pid::from_raw(child.id() as i32), Signal::SIGTERM);
+    }
+    tell(Signal::SIGTERM);
+    while (!ended(child) || others.iter().any(runs)) && asked.elapsed() < patience {
         thread::sleep(LOOK_EVERY);
     }
     let _ = child.kill();
     let _ = child.wait();
+    tell(Signal::SIGKILL);
 }
 
 const LOOK_EVERY: Duration = Duration::from_millis(50);
@@ -329,10 +385,18 @@ fn one_for_each(
     most: usize,
     limit: Option<Duration>,
     start: &Start,
-) -> io::Result<()> {
+) {
     let running = Arc::new(AtomicUsize::new(0));
     for stream in listener.incoming() {
-        let stream = stream?;
+        let stream = match stream {
+            Ok(stream) => stream,
+            Err(error) => {
+                // Such as too many open files, which passes.
+                eprintln!("mainlib: {part:?} could not be reached: {error}");
+                thread::sleep(Duration::from_millis(500));
+                continue;
+            }
+        };
         if running.load(Ordering::SeqCst) >= most {
             continue;
         }
@@ -364,7 +428,6 @@ fn one_for_each(
             running.fetch_sub(1, Ordering::SeqCst);
         });
     }
-    Ok(())
 }
 
 /// Starts a part when someone connects, and again after it ended, until `stop`.
@@ -598,16 +661,22 @@ fn stop_on_signal(stop: Arc<AtomicBool>) -> Result<(), String> {
     Ok(())
 }
 
-/// Makes the home of someone whose own is not mounted.
+/// Makes the home of someone whose own is not mounted. Its name has their number, so nobody gets
+/// the folder of someone who had the same name before.
 fn make_home(uid: u32) -> io::Result<()> {
     let person = User::from_uid(Uid::from_raw(uid))?;
-    let Some(person) = person.filter(|person| person.dir.starts_with(HOMES)) else {
-        return Ok(());
-    };
-    if !person.dir.is_dir() {
-        fs::create_dir_all(&person.dir)?;
-        fs::set_permissions(&person.dir, fs::Permissions::from_mode(0o700))?;
-        chown(&person.dir, Some(uid), Some(person.gid.as_raw()))?;
+    match person.filter(|person| person.dir.starts_with(HOMES)) {
+        Some(person) => own_folder(&person.dir, uid, person.gid.as_raw()),
+        None => Ok(()),
+    }
+}
+
+/// Also finishes one that was only half made.
+fn own_folder(folder: &Path, uid: u32, gid: u32) -> io::Result<()> {
+    fs::create_dir_all(folder)?;
+    if fs::metadata(folder)?.uid() != uid || uid == 0 {
+        fs::set_permissions(folder, fs::Permissions::from_mode(0o700))?;
+        chown(folder, Some(uid), Some(gid))?;
     }
     Ok(())
 }
@@ -664,14 +733,22 @@ mod tests {
         let server = temp_dir();
         fs::create_dir_all(server.join("var/lib/dpkg")).unwrap();
         fs::write(server.join("var/lib/dpkg/status"), "").unwrap();
-        let mut all = unseen(&server);
-        let names: Vec<_> = all.iter().map(|one| one.name()).collect();
-        assert_eq!(names, ["updates", "shares", "vms"]);
-        assert_eq!(all[0].read(), Err(UNSEEN.into()));
-        assert_eq!(all[1].read(), Ok(Reading::Absent));
-        assert_eq!(all[2].read(), Ok(Reading::Absent));
-        assert!(all[0].metrics().is_empty());
-        assert_eq!(all[0].every(), defaults::UPDATES_EVERY);
+        let mut all = crate::sources::all(Path::new("/"));
+        all.extend(crate::runs::all(&server, &server, &server, || false));
+        let count = all.len();
+        replace_unseen(&mut all, &server);
+        assert_eq!(all.len(), count, "each takes the place of one");
+        let mut last = all.split_off(count - 4);
+        let names: Vec<_> = last.iter().map(|one| one.name()).collect();
+        assert_eq!(names, ["updates", "shares", "vms", "ups"]);
+        assert!(!all.iter().any(|one| names.contains(&one.name())));
+        assert_eq!(last[0].read(), Err(UNSEEN.into()));
+        for one in &mut last[1..] {
+            assert_eq!(one.read(), Ok(Reading::Absent));
+        }
+        assert!(last[0].metrics().is_empty());
+        assert_eq!(last[3].metrics(), ["upsb", "upsl"]);
+        assert_eq!(last[0].every(), defaults::UPDATES_EVERY);
     }
 
     #[test]
@@ -686,11 +763,11 @@ mod tests {
             |home| home == "/home/alex",
             |shell| shell == "/bin/sh",
         );
-        let expected = "root:x:0:0:root:/var/lib/mainlib-people/root:/bin/bash\n\
+        let expected = "root:x:0:0:root:/var/lib/mainlib-people/root-0:/bin/bash\n\
             alex:x:1000:1000:A:/home/alex:/bin/bash\n\
-            kim:x:1001:1001::/var/lib/mainlib-people/kim:/bin/sh\n\
-            www:x:33:33::/var/lib/mainlib-people/www:/usr/bin/nologin\n\
-            mainlib:x:60900:60900::/var/lib/mainlib-people/mainlib:/usr/sbin/nologin\n";
+            kim:x:1001:1001::/var/lib/mainlib-people/kim-1001:/bin/sh\n\
+            www:x:33:33::/var/lib/mainlib-people/www-33:/usr/bin/nologin\n\
+            mainlib:x:60900:60900::/var/lib/mainlib-people/mainlib-60900:/usr/sbin/nologin\n";
         assert_eq!(found, expected);
         // The server's own user of that name counts, if the dashboard was installed there before
         let groups = "mainlib:x:990:\ndocker:x:999:alex\n";
@@ -719,12 +796,20 @@ mod tests {
         };
         has(
             "passwd",
-            "alex:x:1000:1000::/proc:/bin/sh\nmainlib:x:60900:60900::/var/lib/mainlib-people/mainlib:/usr/sbin/nologin\n",
+            "alex:x:1000:1000::/proc:/bin/sh\nmainlib:x:60900:60900::/var/lib/mainlib-people/mainlib-60900:/usr/sbin/nologin\n",
         );
         has("group", "alex:x:1000:\nmainlib:x:60900:\n");
         has("shadow", "alex:first:::::::\nmainlib:!:::::::\n");
         let mode = |file: &str| fs::metadata(etc.join(file)).unwrap().mode() & 0o777;
         assert_eq!((mode("passwd"), mode("shadow")), (0o644, 0o600));
+        fs::write(
+            server.join("etc/passwd"),
+            b"alex:x:1000:1000:M\xfcller:/proc:/bin/sh\n",
+        )
+        .unwrap();
+        copy_accounts(&server, &etc).unwrap();
+        let odd = fs::read_to_string(etc.join("passwd")).unwrap();
+        assert!(odd.starts_with("alex:x:1000:1000:M\u{fffd}ller:/proc:/bin/sh\n"));
         // The same again leaves the files alone, and a new password arrives
         let number = |file: &str| fs::metadata(etc.join(file)).unwrap().ino();
         let before = (number("passwd"), number("shadow"));
@@ -931,5 +1016,52 @@ mod tests {
         end(&mut child, Duration::from_millis(300));
         assert!(began.elapsed() >= Duration::from_millis(300));
         assert!(ended(&mut child));
+    }
+
+    #[test]
+    fn what_a_program_started_ends_with_it() {
+        let file = temp_dir().join("numbers");
+        let script = format!(
+            "(trap '' TERM; sh -c 'echo $PPID $$ >{0}.new; mv {0}.new {0}; sleep 31'; sleep 32) & wait",
+            file.display()
+        );
+        let mut child = Command::new("sh").args(["-c", &script]).spawn().unwrap();
+        wait_for(|| file.exists());
+        let numbers = fs::read_to_string(&file).unwrap();
+        let numbers: Vec<u32> = numbers
+            .split_whitespace()
+            .map(|n| n.parse().unwrap())
+            .collect();
+        let runs =
+            |number: &u32| processes::stat(&folder_of(*number)).is_some_and(|stat| !stat.is_over());
+        assert!(numbers.len() == 2 && numbers.iter().all(runs));
+        let own = started_by(child.id());
+        assert!(
+            numbers
+                .iter()
+                .all(|number| own.iter().any(|one| one.0 == *number))
+        );
+        assert!(own.iter().all(|one| one.0 != child.id()));
+        end(&mut child, Duration::from_millis(300));
+        wait_for(|| !numbers.iter().any(runs));
+    }
+
+    #[test]
+    fn a_home_is_closed_to_others() {
+        let folder = temp_dir().join("people/kim-1001");
+        let (uid, gid) = (
+            nix::unistd::geteuid().as_raw(),
+            nix::unistd::getegid().as_raw(),
+        );
+        own_folder(&folder, uid, gid).unwrap();
+        assert!(folder.is_dir());
+        if uid == 0 {
+            assert_eq!(fs::metadata(&folder).unwrap().mode() & 0o777, 0o700);
+            // One that was left half made gets its owner
+            own_folder(&folder, 1001, 1002).unwrap();
+            let about = fs::metadata(&folder).unwrap();
+            assert_eq!((about.uid(), about.gid()), (1001, 1002));
+        }
+        assert!(make_home(uid).is_ok(), "whose home is here keeps it");
     }
 }

@@ -64,10 +64,12 @@ Both lines in `.env` only count at the first start. After that, use the [command
 | Pools and drives | Linux RAID, Btrfs and the list of drives are shown. No ZFS, no SMART health, and no scrubs or tests |
 | Graphics cards | Only what Linux itself tells, so not NVIDIA |
 | Terminal and script tiles | No. They would run in the container and not on the server, so the page says that |
-| OS updates, virtual machines, shared folders | No. The page says that it cannot see them, if the server has them |
+| OS updates, virtual machines, shared folders, a UPS | No. The page says that it cannot see them, if the server has them |
 | Plugins: Agents, Workflow, Blender | No |
 
-It takes the names and passwords from the server's own files. People from a directory such as LDAP cannot sign in.
+It takes the names and passwords from the server's own files. Other login rules of the server do not count here:
+people from a directory such as LDAP cannot sign in, and one-time codes are not asked for. If your server asks for more
+than a password, use the normal way.
 
 ## What it may do on your server
 

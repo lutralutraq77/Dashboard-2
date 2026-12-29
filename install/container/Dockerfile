@@ -19,7 +19,7 @@ RUN apt-get update -qq \
   && touch /usr/local/lib/mainlib/container \
   && ln -s /host/etc/sudoers /host/etc/sudoers.d /host/etc/machine-id /host/etc/os-release /etc/ \
   && ln -s /host/var/log/journal /var/log/journal
-COPY --from=docker:29-cli /usr/local/bin/docker /usr/local/bin/docker
+COPY --from=docker:29-cli /usr/local/bin/docker /usr/bin/docker
 COPY install/container/pam /etc/pam.d/mainlib
 COPY install/config.example.yaml install/services.example.yaml install/container/start.sh install/container/healthy.sh /usr/local/lib/mainlib/
 COPY --from=build /mainlib /usr/local/bin/mainlib

@@ -50,6 +50,8 @@ ok "$(sign_in kim new-kim)" 200 "and the new one works within seconds"
 
 echo "- What it shows is the server, not the container"
 sign_in pat right-pat >/dev/null
+touch /etc/nologin; ok "$(sign_in pat right-pat)" 401 "nobody signs in while /etc/nologin is there"; rm /etc/nologin
+sign_in pat right-pat >/dev/null
 told '"about":"Only a try"' "services are listed"
 told '"name":"try-box"' "containers are listed"
 SEEN="$(get capabilities)"
@@ -71,6 +73,7 @@ started() { docker inspect -f '{{.State.StartedAt}}' try-box; }
 BEFORE="$(started)"
 has "$(act third-one container.restart try-box)" '"ok":true' "a container restarts"
 ok "$([ "$(started)" != "$BEFORE" ] && echo yes)" yes "which really happened too"
+has "$(act ninth-one container.stop mainlib-dashboard)" 'This is the dashboard itself' "it does not stop itself"
 has "$(stream 'terminal?columns=80&rows=24')" 'runs in a container' "a terminal says why there is none"
 has "$(in_it mainlib plugin add /x 2>&1)" 'plugins do not work' "and so do plugins"
 sign_in kim new-kim >/dev/null; BEFORE="$(pid_of)"
@@ -93,12 +96,16 @@ call -b /tmp/cookie -o /dev/null -d '' "$AT/api/logout-all"; sleep 2
 sign_in pat right-pat >/dev/null; get dashboards >/dev/null; act fifth-one container.start try-box >/dev/null
 ok "$(runs_as session) $(runs_as act)" "pat pat" "what a person does runs as them"
 ok "$(stat -c '%U %a' /home/pat/.config/mainlib/dashboards/overview.yaml)" "pat 600" "their dashboards are in their own home"
-call -b /tmp/cookie -o /dev/null -d '' "$AT/api/logout-all"; sleep 2
-ok "$(runs_as session)$(runs_as act)" "" "and it ends when they sign out"
+stream 'logs?of=service:try-demo' >/dev/null & sleep 1; call -b /tmp/cookie -o /dev/null -d '' "$AT/api/logout-all"; sleep 3
+ok "$(runs_as session)$(runs_as act)$(pgrep -a journalctl)" "" "and it ends when they sign out, with what it started"
 
 echo "- Failures and updates"
 kill -KILL "$PID"; sleep 4
 ok "$(sign_in pat right-pat)" 200 "after a crash the web service starts again"
+PRINT="$(in_it mainlib fingerprint)"
+in_it rm /etc/mainlib/tls/cert.pem; docker compose restart >/dev/null 2>&1; sleep 3
+ok "$(sign_in pat right-pat)" 200 "with half a certificate it makes a new one"
+ok "$([ "$(in_it mainlib fingerprint)" != "$PRINT" ] && echo yes)" yes "that is another one"
 PRINT="$(in_it mainlib fingerprint)"
 docker compose down >/dev/null 2>&1; ok "$(pgrep -fc '^/usr/local/bin/mainlib ')" 0 "nothing keeps running after down"
 sed -E '/- \/run\/(docker.sock|systemd|dbus):/d; /- \/home:/d' compose.yaml >"$FILE"
@@ -110,7 +117,7 @@ told '"containers":{"details":null,"metrics":[],"state":"absent"}' "without Dock
 told '"services":{"details":null,"metrics":[],"state":"absent"}' "without systemd's lines there are no services"
 has "$(get capabilities)" '"memory":{"details":{"total":' "and the readings are still there"
 has "$(get dashboards)" '"name":"Overview"' "dashboards work without /home"
-ok "$(in_it stat -c '%U %a' /var/lib/mainlib-people/kim)" "kim 700" "in a folder that only the person can read"
+ok "$(in_it stat -c '%U %a' "/var/lib/mainlib-people/kim-$(id -u kim)")" "kim 700" "in a folder that only the person can read"
 
 [ "$FAILED" = 0 ] || docker compose logs --tail 60
 exit "$FAILED"

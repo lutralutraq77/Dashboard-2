@@ -1,3 +1,5 @@
 # Password check for the dashboard, against the accounts of the server.
+auth     required  pam_nologin.so file=/host/etc/nologin
 auth     include   common-auth
+account  required  pam_nologin.so file=/host/etc/nologin
 account  include   common-account

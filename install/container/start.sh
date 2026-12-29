@@ -31,7 +31,9 @@ fi
 if [ ! -e "$SETTINGS/services.yaml" ]; then
   install -m 0644 "$FILES/services.example.yaml" "$SETTINGS/services.yaml"
 fi
-if [ ! -e "$SETTINGS/tls/cert.pem" ]; then
+if ! { [ -s "$SETTINGS/tls/cert.pem" ] && [ -s "$SETTINGS/tls/key.pem" ]; }; then
+  # A start that was cut off can leave one without the other
+  rm -f "$SETTINGS/tls/cert.pem" "$SETTINGS/tls/key.pem"
   install -d -m 0750 "$SETTINGS/tls"
   NAME="$(uname -n)"
   mapfile -t LISTENS < <(mainlib addresses | sed 's/:[0-9]*$//; s/^\[//; s/\]$//' | grep -vxE '0\.0\.0\.0|::|127\.0\.0\.1|::1' || true)

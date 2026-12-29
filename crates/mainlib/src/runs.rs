@@ -17,7 +17,7 @@ use std::{
 use serde_json::Value;
 
 use crate::{
-    container, defaults,
+    defaults,
     sources::Source,
     watch::{Look, Watched, gpu},
 };
@@ -38,10 +38,8 @@ pub struct Seen {
 
 /// All of them. `watcher` is the socket of the watcher, and `file` is `services.yaml`.
 /// `check_images` says whether to look for newer images.
-/// `outside` is where the server is mounted, if this runs in a container.
 pub fn all(
     root: &Path,
-    outside: Option<&Path>,
     watcher: &Path,
     file: &Path,
     check_images: impl Fn() -> bool + Send + 'static,
@@ -66,7 +64,7 @@ pub fn all(
         Watched::new(name, look, every, watcher.into(), tell)
     };
     let gpus = watched("gpus", Look::Gpus, defaults::GPU_EVERY);
-    let mut all: Vec<Box<dyn Source>> = vec![
+    vec![
         Box::new(services::Services::new(root, seen.clone())),
         Box::new(watched(
             "containers",
@@ -82,12 +80,7 @@ pub fn all(
         Box::new(watched("vms", Look::Vms, defaults::VMS_EVERY)),
         Box::new(gpus.with(&["gpu", "gput"], gpu::values)),
         Box::new(images::Images::new(seen, Box::new(check_images))),
-    ];
-    for unseen in outside.map(container::unseen).unwrap_or_default() {
-        all.retain(|source| source.name() != unseen.name());
-        all.push(Box::new(unseen));
-    }
-    all
+    ]
 }
 
 #[cfg(test)]
@@ -100,7 +93,6 @@ mod tests {
         let dir = crate::testing::temp_dir();
         let mut all = all(
             &dir,
-            None,
             &dir.join("watch.sock"),
             &dir.join("services.yaml"),
             || false,
@@ -131,14 +123,6 @@ mod tests {
             assert!(source.every() >= defaults::LAUNCHER_EVERY);
             assert!(source.retry() >= defaults::READ_EVERY);
         }
-        // In a container, three of them only say why they show nothing.
-        let watch = dir.join("watch.sock");
-        let inside = super::all(&dir, Some(&dir), &watch, &dir.join("services.yaml"), || {
-            false
-        });
-        let inside: Vec<_> = inside.iter().map(|source| source.name()).collect();
-        assert_eq!(inside.len(), names.len());
-        assert_eq!(inside[8..], ["updates", "shares", "vms"]);
         // The launcher hears that the containers cannot be seen, and nothing about pools.
         assert_eq!(all[4].read(), Ok(Reading::Starting));
         assert!(all[2].read().is_err());

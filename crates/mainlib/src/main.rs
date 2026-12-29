@@ -325,8 +325,10 @@ fn run_web(options: Options) -> Result<(), String> {
     let settings = config.clone();
     let check_images = move || settings.current().check_images;
     let (watcher, services) = (&options.watcher, &options.services);
-    let outside = container::inside().then(container::outside);
-    sources.extend(runs::all(root, outside, watcher, services, check_images));
+    sources.extend(runs::all(root, watcher, services, check_images));
+    if container::inside() {
+        container::replace_unseen(&mut sources, container::outside());
+    }
     runtime
         .block_on(async {
             let listen = config.current().listen.clone();
