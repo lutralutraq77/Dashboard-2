@@ -337,7 +337,7 @@ pub fn read(text: &str) -> Done<Value> {
                 .hint(words));
         }
         let value = match field {
-            "limit" | "minutes" | "question" => serde_json::from_str(value)
+            "limit" | "minutes" | "question" | "at" => serde_json::from_str(value)
                 .map_err(|_| no(format!("{field} is a number.")).field(field))?,
             "own_copy" | "all" | "on" | "thinking" | "think" | "auto" | "branch_too" => match value
             {
@@ -409,6 +409,10 @@ mod tests {
         is(
             "trust folder=C:\\a on=yes",
             json!({ "do": "trust", "folder": "C:\\a", "on": true }),
+        );
+        is(
+            "attach item=f1 at=400000 data=00",
+            json!({ "do": "attach", "item": "f1", "at": 400000, "data": "00" }),
         );
         is("chats find=\"\"", json!({ "get": "chats", "find": "" }));
     }

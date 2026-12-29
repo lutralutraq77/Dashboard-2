@@ -1342,3 +1342,21 @@ fn the_courier_works_by_itself() {
     let again = new.iter().filter(|e| e.kind == "again").count();
     assert_eq!(again, 1);
 }
+
+#[test]
+fn a_helper_only_reads_for_as_long_as_its_lead_does() {
+    let two = Two::new();
+    let id = two.lead();
+    let rights = |to: &str| {
+        two.main
+            .ok(json!({ "do": "rights", "id": id, "rights": to }))
+    };
+    rights("read");
+    let there = two.hire(&id, "Look at this");
+    assert_eq!(two.nas.is(&there, "done")["rights"], "read");
+    two.visit();
+    rights("edit");
+    assert_eq!(two.hire(&id, "Write it"), there);
+    let done = |a: &Value| a["status"] == "done" && a["tokens"]["input"] == 200;
+    assert_eq!(two.nas.until(&there, "done again", done)["rights"], "edit");
+}

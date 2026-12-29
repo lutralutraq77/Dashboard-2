@@ -70,9 +70,33 @@ fn a_file_goes_with_its_message_and_can_be_read_without_asking() {
     fs::write(place.bin.join("prompts"), "").unwrap();
     place.ok(json!({ "do": "again", "id": id }));
     place.works(&id);
-    assert_eq!(place.last_prompt_file(), path);
+    let copy = place.last_prompt_file();
+    assert_ne!(copy, path);
+    assert_eq!(fs::read(&copy).unwrap(), fs::read(&path).unwrap());
+    // Taking a repeat back leaves the first message with its file
+    place.ok(json!({ "do": "again", "id": id }));
+    let item = place.agent(&id)["queue"][0]["id"].clone();
+    let count = |place: &Place| place.agent(&id)["files"].as_array().unwrap().len();
+    assert_eq!(count(&place), 3);
+    place.ok(json!({ "do": "unqueue", "id": id, "item": item }));
+    assert_eq!(count(&place), 2);
+    assert!(path.exists() && copy.exists());
     place.go();
     place.is(&id, "done");
+
+    // An agent that starts again without its memory still finds it
+    let conversations = place.office.files.home.join(".claude/projects/-x");
+    fs::remove_dir_all(conversations).unwrap();
+    place.ok(json!({ "do": "send", "id": id, "text": "Hello" }));
+    // Its summary has the word that makes the stand-in wait
+    place.works(&id);
+    place.go();
+    place.is(&id, "done");
+    let told = place.file("prompts");
+    assert!(
+        told.contains(&format!("(Attached file: {})", copy.display())),
+        "{told}"
+    );
     place.ok(json!({ "do": "remove", "id": id }));
     assert!(!path.exists());
 }
@@ -232,4 +256,20 @@ fn files_come_from_another_server_too() {
         .answer_request(&linked(false), request)
         .unwrap();
     assert_eq!(answer["size"], 2);
+}
+
+#[test]
+fn an_agent_that_moved_is_told_which_files_it_lost() {
+    let place = Place::new();
+    let file = place.upload("a.log", b"it broke");
+    let folder = place.project.display().to_string();
+    let new = json!({ "do": "start", "text": "Look", "folder": folder, "files": [file] });
+    let id = place.ok(new)["id"].as_str().unwrap().to_string();
+    place.is(&id, "done");
+    let mut agent = place.office.desk(&id).unwrap().lock().agent.clone();
+    agent.files.clear();
+    let messages = place.office.files.messages(&agent.chat);
+    let named = place.office.with_files_named(&agent, messages);
+    let last = &named[0].parts.last().unwrap().text;
+    assert_eq!(last, "(Attached file a.log, which is not on this server)");
 }

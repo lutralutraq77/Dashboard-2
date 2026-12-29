@@ -17,6 +17,8 @@ export function makeBar({ begin, models }) {
   let pinned = null;
   let question = "";
   let sending = false;
+  /** The agent that disappeared while its message was on its way. */
+  let gone = "";
   /** The files that go with the text. They are sent with it, so until then only the page has them. */
   let files = [];
   let shownFiles = null;
@@ -141,10 +143,12 @@ export function makeBar({ begin, models }) {
       if (!state.chat) loadChat();
     }
     sending = false;
-    if (sent) {
+    if (!sent && gone) kept.set(gone, [box.value, files]);
+    if (sent || gone) {
       box.value = "";
       // An answer has none, so they wait for the next message
-      if (now !== "answer") files = [];
+      if (now !== "answer" || gone) files = [];
+      gone = "";
       pinned = null;
       grow();
     }
@@ -181,6 +185,11 @@ export function makeBar({ begin, models }) {
   function leave(id) {
     // The task for a new agent has nothing to do with it
     if (state.view === "new") return;
+    if (sending) {
+      // Whether it was sent is not known yet, see send()
+      gone = id;
+      return box.blur();
+    }
     if (box.value.trim() || files.length) {
       kept.set(id, [box.value, files]);
       box.value = "";

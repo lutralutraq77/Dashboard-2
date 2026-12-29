@@ -596,13 +596,7 @@ impl Office {
             None,
             true,
             &last.by,
-            |agent, message| {
-                // Its files are here already
-                for file in agent.files.iter_mut().filter(|f| f.to == last.id) {
-                    file.to = message.into();
-                }
-                Ok(())
-            },
+            |agent, message| self.repeat_files(agent, &last.id, message),
         )
     }
 
@@ -727,6 +721,8 @@ impl Office {
     pub fn take_off(&self, id: &str, branch_too: bool) -> Done {
         let desk = self.desk(id)?;
         let mut state = desk.lock();
+        // It could write to the folder that is taken away
+        self.end_command(id);
         if let Some(branch) = &state.agent.branch {
             let (repo, tree) = (Path::new(&branch.repo), Path::new(&branch.tree));
             if tree.exists() && !branch_too {
@@ -742,7 +738,6 @@ impl Office {
         drop(state);
         self.desks.lock().unwrap().remove(id);
         self.files.forget(id).map_err(|e| sentence(e.to_string()))?;
-        let _ = self.stop_command(id);
         self.shells.lock().unwrap().remove(id);
         self.events.push("gone", json!({ "id": id }));
         self.regroup(&agent);
@@ -764,6 +759,7 @@ impl Office {
         if state.agent.status != Status::Done {
             return Err(no("You can merge when the agent has finished."));
         }
+        self.no_command(id)?;
         let title = state.agent.title.clone();
         let Some(branch) = &mut state.agent.branch else {
             return Err(no("This agent has no branch."));
@@ -1044,6 +1040,7 @@ pub fn blank(id: String, with: Choice, t: u64) -> Agent {
         helped: 0.0,
         helper_news: String::new(),
         rights: None,
+        lead_rights: None,
         files: Vec::new(),
     }
 }

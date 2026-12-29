@@ -389,6 +389,9 @@ pub struct Agent {
     /// What a person chose. Without a choice it follows from its folder, see `rights`.
     #[serde(default)]
     pub rights: Option<Rights>,
+    /// On a helper: what its lead allows, if that is less.
+    #[serde(default)]
+    pub lead_rights: Option<Rights>,
     /// The files of its messages.
     #[serde(default)]
     pub files: Vec<Attached>,
@@ -427,7 +430,11 @@ impl Rights {
 
 impl Agent {
     pub fn rights(&self) -> Rights {
-        self.rights.unwrap_or(Rights::usual(self.branch.is_some()))
+        let own = self.rights.unwrap_or(Rights::usual(self.branch.is_some()));
+        match self.lead_rights {
+            Some(lead) if lead < own => lead,
+            _ => own,
+        }
     }
 
     pub fn log(&mut self, t: Time, level: Level, text: &str) {
@@ -927,6 +934,7 @@ pub mod tests {
             helped: 0.0,
             helper_news: String::new(),
             rights: None,
+            lead_rights: None,
             files: Vec::new(),
         }
     }
@@ -952,6 +960,19 @@ pub mod tests {
             same: false,
             by: String::new(),
         }
+    }
+
+    #[test]
+    fn a_helper_may_do_no_more_than_its_lead_allows() {
+        let mut agent = agent();
+        assert_eq!(agent.rights(), Rights::Ask);
+        agent.lead_rights = Some(Rights::Read);
+        assert_eq!(agent.rights(), Rights::Read);
+        agent.lead_rights = Some(Rights::Edit);
+        assert_eq!(agent.rights(), Rights::Ask);
+        agent.rights = Some(Rights::Edit);
+        agent.lead_rights = None;
+        assert_eq!(agent.rights(), Rights::Edit);
     }
 
     #[test]

@@ -31,6 +31,10 @@ use crate::{
 
 /// How often the page hears what came out meanwhile.
 const TELL_EVERY: Duration = Duration::from_millis(300);
+/// How long the last of its output may take to arrive once it has ended.
+const LAST_WORDS: Duration = Duration::from_secs(1);
+/// How long to wait for a command that was stopped because its agent goes.
+const ENDS_IN: Duration = Duration::from_secs(3);
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -57,6 +61,9 @@ pub struct Shell {
     pub took: Time,
     #[serde(skip)]
     pub group: i32,
+    /// Nothing of it runs any more, and all it printed is here.
+    #[serde(skip)]
+    pub over: bool,
 }
 
 /// Why a command is not run, if so. A person can only say yes to what they can see.
@@ -100,12 +107,26 @@ impl Office {
             return Err(no(problem).field("text"));
         }
         let desk = self.desk(id)?;
+        self.stays(id)?;
+        // Always the desk first, as where an agent is merged or removed
+        let mut state = desk.lock();
+        if state.gone {
+            return Err(no("That agent was removed."));
+        }
         let mut shells = self.shells.lock().unwrap_or_else(|e| e.into_inner());
-        if shells.get(id).is_some_and(|s| s.state == State::Running) {
+        if shells.get(id).is_some_and(|s| !s.over) {
             return Err(no("Another command still runs for this agent.").hint("Stop it first."));
         }
-        let mut state = desk.lock();
-        let place = self.workplace(&mut state.agent).map_err(sentence)?;
+        // A merged branch has no folder any more, and making one again would undo the merge here
+        let merged = state
+            .agent
+            .branch
+            .as_ref()
+            .is_some_and(|b| b.merged.is_some());
+        let place = match merged {
+            true => PathBuf::from(&state.agent.folder),
+            false => self.workplace(&mut state.agent).map_err(sentence)?,
+        };
         let mut command = claude::without_account(Command::new("bash"));
         command
             .args(["-c", text])
@@ -130,27 +151,29 @@ impl Office {
             began: now(),
             took: 0,
             group: child.id() as i32,
+            over: false,
         };
         shells.insert(id.into(), shell.clone());
         let words = format!("You ran a command: {}", line(text));
         self.log(&mut state.agent, Level::Info, &words);
         self.changed(&mut state);
         let (office, agent) = (self.clone(), id.to_string());
-        thread::spawn(move || office.follow_command(&agent, child, output));
+        let name = shell.id.clone();
+        thread::spawn(move || office.follow_command(&agent, &name, child, output));
         Ok(json!({ "run": shell }))
     }
 
     /// Changes what is known about the command that runs, and tells the page.
-    fn note_command(&self, agent: &str, change: impl FnOnce(&mut Shell)) {
+    fn note_command(&self, agent: &str, id: &str, change: impl FnOnce(&mut Shell)) {
         let mut shells = self.shells.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(shell) = shells.get_mut(agent) {
+        if let Some(shell) = shells.get_mut(agent).filter(|s| s.id == id) {
             change(shell);
             let news = json!({ "agent": agent, "run": shell });
             self.events.push("run", news);
         }
     }
 
-    fn follow_command(&self, agent: &str, mut child: Child, mut from: io::PipeReader) {
+    fn follow_command(&self, agent: &str, id: &str, mut child: Child, mut from: io::PipeReader) {
         let group = Pid::from_raw(child.id() as i32);
         let began = Instant::now();
         let (send, receive) = mpsc::channel();
@@ -179,7 +202,7 @@ impl Office {
             }
             if news && told.elapsed() > TELL_EVERY {
                 let text = String::from_utf8_lossy(&output).into_owned();
-                self.note_command(agent, |s| (s.output, s.cut) = (text, cut));
+                self.note_command(agent, id, |s| (s.output, s.cut) = (text, cut));
                 (news, told) = (false, Instant::now());
             }
             if let Ok(Some(status)) = child.try_wait() {
@@ -192,13 +215,20 @@ impl Office {
         };
         // What it left in the background ends with it, so that nothing runs unseen
         let _ = killpg(group, Signal::SIGKILL);
-        while let Ok(new) = receive.recv_timeout(Duration::from_secs(1)) {
+        // One that got away from the group could go on printing for ever
+        let until = Instant::now() + LAST_WORDS;
+        while Instant::now() < until {
+            let left = until.saturating_duration_since(Instant::now());
+            let Ok(new) = receive.recv_timeout(left) else {
+                break;
+            };
             cut |= add(&mut output, &new);
         }
-        self.note_command(agent, |shell| {
+        self.note_command(agent, id, |shell| {
             shell.output = String::from_utf8_lossy(&output).into_owned();
             shell.cut = cut;
             shell.code = ended;
+            shell.over = true;
             shell.took = began.elapsed().as_millis() as Time;
             shell.state = match shell.state {
                 State::Stopped => State::Stopped,
@@ -218,6 +248,25 @@ impl Office {
         shell.state = State::Stopped;
         let _ = killpg(Pid::from_raw(shell.group), Signal::SIGKILL);
         Ok(())
+    }
+
+    /// Refuses what must not happen while a command changes files in the agent's folder.
+    pub fn no_command(&self, agent: &str) -> Done {
+        match self.last_command(agent).is_some_and(|s| !s.over) {
+            true => {
+                Err(no("Your command still runs in its folder.").hint("Stop it first, or wait."))
+            }
+            false => Ok(()),
+        }
+    }
+
+    /// Stops the command of an agent that goes, and waits until it has ended.
+    pub fn end_command(&self, agent: &str) {
+        let _ = self.stop_command(agent);
+        let until = Instant::now() + ENDS_IN;
+        while self.no_command(agent).is_err() && Instant::now() < until {
+            thread::sleep(Duration::from_millis(10));
+        }
     }
 
     pub fn last_command(&self, agent: &str) -> Option<Shell> {

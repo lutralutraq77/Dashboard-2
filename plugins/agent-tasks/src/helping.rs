@@ -53,6 +53,11 @@ fn hello(lead: &str, server: &str) -> String {
     )
 }
 
+/// What the lead allows, if that is less than usual here. More is only chosen here.
+fn only_read(wanted: Option<Rights>) -> Option<Rights> {
+    wanted.filter(|r| *r == Rights::Read)
+}
+
 impl Office {
     pub fn answer_program(self: &Arc<Self>, caller: &Caller, request: Value) -> Answer {
         let Some(via) = &caller.via else {
@@ -136,7 +141,7 @@ impl Office {
                     thinking: true,
                 },
                 role: None,
-                rights: wanted.rights.filter(|r| *r == Rights::Read),
+                rights: only_read(wanted.rights),
             }],
             limit: wanted.limit.min(LIMIT),
             minutes: wanted.minutes.min(MINUTES),
@@ -163,9 +168,7 @@ impl Office {
         lead.job = wanted.job.clone();
         lead.dropped = false;
         lead.title = line(&wanted.title);
-        if wanted.rights == Some(Rights::Read) {
-            agent.rights = wanted.rights;
-        }
+        agent.lead_rights = only_read(wanted.rights);
         // As from any other server: only so much more at a time
         agent.limit = wanted.limit.clamp(0.01, agent.spent() + LIMIT);
         agent.queue.push(Queued {
@@ -208,6 +211,7 @@ impl Office {
         let agent = &mut state.agent;
         agent.queue.retain(|m| m.by.is_empty());
         if let Some(lead) = agent.leads.take() {
+            agent.lead_rights = None;
             agent.helper_news = format!(
                 "You do not help \"{}\" on {server} any more. A person writes to you now.",
                 lead.title

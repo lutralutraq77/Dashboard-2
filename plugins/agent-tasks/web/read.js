@@ -57,6 +57,13 @@ export function read(text) {
 const SHELLS = ["bash", "sh", "shell", "zsh"];
 const SESSIONS = ["console", "shell-session", "terminal"];
 
+/** Whether a command goes on in the next line: a text or a list that is not closed, or a file that
+ * is typed in after "<<". What follows cannot be told from what was printed. */
+function isOpen(command) {
+  const bare = command.replace(/\\[^]|'[^']*'|"(?:\\[^]|[^"\\])*"/g, "x");
+  return /['"]/.test(bare) || /(^|[^<])<<-?\s*[\w\\]/.test(bare) || /(\||&&|\{|\(|\b(do|then|else))\s*$/.test(bare);
+}
+
 /** The command in a piece of code, or "" if it is none. In a copy of a terminal only the lines
  * after a "$" are commands, the others are what they printed. */
 export function commandIn(language = "", text) {
@@ -68,10 +75,10 @@ export function commandIn(language = "", text) {
   let goesOn = false;
   for (const line of lines) {
     if (line.startsWith("$ ")) found.push(line.slice(2));
-    else if (goesOn) found.push(line.replace(/^> /, ""));
+    else if (goesOn) found.push(`${found.pop()}\n${line.replace(/^> /, "")}`);
     goesOn = (goesOn || line.startsWith("$ ")) && line.endsWith("\\");
   }
-  return found.join("\n").trim();
+  return found.some(isOpen) ? "" : found.join("\n").trim();
 }
 
 /** Parts of { kind: text | code | strong | step, text }. A mark of an unknown step is dropped. */

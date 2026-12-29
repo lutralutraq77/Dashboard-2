@@ -312,6 +312,7 @@ impl Office {
             if let Some(refusal) = stops(&state) {
                 return Err(refusal);
             }
+            self.no_command(id)?;
             let moving = Moving {
                 id: journey.clone(),
                 server: server.into(),

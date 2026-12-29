@@ -383,3 +383,23 @@ test("the command that a person ran is kept for each agent, on every server", ()
   assert.equal(state.runs.get("nas/a1").id, "x1");
   assert.equal(state.runs.has("a1"), false);
 });
+
+test("a command whose end was missed is asked for when its server is back", async () => {
+  const running = { id: "x1", state: "running" };
+  for (const id of ["nas/a1", "nas/b1", "a1"]) state.runs.set(id, running);
+  const before = globalThis.answer;
+  globalThis.answer = async (request, server) => (request.get === "run" ? (asked.push([server, request]), { run: request.id === "a1" ? { id: "x1", state: "ended" } : null }) : before(request, server));
+  await store.loadSide("nas");
+  await settled();
+  assert.equal(state.runs.get("nas/a1").state, "ended");
+  assert.equal(state.runs.has("nas/b1"), false);
+  assert.equal(state.runs.get("a1"), running);
+  // News that came while it was asked for is newer
+  state.runs.set("nas/a1", running);
+  const asking = store.askRun("nas/a1");
+  const newer = { id: "x2", state: "running" };
+  state.runs.set("nas/a1", newer);
+  await asking;
+  assert.equal(state.runs.get("nas/a1"), newer);
+  state.runs.clear();
+});

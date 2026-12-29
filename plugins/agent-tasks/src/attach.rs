@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::{
-    files::{is_id, new_id},
+    files::{Message, PartKind, is_id, new_id},
     moves::from_hex,
     office::{Done, Office, no, sentence},
     record::Agent,
@@ -184,6 +184,53 @@ impl Office {
             });
         }
         Ok(())
+    }
+
+    /// Gives the files of a message to one that says the same again. They are copies, so that
+    /// taking that one back leaves the first with its files.
+    pub fn repeat_files(&self, agent: &mut Agent, from: &str, to: &str) -> Done {
+        let place = self.files_of(&agent.id);
+        let its: Vec<_> = agent
+            .files
+            .iter()
+            .filter(|f| f.to == from)
+            .cloned()
+            .collect();
+        for file in its {
+            let own = new_id('f');
+            let folder = place.join(&own);
+            make_folder(&folder)
+                .and_then(|()| {
+                    let old = place.join(&file.id).join(&file.name);
+                    fs::copy(old, folder.join(&file.name))
+                })
+                .map_err(failed)?;
+            agent.files.push(Attached {
+                id: own,
+                to: to.into(),
+                ..file
+            });
+        }
+        Ok(())
+    }
+
+    /// The messages of a chat with a line for each file, for an agent that starts again.
+    pub fn with_files_named(&self, agent: &Agent, mut messages: Vec<Message>) -> Vec<Message> {
+        for message in &mut messages {
+            let mut here = self.files_for(agent, &message.id).into_iter();
+            let files = message
+                .parts
+                .iter_mut()
+                .filter(|p| p.kind == PartKind::File);
+            for part in files {
+                part.text = match here.next() {
+                    Some((path, _)) => format!("(Attached file: {})", path.display()),
+                    None => format!("(Attached file {}, which is not on this server)", part.text),
+                };
+                part.kind = PartKind::Text;
+            }
+        }
+        messages
     }
 
     pub fn forget_uploads(&self, ids: &[String]) {

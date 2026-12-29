@@ -57,5 +57,11 @@ test("only code for a shell is a command", () => {
 test("from a copy of a terminal only what was typed is taken", () => {
   assert.equal(commandIn("console", "$ make \\\n> all\nBuilding\n$ ls\na.txt"), "make \\\nall\nls");
   assert.equal(commandIn("console", "Building\nDone"), "");
+  assert.equal(commandIn("console", "$ npm test\n> app@1.0.0 test"), "npm test");
   assert.equal(commandIn("bash", "$ ls\na.txt\nrm -rf x"), "ls");
+});
+
+test("a typed command whose end cannot be told has no button", () => {
+  for (const open of ["cat > a.yml <<EOF\na: 1\nEOF", "cat <<'END'\nx\nEND", 'echo "one\n> two"', "for f in *; do\n> ls\n> done", "ls |\n> wc"]) assert.equal(commandIn("console", `$ ${open}`), "", open);
+  for (const whole of ["echo 'a \"b'", 'echo "it\'s"', "wc <<< word", "echo \\'", 'git commit -m "a << b"']) assert.equal(commandIn("console", `$ ${whole}`), whole);
 });

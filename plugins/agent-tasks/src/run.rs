@@ -172,10 +172,7 @@ impl Office {
             agent.session_cost = 0.0;
             agent.begun = false;
             agent.used = 0;
-            prompt = format!(
-                "{}\n\n{prompt}",
-                self.so_far(&agent.chat, &before, fit.retold())
-            );
+            prompt = format!("{}\n\n{prompt}", self.so_far(&agent, &before, fit.retold()));
             self.log(&mut agent, Level::Warn, why);
         }
         if !agent.begun {
@@ -262,7 +259,8 @@ impl Office {
 
     /// The last part of a conversation, for an agent that has to start without its memory. A
     /// conversation can hold several chats.
-    fn so_far(&self, chat: &str, session: &str, most: usize) -> String {
+    fn so_far(&self, agent: &Agent, session: &str, most: usize) -> String {
+        let chat = agent.chat.as_str();
         let mut chats = self.files.chats();
         chats.retain(|c| c.session == session && c.id != chat);
         chats.sort_by_key(|c| c.created);
@@ -270,7 +268,7 @@ impl Office {
         let mut messages: Vec<_> = ids.flat_map(|id| self.files.messages(id)).collect();
         // The newest is the one that is being sent
         messages.pop();
-        retell(&messages, most)
+        retell(&self.with_files_named(agent, messages), most)
     }
 
     fn follow(self: &Arc<Self>, desk: &Arc<Desk>, mut child: Child) -> Ending {

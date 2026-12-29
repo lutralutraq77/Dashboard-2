@@ -290,7 +290,9 @@ fn first(new: &New, way: &Way, title: &str, folder: &Path) -> Agent {
         limit: new.limit,
         minutes: new.minutes,
         role: way.role.clone(),
-        rights: way.rights,
+        // What a lead allows counts for its jobs only
+        rights: way.rights.filter(|_| new.leads.is_none()),
+        lead_rights: way.rights.filter(|_| new.leads.is_some()),
         helper: new.helper.clone(),
         leads: new.leads.clone(),
         helper_news: new.news.clone(),

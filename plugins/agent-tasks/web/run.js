@@ -2,7 +2,7 @@
 // agent hears about it only when they send it what came out.
 
 import { h, openDialog } from "/dom.js";
-import { act, chosen, draw, send, sideOf, state, tellForm } from "./store.js";
+import { act, askRun, chosen, draw, sideOf, state, tellForm } from "./store.js";
 import { patch } from "./patch.js";
 import { keep } from "./windows.js";
 import { outputSays, ranSays } from "./words.js";
@@ -49,6 +49,14 @@ export function runCommand(command = "") {
   const pass = press("Send this to the agent", tellAgent, "main");
   const again = press(command ? "Back to the command" : "Change and run again", () => ((shows = false), (text.value ||= its().command), redraw(), text.focus()));
 
+  /** The buttons change only with the state, so that a press never meets one that is taken away. */
+  let buttons = "";
+  const footer = (name, list) => {
+    if (buttons === name) return;
+    buttons = name;
+    foot.replaceChildren(...list);
+  };
+
   const redraw = () => {
     const last = its();
     const running = last?.state === "running";
@@ -64,26 +72,21 @@ export function runCommand(command = "") {
       );
       const now = out.querySelector("pre.output");
       if (now && follow) now.scrollTop = now.scrollHeight;
-      foot.replaceChildren(...(running ? [stop] : [again, pass]));
+      footer(running ? "running" : "ended", running ? [stop] : [again, pass]);
     } else {
-      patch(out, h("p", { "data-key": "about" }, "This runs on ", h("b", {}, side.name), ", as you, with everything you may do there. Look at it first: it was written by the agent."), h("p", { class: "muted small", "data-key": "where" }, `In ${agent.branch?.tree || agent.folder}. It gets no answers, so a command that asks something ends.`));
-      out.append(text);
-      foot.replaceChildren(press("Cancel", () => dialog.close()), go);
+      patch(out, h("p", { "data-key": "about" }, "This runs on ", h("b", {}, side.name), ", as you, with everything you may do there. Look at it first: it was written by the agent."), h("p", { class: "muted small", "data-key": "where" }, `In ${(!agent.branch?.merged && agent.branch?.tree) || agent.folder}. It gets no answers, so a command that asks something ends.`), text);
+      footer("first", [press("Cancel", () => dialog.close()), go]);
     }
   };
   const { dialog } = openDialog("Run a command", () => [out, says, foot], { wide: true });
   dialog.classList.add("run");
   keep(dialog, redraw);
   if (!shows) go.focus();
-  // What ran before this page was opened
-  send({ get: "run", id }).then(
-    ({ run }) => {
-      if (run && !its()) state.runs.set(id, run);
-      if (run?.state === "running") shows = true;
-      redraw();
-    },
-    () => {},
-  );
+  askRun(id).then(() => {
+    if (its()?.state === "running") shows = true;
+    else if (shows && !its()) dialog.close();
+    redraw();
+  });
 }
 
 /** A line above the message box while a command runs, to get back to it. */

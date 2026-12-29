@@ -110,3 +110,56 @@ fn only_a_person_who_may_allow_commands_runs_one() {
     assert_eq!(place.output(&id, ENDED)["output"], "hi\n");
     place.refused(json!({ "do": "run", "id": id, "text": "ls \u{202e}x" }));
 }
+
+#[test]
+fn a_command_does_not_undo_a_merge() {
+    let place = Place::new();
+    let id = place.start("write", true);
+    place.is(&id, "done");
+    place.run(&id, "sleep 60");
+    let refused = place.refused(json!({ "do": "merge", "id": id }));
+    assert!(refused.contains("still runs"), "{refused}");
+    place.ok(json!({ "do": "run-stop", "id": id }));
+    place.output(&id, ENDED);
+    place.ok(json!({ "do": "merge", "id": id }));
+    let before = place.agent(&id)["branch"].clone();
+    place.run(&id, "cat new.txt");
+    let run = place.output(&id, ENDED);
+    assert_eq!(run["output"], "hello\n");
+    assert_eq!(run["folder"], place.project.display().to_string());
+    assert_eq!(place.agent(&id)["branch"], before);
+}
+
+#[test]
+fn a_command_ends_before_its_agent_is_removed() {
+    let place = Place::new();
+    let id = place.start("Hello", true);
+    place.is(&id, "done");
+    place.run(&id, "while true; do date >>busy.txt; mkdir -p a/b; done");
+    let tree = place.agent(&id)["branch"]["tree"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    place.ok(json!({ "do": "remove", "id": id }));
+    assert!(!Path::new(&tree).exists());
+}
+
+#[test]
+fn what_gets_away_does_not_keep_a_command_open() {
+    let place = Place::new();
+    let id = place.start("Hello", false);
+    place.is(&id, "done");
+    // It prints for ever, in a group of its own
+    let loud = "setsid bash -c 'while echo x; do sleep 0.05; done' &\nsleep 0.2";
+    place.run(&id, loud);
+    assert_eq!(place.output(&id, ENDED)["state"], "ended");
+    // The end of a command that was stopped does not count for the next one
+    place.run(&id, "sleep 60");
+    place.ok(json!({ "do": "run-stop", "id": id }));
+    let until = Instant::now() + Duration::from_secs(5);
+    let next = json!({ "do": "run", "id": id, "text": "sleep 0.5; echo next" });
+    while place.ask(next.clone())["ok"] == false {
+        assert!(Instant::now() < until);
+    }
+    assert_eq!(place.output(&id, ENDED)["output"], "next\n");
+}

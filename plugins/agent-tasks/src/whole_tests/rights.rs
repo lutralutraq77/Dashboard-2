@@ -124,6 +124,19 @@ fn a_role_brings_what_its_agents_may_do() {
     assert_eq!(quick()["rights"], Value::Null);
     place.ok(json!({ "do": "role-save", "was": "Quick", "name": "Quick", "rights": "edit" }));
 
+    // An agent does not start one that may do more than usual
+    let program = Caller {
+        by: By {
+            kind: Kind::Agent,
+            name: "x".into(),
+        },
+        ..alex()
+    };
+    let new = json!({ "do": "start", "text": "Hello", "folder": place.project, "rights": "edit" });
+    let answer = place.office.answer_request(&program, new).unwrap();
+    let id = answer["id"].as_str().unwrap();
+    assert_eq!(place.is(id, "done")["rights"], "ask");
+
     // Through the link nobody gets an agent that changes the project itself without asking
     let new = |more: &str| {
         let mut new = json!({ "do": "start", "text": "Hello", "folder": place.project });
@@ -133,4 +146,20 @@ fn a_role_brings_what_its_agents_may_do() {
     assert!(new("rights").is_err());
     let id = new("role").unwrap()["id"].as_str().unwrap().to_string();
     assert_eq!(place.is(&id, "done")["rights"], "ask");
+}
+
+#[test]
+fn asking_before_each_change_ends_what_was_always_allowed() {
+    let place = Place::new();
+    let id = place.start("Hello", true);
+    place.is(&id, "done");
+    let desk = place.office.desk(&id).unwrap();
+    let write = json!({ "file_path": "a", "content": "b" });
+    desk.lock().agent.grant("Write", &write, false);
+    place.ok(json!({ "do": "rights", "id": id, "rights": "ask" }));
+    assert!(!desk.lock().agent.may("Write", &write));
+    // More does not take anything away
+    desk.lock().agent.grant("Write", &write, false);
+    place.ok(json!({ "do": "rights", "id": id, "rights": "edit" }));
+    assert!(desk.lock().agent.may("Write", &write));
 }

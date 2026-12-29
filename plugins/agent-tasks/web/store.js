@@ -160,10 +160,22 @@ export async function loadSide(id) {
     return false;
   }
   if (id === HERE) state.lost = false;
+  for (const [agent, run] of state.runs) if (serverOf(agent) === id && run.state === "running") askRun(agent);
   settle();
   draw();
   if (state.loaded && serverOf(state.selected) === id) await loadChat();
   return true;
+}
+
+/** Asks how the last command of an agent is doing, when its news may have been missed. */
+export async function askRun(id) {
+  const before = state.runs.get(id);
+  const answer = await send({ get: "run", id }).catch(() => null);
+  // What came in the meantime is newer
+  if (!answer || state.runs.get(id) !== before) return;
+  if (answer.run) state.runs.set(id, answer.run);
+  else state.runs.delete(id);
+  draw();
 }
 
 /** Another server answered with a problem. The rest of the page goes on without it. */

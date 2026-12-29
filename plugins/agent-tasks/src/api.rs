@@ -258,6 +258,8 @@ impl Office {
                 if caller.via.is_some() {
                     // A role can bring more than another server may give
                     (limit, minutes) = (limit.min(LIMIT), minutes.min(MINUTES));
+                }
+                if caller.via.is_some() || !caller.is_person() {
                     let most = Rights::usual(own_copy);
                     for way in &mut ways {
                         way.rights = way.rights.filter(|r| *r <= most);
@@ -334,7 +336,12 @@ impl Office {
                         Rights::Ask => "From its next message on it asks before each change",
                         Rights::Edit => "From its next message on it changes files without asking",
                     };
+                    if wanted < state.agent.rights() {
+                        // An "always allow" from before would still let it do more
+                        state.agent.grants.clear();
+                    }
                     state.agent.rights = Some(wanted);
+                    state.agent.lead_rights = None;
                     self.log(&mut state.agent, Level::Info, words);
                     self.changed(&mut state);
                 }
