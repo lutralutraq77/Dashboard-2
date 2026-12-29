@@ -3,6 +3,7 @@
 
 use std::{
     fs, io,
+    os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
 };
 
@@ -115,7 +116,14 @@ pub fn write_text(file: &Path, text: &str) -> io::Result<()> {
     let name = file.file_name().unwrap_or_default().to_string_lossy();
     let new = folder.join(format!(".{name}.new"));
     let written = (|| {
-        let mut out = fs::File::create(&new)?;
+        // Not left to the umask, which does not count in a folder with rights for new files
+        let mut how = fs::OpenOptions::new();
+        let mut out = how
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&new)?;
         if let Ok(meta) = fs::metadata(&file) {
             out.set_permissions(meta.permissions())?;
         }
@@ -767,6 +775,15 @@ mod tests {
         assert_eq!(id_for("  Ünï & co. 2 "), "n-co-2");
         assert_eq!(id_for("日本"), "dashboard");
         assert!(is_id(&id_for(&"long name ".repeat(9))));
+    }
+
+    #[test]
+    fn a_new_file_is_only_for_its_person() {
+        let (home, files) = files();
+        files.list().unwrap();
+        let file = home.join(".config/mainlib/dashboards/overview.yaml");
+        let mode = fs::metadata(&file).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
     }
 
     #[test]
