@@ -2,6 +2,21 @@
 
 Tests that look wrong. Nobody changes them before a person has decided.
 
+## A test of linked servers fails now and then
+
+Found on 29 December 2026. It waits for a person's decision.
+
+- `links::tests::follows_its_two_files` in `crates/mainlib/src/links.rs`
+
+**What happens.** The test links two servers at an address where nothing answers. Each connection says
+once that it cannot be reached, in its own time. The test then checks that a mistake in the file gives no
+news. If a connection speaks up just then, that counts as news and the test fails. It failed on GitHub,
+and in 22 of 200 runs on its own. The dashboard itself does nothing wrong.
+
+**Proposal.** Before the mistake is made, wait until both connections have said it, and a tenth of a second
+more. Every check stays the same. Tried in a separate copy: none of 200 runs failed, it also passes when
+the connections start late, and it still fails when a mistake in the file does give news.
+
 ## The installer test looks for the Action log on the Overview
 
 Found and corrected on 24 December 2026, after a person agreed to the proposal below.
