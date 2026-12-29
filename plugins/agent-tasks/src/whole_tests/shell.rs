@@ -168,3 +168,59 @@ fn what_gets_away_does_not_keep_a_command_open() {
     }
     assert_eq!(place.ended(&id)["output"], "next\n");
 }
+
+#[test]
+fn a_command_that_takes_too_long_is_ended() {
+    let place = Place::new();
+    let id = place.start("Hello", false);
+    place.is(&id, "done");
+    let run = |text: &str| {
+        let longest = Duration::from_millis(700);
+        place.office.run_at_most(longest, &id, text).unwrap();
+        place.ended(&id)
+    };
+    assert_eq!(run("sleep 0.1; echo fine")["state"], "ended");
+    let slow = run("echo begun; sleep 30");
+    assert_eq!(slow["state"], "too_long");
+    assert_eq!(slow["output"], "begun\n");
+    let took = slow["took"].as_u64().unwrap();
+    assert!((700..10_000).contains(&took), "{took}");
+}
+
+#[test]
+fn the_page_hears_what_comes_out_and_nothing_when_all_is_quiet() {
+    let place = Place::new();
+    let id = place.start("Hello", false);
+    place.is(&id, "done");
+    // Long after the last news, and long before the end
+    place.run(&id, "sleep 0.8; echo late; sleep 60");
+    let run = place.output(&id, |run| run["output"] == "late\n");
+    assert_eq!(run["state"], "running");
+    let events = &place.office.events;
+    let last = events.wait(0, Duration::ZERO)[0].seq;
+    thread::sleep(Duration::from_millis(900));
+    let news = events.wait(last, Duration::ZERO);
+    let news = news.iter().filter(|e| e.kind == "run").count();
+    assert_eq!(news, 0, "nothing came out");
+    place.ok(json!({ "do": "run-stop", "id": id }));
+    place.ended(&id);
+}
+
+#[test]
+fn only_the_end_of_a_long_output_is_kept_and_that_is_said() {
+    let place = Place::new();
+    let id = place.start("Hello", false);
+    place.is(&id, "done");
+    // What comes after the cut is short, and does not hide that something is missing
+    place.run(
+        &id,
+        "head -c 70000 /dev/zero | tr '\\0' a; sleep 0.3; echo end",
+    );
+    let run = place.ended(&id);
+    assert_eq!(run["cut"], true);
+    let output = run["output"].as_str().unwrap();
+    assert_eq!(output.len(), crate::settings::RUN_SHOWN);
+    assert!(output.ends_with("aend\n"));
+    place.run(&id, "echo short");
+    assert_eq!(place.ended(&id)["cut"], false);
+}

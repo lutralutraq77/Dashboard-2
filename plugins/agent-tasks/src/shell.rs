@@ -103,6 +103,11 @@ fn begin(command: &mut Command, place: &Path) -> io::Result<(Child, io::PipeRead
 
 impl Office {
     pub fn run_by_hand(self: &Arc<Self>, id: &str, text: &str) -> Answer {
+        self.run_at_most(RUN_FOR, id, text)
+    }
+
+    /// Runs a command, and stops it when it has not ended after that time.
+    pub fn run_at_most(self: &Arc<Self>, longest: Duration, id: &str, text: &str) -> Answer {
         if let Some(problem) = problem_in(text) {
             return Err(no(problem).field("text"));
         }
@@ -159,7 +164,7 @@ impl Office {
         self.changed(&mut state);
         let (office, agent) = (self.clone(), id.to_string());
         let name = shell.id.clone();
-        thread::spawn(move || office.follow_command(&agent, &name, child, output));
+        thread::spawn(move || office.follow_command(&agent, &name, child, output, longest));
         Ok(json!({ "run": shell }))
     }
 
@@ -173,7 +178,14 @@ impl Office {
         }
     }
 
-    fn follow_command(&self, agent: &str, id: &str, mut child: Child, mut from: io::PipeReader) {
+    fn follow_command(
+        &self,
+        agent: &str,
+        id: &str,
+        mut child: Child,
+        mut from: io::PipeReader,
+        longest: Duration,
+    ) {
         let group = Pid::from_raw(child.id() as i32);
         let began = Instant::now();
         let (send, receive) = mpsc::channel();
@@ -208,7 +220,7 @@ impl Office {
             if let Ok(Some(status)) = child.try_wait() {
                 break status.code();
             }
-            if !too_long && began.elapsed() > RUN_FOR {
+            if !too_long && began.elapsed() > longest {
                 too_long = true;
                 let _ = killpg(group, Signal::SIGKILL);
             }
