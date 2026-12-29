@@ -4,10 +4,10 @@ Update this file when a milestone changes. The plan is in `PLAN.md`.
 
 ## Pieces of "six additions to Agents"
 
-0 of 6 done, 6 waiting to be merged. Finished means that each one works on the page and as a text command, on either server.
+2 of 6 done, 4 waiting to be merged. Finished means that each one works on the page and as a text command, on either server.
 
-1. In progress, waiting to be merged: agents that use your Claude plan instead of an API key.
-2. In progress, waiting to be merged: rings for the plan's 5-hour and weekly limits.
+1. Done: agents that use your Claude plan instead of an API key.
+2. Done: rings for the plan's 5-hour and weekly limits.
 3. In progress, waiting to be merged: files and screenshots in a message.
 4. In progress, waiting to be merged: a permission choice for each agent, such as "Read only".
 5. In progress, waiting to be merged: editing and reordering waiting messages.
