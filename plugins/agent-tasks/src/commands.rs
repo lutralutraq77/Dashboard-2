@@ -28,7 +28,7 @@ const fn c(
     }
 }
 
-const COMMANDS: [Command; 46] = [
+const COMMANDS: [Command; 54] = [
     c("help", "get help", "", "List every command"),
     c(
         "state",
@@ -54,14 +54,14 @@ const COMMANDS: [Command; 46] = [
     c(
         "start",
         "do start",
-        "text* folder* title role model effort limit minutes own_copy tries",
-        "Start an agent. model=opus is the newest Opus. own_copy=true gives it its own Git branch. tries=\"model,model\" starts one with each model, to compare",
+        "text* folder* title role model effort limit minutes own_copy tries rights files",
+        "Start an agent. model=opus is the newest Opus. own_copy=true gives it its own Git branch. tries=\"model,model\" starts one with each model, to compare. rights is read, ask or edit",
     ),
     c(
         "send",
         "do send",
-        "id* text* model effort thinking",
-        "Send a message. It waits its turn if the agent is busy",
+        "id* text* model effort thinking files",
+        "Send a message. It waits its turn if the agent is busy. files are names from attach, with commas",
     ),
     c(
         "stop",
@@ -93,6 +93,49 @@ const COMMANDS: [Command; 46] = [
         "do unqueue",
         "id* item*",
         "Take a message out of the queue",
+    ),
+    c(
+        "queue-edit",
+        "do queue-edit",
+        "id* item* text*",
+        "Another text for a message that waits",
+    ),
+    c(
+        "queue-move",
+        "do queue-move",
+        "id* item* how*",
+        "Move a message that waits: how is up or down",
+    ),
+    c(
+        "attach",
+        "do attach",
+        "name item at data*",
+        "Upload a file for a message, as hex in parts of at most 400000 bytes. The answer has its name for files=. The next parts need item= and at=",
+    ),
+    c(
+        "detach",
+        "do detach",
+        "item*",
+        "Delete an uploaded file that is not sent",
+    ),
+    c(
+        "rights",
+        "do rights",
+        "id* rights*",
+        "What an agent may do: read (change nothing), ask (before each change) or edit (files, and ask before commands)",
+    ),
+    c(
+        "run",
+        "do run",
+        "id* text*",
+        "Run a command as yourself in the folder of an agent",
+    ),
+    c("output", "get run", "id*", "What the last command printed"),
+    c(
+        "run-stop",
+        "do run-stop",
+        "id*",
+        "Stop the command that runs",
     ),
     c("clear", "do clear", "id*", "Empty the queue"),
     c(

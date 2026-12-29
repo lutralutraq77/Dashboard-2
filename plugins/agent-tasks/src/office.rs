@@ -24,10 +24,12 @@ use crate::{
     models::Known,
     once::Answered,
     plan,
+    record::Rights,
     record::{
         Agent, Choice, FileChange, From, Helper, Lead, Level, Queued, RoleCopy, Status, StepStatus,
     },
     settings::{EFFORTS, HIGHEST_LIMIT, MOST_MINUTES, MOST_TRIES, WAITS},
+    shell::Shell,
     update,
 };
 
@@ -120,6 +122,8 @@ pub struct Office {
     /// A run with the plan has ended, so its limits are asked for again.
     pub used_plan: AtomicBool,
     pub asking_plan: Mutex<()>,
+    /// The last command that a person ran for each agent, see `shell.rs`.
+    pub shells: Mutex<HashMap<String, Shell>>,
     /// Held while the list of models changes.
     pub learning: Mutex<()>,
     /// What was answered to requests that may come twice.
@@ -151,9 +155,12 @@ pub struct New {
     pub helper: Option<Helper>,
     pub leads: Option<Lead>,
     pub news: String,
+    /// Files for its first message, by the names of their uploads.
+    pub files: Vec<String>,
 }
 
 pub struct Way {
+    pub rights: Option<Rights>,
     pub with: Choice,
     pub role: Option<RoleCopy>,
 }
@@ -195,6 +202,7 @@ impl Office {
             updating: AtomicBool::default(),
             used_plan: AtomicBool::default(),
             asking_plan: Mutex::default(),
+            shells: Mutex::default(),
             learning: Mutex::default(),
             till: Mutex::default(),
             courier: Courier::open(&files),
@@ -263,6 +271,7 @@ impl Office {
         view["stopping"] = state.live.as_ref().is_some_and(|l| l.why.is_some()).into();
         view["memory"] = self.memory(&state.agent);
         view["spent"] = state.agent.spent().into();
+        view["rights"] = json!(state.agent.rights());
         view["trusted"] = self.trusts(&state.agent).into();
         view
     }
@@ -498,9 +507,14 @@ impl Office {
     }
 
     /// Sends a message. Someone who writes to a paused agent wants it to work again, so then
-    /// it goes first.
-    pub fn send(self: &Arc<Self>, id: &str, text: &str, with: Option<Choice>) -> Done {
-        self.send_message(id, text, with, false, "")
+    /// it goes first. `files` were uploaded before.
+    pub fn send(self: &Arc<Self>, id: &str, text: &str, with: Choice, files: &[String]) -> Done {
+        self.check_files(files)?;
+        self.send_message(id, text, Some(with), false, "", |agent, message| {
+            self.give_files(agent, files, message)
+        })?;
+        self.forget_uploads(files);
+        Ok(())
     }
 
     fn send_message(
@@ -510,6 +524,7 @@ impl Office {
         with: Option<Choice>,
         same: bool,
         by: &str,
+        give: impl FnOnce(&mut Agent, &str) -> Done,
     ) -> Done {
         if text.trim().is_empty() {
             return Err(no("The message is empty.").field("text"));
@@ -528,6 +543,7 @@ impl Office {
             same,
             by: by.into(),
         };
+        give(&mut state.agent, &message.id)?;
         if matches!(state.agent.status, Status::Paused | Status::Failed) {
             state.agent.queue.insert(0, message);
             state.agent.settle();
@@ -574,7 +590,20 @@ impl Office {
         let messages = self.files.messages(&chat);
         let last = messages.iter().rfind(|m| m.from == From::Person && !m.note);
         let last = last.ok_or_else(|| no("There is no message to send again."))?;
-        self.send_message(id, &text_of(last), None, true, &last.by)
+        self.send_message(
+            id,
+            &text_of(last),
+            None,
+            true,
+            &last.by,
+            |agent, message| {
+                // Its files are here already
+                for file in agent.files.iter_mut().filter(|f| f.to == last.id) {
+                    file.to = message.into();
+                }
+                Ok(())
+            },
+        )
     }
 
     pub fn set(&self, id: &str, change: impl FnOnce(&mut Agent) -> Result<(), String>) -> Done {
@@ -713,6 +742,8 @@ impl Office {
         drop(state);
         self.desks.lock().unwrap().remove(id);
         self.files.forget(id).map_err(|e| sentence(e.to_string()))?;
+        let _ = self.stop_command(id);
+        self.shells.lock().unwrap().remove(id);
         self.events.push("gone", json!({ "id": id }));
         self.regroup(&agent);
         Ok(())
@@ -1012,5 +1043,7 @@ pub fn blank(id: String, with: Choice, t: u64) -> Agent {
         leads: None,
         helped: 0.0,
         helper_news: String::new(),
+        rights: None,
+        files: Vec::new(),
     }
 }

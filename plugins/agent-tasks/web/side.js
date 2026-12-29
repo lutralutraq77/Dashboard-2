@@ -7,7 +7,7 @@ import { helperId } from "./helper.js";
 import { place } from "./move.js";
 import { chosen, home, listed, reachable, sideOf, state } from "./store.js";
 import { changes } from "./text.js";
-import { accountSays, ago, canMerge, count, currentStep, dollars, doneSteps, isFinished, isQuiet, lines, markOf, planOf, programSays, progressOf, spentBy, time, tokens, triesOf, waitingSteps, wordOf } from "./words.js";
+import { RIGHTS, accountSays, ago, canMerge, count, currentStep, dollars, doneSteps, isFinished, isQuiet, lines, markOf, planOf, programSays, progressOf, spentBy, time, tokens, triesOf, waitingSteps, wordOf } from "./words.js";
 
 /** Under this width the two sides are below each other. The same number is in page.css. */
 export const narrow = matchMedia("(max-width: 719px)");
@@ -187,6 +187,7 @@ export function foot(now) {
         { class: "menu", role: "menu" },
         agent && item("Rename this agent", "rename"),
         agent && item("Limits", "limits", `${dollars(agent.limit)}, ${agent.minutes} minutes for a message`),
+        agent?.rights && item("What it may do", "rights", RIGHTS[agent.rights]?.[0]),
         agent && item("Remove this agent", "remove"),
         state.sides.size > 1 && h("p", { class: "small muted" }, `Settings of ${home.name}`),
         item("Roles", "roles", "What a new agent can start as"),

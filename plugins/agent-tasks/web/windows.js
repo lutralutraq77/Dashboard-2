@@ -6,7 +6,7 @@ import { messages } from "./chat.js";
 import { patch } from "./patch.js";
 import { forServer, pageId, route } from "./servers.js";
 import { chosen, fetchAgent, home, reachable, select, send, sideOf, state, tell, tellForm } from "./store.js";
-import { ago, count, dollars, dollarsSay, programSays, sentWith, spentBy } from "./words.js";
+import { RIGHTS, ago, count, dollars, dollarsSay, programSays, rightsUpTo, sentWith, spentBy } from "./words.js";
 
 /** Redraws an open window when something changes on the server. */
 const open = new Set();
@@ -47,6 +47,41 @@ export function limits() {
       says,
       h("footer", {}, h("button", { type: "button", class: "button", onclick: () => close() }, "Cancel"), h("button", { class: "button main" }, "Save")),
     );
+  });
+}
+
+/** Another text for a message that waits. */
+export function editWaiting(item) {
+  const agent = chosen();
+  const message = agent.queue.find((one) => one.id === item);
+  if (!message) return;
+  const says = h("p", { class: "bad", role: "status" });
+  const text = h("textarea", { id: "waiting-text", class: "input", rows: "6", "aria-label": "Message" });
+  text.value = message.text;
+  openDialog("Edit this message", (close) => {
+    const save = async (event) => {
+      event.preventDefault();
+      if (await tellForm({ do: "queue-edit", id: agent.id, item, text: text.value }, (words) => (says.textContent = words))) close();
+    };
+    return h("form", { class: "fields", onsubmit: save }, text, h("p", { class: "muted" }, "It keeps its place, its model and its files."), says, h("footer", {}, h("button", { type: "button", class: "button", onclick: close }, "Cancel"), h("button", { class: "button main" }, "Save")));
+  });
+  text.focus();
+}
+
+/** What the agent may do without asking. */
+export function rights() {
+  const agent = chosen();
+  const says = h("p", { class: "bad", role: "status" });
+  const far = agent.server && sideOf(agent);
+  const names = far ? rightsUpTo(agent.rights) : Object.keys(RIGHTS);
+  openDialog("What it may do", (close) => {
+    const save = async (event) => {
+      event.preventDefault();
+      const wanted = new FormData(event.target).get("rights");
+      if (wanted === agent.rights || (await tellForm({ do: "rights", id: agent.id, rights: wanted }, (words) => (says.textContent = words)))) close();
+    };
+    const one = (name) => h("label", { class: "check wide-text" }, h("input", { type: "radio", name: "rights", value: name, checked: name === agent.rights }), h("span", {}, h("b", {}, RIGHTS[name][0]), h("small", {}, RIGHTS[name][1])));
+    return h("form", { class: "fields", onsubmit: save }, names.map(one), h("p", { class: "muted" }, `It counts from its next message on.${far ? ` From here you can only allow it less. More is allowed on ${far.name} itself.` : ""}`), says, h("footer", {}, h("button", { type: "button", class: "button", onclick: close }, "Cancel"), h("button", { class: "button main" }, "Save")));
   });
 }
 

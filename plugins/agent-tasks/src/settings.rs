@@ -53,6 +53,9 @@ pub const LONGEST_ANSWER: u64 = 32_000;
 /// The older part of a chat is shortened here at the latest.
 pub const SHORTEN_AT: u64 = 367_000;
 pub const LIGHT_TOOLS: &str = "Read,Edit,Write,Bash,Glob,Grep";
+/// The tools of an agent that may only read. Nothing in here changes a file or runs a program.
+pub const READING_TOOLS: &str = "Read,Glob,Grep,WebFetch,WebSearch,AskUserQuestion";
+pub const LIGHT_READING_TOOLS: &str = "Read,Glob,Grep";
 /// How long a server with a local model may take to say how much memory it has.
 pub const ASK_FOR: Duration = Duration::from_secs(3);
 
@@ -77,6 +80,15 @@ pub const LOG_LINES: usize = 200;
 /// Past chats that the list shows.
 pub const CHATS_SHOWN: usize = 50;
 pub const LONGEST_MESSAGE: usize = 100_000;
+/// Files in a message: the largest, in bytes, how many, and how long one stays that is not sent.
+pub const LARGEST_FILE: u64 = 10 * 1024 * 1024;
+pub const MOST_ATTACHED: usize = 10;
+pub const UPLOAD_KEPT: Duration = Duration::from_secs(24 * 3600);
+/// A command that a person runs from an answer: its longest text, how long it may take, and how
+/// many bytes of its output are kept.
+pub const LONGEST_COMMAND: usize = 10_000;
+pub const RUN_FOR: Duration = Duration::from_secs(10 * 60);
+pub const RUN_SHOWN: usize = 60_000;
 pub const LONGEST_LINE: usize = 200;
 pub const MOST_STEPS: usize = 60;
 pub const MOST_AGENTS: usize = 40;
@@ -130,6 +142,12 @@ Ask with AskUserQuestion before anything that cannot be undone, or when a choice
 make. Tools that need permission are shown to them, and a refusal comes with their reason.
 Only the person merges your branch. Push nothing anywhere unless they ask for it.
 In a message you can point at a step by its id in square brackets, such as [s2].";
+
+/// What an agent that may only read is told as well.
+pub const ONLY_READ: &str = "
+
+You may only read here. You cannot change files or run commands, and nobody will allow it. Say \
+what you found, and what should be changed, with the file and the line.";
 
 /// All that an agent with a small memory is told: this takes the place of Claude's own
 /// instructions, which would fill most of it.

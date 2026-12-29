@@ -6,7 +6,7 @@ import { patch } from "./patch.js";
 import { optionsOf } from "./pick.js";
 import { chosen, draw, home, tell, tellForm } from "./store.js";
 import { field, input, keep } from "./windows.js";
-import { LEVELS, claudeName, freeName, isLocal, localName, modelChoices } from "./words.js";
+import { LEVELS, RIGHTS, claudeName, freeName, isLocal, localName, modelChoices } from "./words.js";
 
 const area = (name, value, rows, maxlength) => h("textarea", { id: name, name, class: "input", rows, maxlength }, value);
 const choose = (name, value, groups) => {
@@ -33,6 +33,7 @@ const ROLES = {
       field("Effort", choose("effort", role.effort, home.efforts.map((level) => [level, LEVELS[level] ?? level]))),
       field("Spending limit in dollars", input("limit", { name: "limit", inputmode: "decimal", maxlength: "7", value: role.limit })),
       field("Minutes for one message", input("minutes", { name: "minutes", inputmode: "numeric", maxlength: "4", value: role.minutes })),
+      field("What it may do", choose("rights", role.rights ?? "", [["", "Not set by the role"], ...Object.entries(RIGHTS).map(([id, [name]]) => [id, name])])),
     ),
   ],
 };
@@ -92,7 +93,7 @@ function change(kind, name) {
     if (!entry || !target.name) return;
     const field = target.name;
     const value = target.type === "checkbox" ? target.checked : target.value.trim();
-    const sent = ["limit", "minutes"].includes(field) ? Number(value.replace(/^\$/, "").replace(",", ".")) : value;
+    const sent = ["limit", "minutes"].includes(field) ? Number(value.replace(/^\$/, "").replace(",", ".")) : field === "rights" ? value || null : value;
     const answer = await send(() => ({ do: `${kind.one}-save`, was: entry.name, name: entry.name, [field]: sent }));
     if (answer && field === "name") entry.name = value;
     if (answer) return;
@@ -100,7 +101,7 @@ function change(kind, name) {
     const saved = known(entry.name);
     if (!saved || shown !== entry) return;
     if (target.type === "checkbox") target.checked = saved[field];
-    else target.value = saved[field];
+    else target.value = saved[field] ?? "";
   };
   const add = async () => {
     const name = freeName(kind.list(), `New ${kind.one}`);

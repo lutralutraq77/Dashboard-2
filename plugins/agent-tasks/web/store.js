@@ -42,6 +42,10 @@ export const state = {
   writing: null,
   /** The whole log of an agent, once asked for: { agent, lines }. */
   log: null,
+  /** The person just sent something, so the chat goes to its end once. */
+  toEnd: false,
+  /** The last command that the person ran for each agent, see run.js. */
+  runs: new Map(),
   /** True while "Merge … into main?" is asked. */
   sure: false,
   /** The comparison: the file shown, the try that "Keep try A?" is asked about, and the
@@ -53,7 +57,7 @@ export const state = {
   /** Options ticked in a question where several may be chosen. */
   ticked: new Set(),
   /** The form for a new agent. `far`: its part on another server, see helper.js. */
-  fresh: { server: HERE, folder: "", about: null, problem: "", own_copy: true, limit: "", minutes: "", with: null, role: "", ways: 1, tries: [], far: null },
+  fresh: { server: HERE, folder: "", about: null, problem: "", own_copy: true, rights: "", limit: "", minutes: "", with: null, role: "", ways: 1, tries: [], far: null },
 };
 
 let drawing = false;
@@ -336,6 +340,7 @@ export function take(event) {
     side.agents = side.agents.filter((agent) => agent.id !== data.id);
     settle();
   } else if (type === "agent") takeAgent(side, data);
+  else if (type === "run") state.runs.set(data.agent, data.run);
   else if (state.chat?.agent === data?.agent) takeMessage(type, data);
   draw();
 }

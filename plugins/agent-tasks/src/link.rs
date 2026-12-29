@@ -6,10 +6,11 @@ use plugin_kit::Via;
 use crate::{
     api::Fields,
     office::{Done, Office, no},
+    record::Rights,
     settings::{LIMIT, MINUTES},
 };
 
-const MAY: [&str; 28] = [
+const MAY: [&str; 34] = [
     "start",
     "send",
     "choose",
@@ -19,6 +20,12 @@ const MAY: [&str; 28] = [
     "answer",
     "allow",
     "unqueue",
+    "queue-edit",
+    "queue-move",
+    "attach",
+    "detach",
+    "rights",
+    "run-stop",
     "clear",
     "step-add",
     "step-move",
@@ -52,6 +59,19 @@ impl Office {
             }
             "allow" if !matches!(f.how.as_str(), "once" | "no") => {
                 return refuse("From another server you can only allow a command once.");
+            }
+            "run" if !via.allow => {
+                return refuse("This server lets nobody run commands from another one.");
+            }
+            "run" => return Ok(()),
+            // Less can be done from anywhere, more only there
+            "rights" if f.rights > Some(self.desk(&f.id)?.lock().agent.rights()) => {
+                return refuse("From another server you can only allow an agent less.");
+            }
+            "start" if f.rights == Some(Rights::Edit) && f.own_copy != Some(true) => {
+                return refuse(
+                    "From another server an agent only changes files without asking on a branch of its own.",
+                );
             }
             "start" => (LIMIT, MINUTES),
             "limits" => {

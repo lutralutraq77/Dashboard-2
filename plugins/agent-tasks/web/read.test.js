@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { inline, read } from "./read.js";
+import { commandIn, inline, read } from "./read.js";
 
 test("reads paragraphs, headings, lists and quotes", () => {
   const text = "# Done\n\nOne line\nand the next.\n\n- a\n- b\n  goes on\n1. first\n2) second\n\n> said\n> twice\n\n---\nEnd";
@@ -46,4 +46,16 @@ test("drops a mark of a step that is not there, and shows where a link goes", ()
   assert.deepEqual(inline("a [s9] b", ["s1"]), [{ kind: "text", text: "a  b" }]);
   assert.deepEqual(inline("[docs](https://example.com/a) and [https://b.c](https://b.c)"), [{ kind: "text", text: "docs (https://example.com/a) and https://b.c" }]);
   assert.deepEqual(inline("<b>[x](javascript:alert)</b>"), [{ kind: "text", text: "<b>[x](javascript:alert)</b>" }]);
+});
+
+test("only code for a shell is a command", () => {
+  assert.equal(commandIn("bash", "make\nmake test\n"), "make\nmake test");
+  assert.equal(commandIn("SH", "$ ls"), "ls");
+  for (const language of ["", "rust", "Table", undefined, "python"]) assert.equal(commandIn(language, "ls"), "");
+});
+
+test("from a copy of a terminal only what was typed is taken", () => {
+  assert.equal(commandIn("console", "$ make \\\n> all\nBuilding\n$ ls\na.txt"), "make \\\nall\nls");
+  assert.equal(commandIn("console", "Building\nDone"), "");
+  assert.equal(commandIn("bash", "$ ls\na.txt\nrm -rf x"), "ls");
 });

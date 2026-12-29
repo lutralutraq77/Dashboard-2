@@ -4,7 +4,20 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::attach::Attached;
 use crate::settings::{GO_ON, LOG_LINES, LONGEST_LINE, MOST_STEPS, RESTARTED, WAITS};
+
+/// What an agent may do without asking. Each one allows more than the one before it.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, PartialOrd, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Rights {
+    /// It reads, and never gets to change a file or run a command.
+    Read,
+    /// It asks before each change and each command.
+    Ask,
+    /// It changes files in its folder, and asks before commands.
+    Edit,
+}
 
 /// Milliseconds since 1970.
 pub type Time = u64;
@@ -373,6 +386,12 @@ pub struct Agent {
     /// What it hears about its helper, or about its lead, with its next message.
     #[serde(default)]
     pub helper_news: String,
+    /// What a person chose. Without a choice it follows from its folder, see `rights`.
+    #[serde(default)]
+    pub rights: Option<Rights>,
+    /// The files of its messages.
+    #[serde(default)]
+    pub files: Vec<Attached>,
 }
 
 /// One line, not too long.
@@ -396,7 +415,21 @@ pub fn title_of(task: &str) -> String {
     format!("{}…", &cut[..end])
 }
 
+impl Rights {
+    /// Without a choice. In a copy of its own an agent can do no harm to the project.
+    pub fn usual(own_copy: bool) -> Self {
+        match own_copy {
+            true => Self::Edit,
+            false => Self::Ask,
+        }
+    }
+}
+
 impl Agent {
+    pub fn rights(&self) -> Rights {
+        self.rights.unwrap_or(Rights::usual(self.branch.is_some()))
+    }
+
     pub fn log(&mut self, t: Time, level: Level, text: &str) {
         let text = line(text);
         self.log.push(LogLine { t, level, text });
@@ -661,6 +694,40 @@ impl Agent {
         before - self.queue.len()
     }
 
+    /// Where a message is that a person can still change.
+    fn waiting_at(&self, id: &str) -> Result<usize, String> {
+        let at = self.queue.iter().position(|m| m.id == id && !m.answer);
+        at.ok_or_else(|| "that message is not waiting any more".into())
+    }
+
+    /// Another text for a message that waits.
+    pub fn edit_waiting(&mut self, id: &str, text: &str) -> Result<(), String> {
+        let at = self.waiting_at(id)?;
+        if !self.queue[at].by.is_empty() {
+            return Err("only the agent that sent this message can change it".into());
+        }
+        if text.trim().is_empty() {
+            return Err("the message is empty. Remove it instead".into());
+        }
+        self.queue[at].text = text.trim().into();
+        Ok(())
+    }
+
+    /// Moves a message one place among those that wait. Answers keep theirs.
+    pub fn move_waiting(&mut self, id: &str, up: bool) -> Result<(), String> {
+        let at = self.waiting_at(id)?;
+        let moves = |m: &Queued| !m.answer;
+        let other = match up {
+            true => self.queue[..at].iter().rposition(moves),
+            false => {
+                let after = self.queue[at + 1..].iter().position(moves);
+                after.map(|n| at + 1 + n)
+            }
+        };
+        self.queue.swap(at, other.ok_or("it cannot move further")?);
+        Ok(())
+    }
+
     /// Whether something is still to come from its helper.
     pub fn waits_for_helper(&self) -> bool {
         self.helper.as_ref().is_some_and(|h| h.job.is_some())
@@ -859,6 +926,8 @@ pub mod tests {
             leads: None,
             helped: 0.0,
             helper_news: String::new(),
+            rights: None,
+            files: Vec::new(),
         }
     }
 
@@ -883,6 +952,27 @@ pub mod tests {
             same: false,
             by: String::new(),
         }
+    }
+
+    #[test]
+    fn an_answer_keeps_its_place_among_the_messages_that_wait() {
+        let mut agent = agent();
+        agent.queue = ["a", "m1", "b", "m2"].map(message).into();
+        agent.queue[0].answer = true;
+        agent.queue[2].answer = true;
+        agent.queue[3].by = "nas".into();
+        let order = |agent: &Agent| agent.queue.iter().map(|m| m.id.clone()).collect::<String>();
+        assert!(agent.move_waiting("m1", true).is_err());
+        agent.move_waiting("m1", false).unwrap();
+        assert_eq!(order(&agent), "am2bm1");
+        assert!(agent.move_waiting("b", true).is_err());
+        assert!(agent.edit_waiting("b", "Other").is_err());
+        assert!(
+            agent.edit_waiting("m2", "Other").is_err(),
+            "it is not theirs"
+        );
+        agent.edit_waiting("m1", "Other").unwrap();
+        assert_eq!(agent.queue[3].text, "Other");
     }
 
     #[test]

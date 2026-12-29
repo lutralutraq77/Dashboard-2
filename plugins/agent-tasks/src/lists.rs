@@ -9,6 +9,7 @@ use serde_json::Value;
 use crate::{
     files::write,
     local,
+    record::Rights,
     settings::{
         EFFORTS, HIGHEST_LIMIT, LIMIT, LONGEST_BUTTON, LONGEST_ROLE, MINUTES, MODELS, MOST_ITEMS,
         MOST_MINUTES,
@@ -30,6 +31,9 @@ pub struct Role {
     pub limit: f64,
     #[serde(default = "usual_minutes")]
     pub minutes: u32,
+    /// Without one it follows from the folder, see `Rights`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rights: Option<Rights>,
 }
 
 /// A button above the text box, with the message it sends.
@@ -92,8 +96,9 @@ impl Item for Role {
 version: 1
 roles:
 ";
-    const FIELDS: &'static [&'static str] =
-        &["name", "text", "model", "effort", "limit", "minutes"];
+    const FIELDS: &'static [&'static str] = &[
+        "name", "text", "model", "effort", "limit", "minutes", "rights",
+    ];
 
     fn name(&self) -> &str {
         &self.name
@@ -129,6 +134,7 @@ roles:
             effort: effort.into(),
             limit,
             minutes,
+            rights: (name == "Reviewer").then_some(Rights::Read),
         };
         vec![
             role(

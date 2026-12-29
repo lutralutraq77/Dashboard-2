@@ -1,0 +1,52 @@
+// The files that go with a message. They stay in the page until the message is sent, and then go
+// to the server of the agent, in parts. No page elements here, so `node --test` can check it.
+
+/** The same numbers are in src/settings.rs. */
+export const MOST = 10;
+const LARGEST = 10 * 1024 * 1024;
+/** Bytes in one request, which has room for a million letters. */
+export const PART = 400_000;
+
+const HEX = Array.from({ length: 256 }, (_, n) => n.toString(16).padStart(2, "0"));
+export const hex = (bytes) => Array.from(bytes, (byte) => HEX[byte]).join("");
+
+/** Adds files to the ones that are there. Gives the new list, and why some were left out. */
+export function join(list, files) {
+  const large = files.filter((file) => file.size > LARGEST).map((file) => file.name);
+  const fit = files.filter((file) => file.size <= LARGEST);
+  const room = Math.max(0, MOST - list.length);
+  const says = [large.length > 0 && `${large.join(", ")} is larger than 10 MB, so it was left out.`, fit.length > room && `A message can have ${MOST} files at most.`];
+  return { list: [...list, ...fit.slice(0, room)], says: says.filter(Boolean).join(" ") };
+}
+
+/** Sends one file with `ask`, which hands a request to the program. Gives its name there. */
+export async function upload(ask, file) {
+  let item;
+  let at = 0;
+  do {
+    const part = new Uint8Array(await file.slice(at, at + PART).arrayBuffer());
+    const which = item ? { item, at } : { name: file.name };
+    const answer = await ask({ do: "attach", ...which, data: hex(part) });
+    item ??= answer.file;
+    at += part.length;
+  } while (at < file.size);
+  return item;
+}
+
+/** Sends all of them. When one fails, none stays there. */
+export async function uploadAll(ask, files) {
+  const sent = [];
+  try {
+    for (const file of files) sent.push(await upload(ask, file));
+  } catch (error) {
+    dropAll(ask, sent);
+    throw error;
+  }
+  return sent;
+}
+
+/** Takes back files whose message was not sent. What cannot be deleted now goes after a day. */
+export const dropAll = (ask, ids) => ids.forEach((item) => ask({ do: "detach", item }).catch(() => {}));
+
+/** What a message says when it has only files. */
+export const onlyFiles = (n) => (n === 1 ? "Look at the attached file." : "Look at the attached files.");

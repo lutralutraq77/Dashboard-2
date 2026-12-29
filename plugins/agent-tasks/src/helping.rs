@@ -14,6 +14,7 @@ use crate::{
     files::{Part, PartKind, is_id, new_id},
     models::Known,
     office::{Desk, Done, New, Office, State, Way, no},
+    record::Rights,
     record::{Choice, From, Lead, Level, Queued, Status, line},
     settings::{HELPER_ANSWER, LIMIT, LONGEST_MESSAGE, MINUTES},
 };
@@ -34,6 +35,8 @@ struct Wanted {
     effort: String,
     limit: f64,
     minutes: u32,
+    /// Read, if the lead may only read. Then its helper may not do more.
+    rights: Option<Rights>,
 }
 
 /// The lead takes `field` as: that helper is not here any more.
@@ -133,10 +136,12 @@ impl Office {
                     thinking: true,
                 },
                 role: None,
+                rights: wanted.rights.filter(|r| *r == Rights::Read),
             }],
             limit: wanted.limit.min(LIMIT),
             minutes: wanted.minutes.min(MINUTES),
             helper: None,
+            files: Vec::new(),
             news: hello(&title, server),
             leads: Some(Lead {
                 key: wanted.key,
@@ -158,6 +163,9 @@ impl Office {
         lead.job = wanted.job.clone();
         lead.dropped = false;
         lead.title = line(&wanted.title);
+        if wanted.rights == Some(Rights::Read) {
+            agent.rights = wanted.rights;
+        }
         // As from any other server: only so much more at a time
         agent.limit = wanted.limit.clamp(0.01, agent.spent() + LIMIT);
         agent.queue.push(Queued {

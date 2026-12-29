@@ -253,3 +253,35 @@ test("the rings show the two main limits, and another one only when it is nearly
   assert.deepEqual(names(side(85, {}, { signed_in: false })), []);
   assert.deepEqual(names({ name: "nas" }), []);
 });
+
+test("what a new agent may do follows the choice, then the role, then where it works", () => {
+  const now = (more) => words.rightsOf({ chosen: "", role: null, copy: false, far: false, ...more }).now;
+  assert.deepEqual([now({}), now({ copy: true })], ["ask", "edit"]);
+  assert.equal(now({ role: "read", copy: true }), "read");
+  assert.equal(now({ role: "read", chosen: "edit" }), "edit");
+  // On another server it changes files by itself only in its own copy
+  assert.equal(now({ chosen: "edit", far: true }), "ask");
+  assert.equal(now({ chosen: "edit", far: true, copy: true }), "edit");
+  assert.deepEqual(words.rightsOf({ far: true }).list, ["read", "ask"]);
+  assert.deepEqual(words.rightsUpTo("read"), ["read"]);
+});
+
+test("how a command ended is said in words", () => {
+  const says = (state, code = null) => words.ranSays({ state, code, took: 3000 });
+  assert.equal(says("running"), "It runs now.");
+  assert.equal(says("ended", 0), "It ended well after 3s.");
+  assert.equal(says("ended", 2), "It ended with error code 2 after 3s.");
+  assert.equal(says("ended"), "It ended with a crash after 3s.");
+  assert.equal(says("stopped"), "You stopped it after 3s.");
+  assert.match(says("too_long"), /longest a command may take/);
+});
+
+test("the agent gets the end of the output, in a fence that nothing inside closes", () => {
+  const run = { command: "make", folder: "/app", state: "ended", code: 1, took: 1000, output: "a\n```\nb\n", cut: false };
+  assert.equal(words.outputSays(run), "I ran this command in /app:\n```\nmake\n```\nIt ended with error code 1 after 1s.\nIt printed:\n````\na\n```\nb\n````");
+  assert.match(words.outputSays({ ...run, output: " \n" }), /It printed nothing\.$/);
+  const long = words.outputSays({ ...run, output: `first${"x".repeat(12_000)}` });
+  assert.ok(long.includes("The end of what it printed:") && !long.includes("first"));
+  assert.match(words.outputSays({ ...run, cut: true }), /The end of/);
+  assert.match(words.outputSays({ ...run, state: "stopped" }), /I stopped it/);
+});

@@ -377,3 +377,9 @@ test("a tile opens its agent, also when that server answers only later", async (
   store.openAgent("gone/a1");
   assert.equal(state.selected, "nas/a1");
 });
+
+test("the command that a person ran is kept for each agent, on every server", () => {
+  store.take({ type: "run", data: { agent: "a1", run: { id: "x1", state: "running" } }, server: "nas" });
+  assert.equal(state.runs.get("nas/a1").id, "x1");
+  assert.equal(state.runs.has("a1"), false);
+});

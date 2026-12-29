@@ -47,6 +47,7 @@ lets those people without a password.
   edits their agents and workflows, and starts them. Steps that only read run at once, so it can read what `alex` can read.
 - With `--allow-once` it can also say yes to each change they ask for. **That is nearly everything that `alex` can do here without
   sudo.** Whoever takes over the other server gets it too. Leave it out if you trust that server less than this one.
+  The same key also runs a command from an agent's answer, after its person has pressed Run.
 - A workflow that was changed from the other server runs without those questions when you start it here yourself. Look at it
   first if you did not change it.
 - The other server's plugins can ask for the same without anyone at the page, for example when a schedule there starts a

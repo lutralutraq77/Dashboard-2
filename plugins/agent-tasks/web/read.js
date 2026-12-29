@@ -54,6 +54,26 @@ export function read(text) {
   return blocks;
 }
 
+const SHELLS = ["bash", "sh", "shell", "zsh"];
+const SESSIONS = ["console", "shell-session", "terminal"];
+
+/** The command in a piece of code, or "" if it is none. In a copy of a terminal only the lines
+ * after a "$" are commands, the others are what they printed. */
+export function commandIn(language = "", text) {
+  const kind = language.toLowerCase();
+  if (![...SHELLS, ...SESSIONS].includes(kind)) return "";
+  const lines = text.split("\n");
+  if (!SESSIONS.includes(kind) && !lines.some((line) => line.startsWith("$ "))) return text.trim();
+  const found = [];
+  let goesOn = false;
+  for (const line of lines) {
+    if (line.startsWith("$ ")) found.push(line.slice(2));
+    else if (goesOn) found.push(line.replace(/^> /, ""));
+    goesOn = (goesOn || line.startsWith("$ ")) && line.endsWith("\\");
+  }
+  return found.join("\n").trim();
+}
+
 /** Parts of { kind: text | code | strong | step, text }. A mark of an unknown step is dropped. */
 export function inline(text, steps = []) {
   const parts = [];

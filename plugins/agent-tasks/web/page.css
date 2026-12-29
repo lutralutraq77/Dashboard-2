@@ -155,6 +155,7 @@ button.step:hover, .step[aria-expanded="true"] { background: var(--tint); }
 .two:empty { display: none; }
 .code { border-radius: var(--corners); background: var(--plot); box-shadow: inset 0 0 0 1px var(--line); overflow: hidden; }
 .code header { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 4px 6px 4px 12px; border-bottom: 1px solid var(--line); color: var(--muted); font-size: 13px; }
+.code header > :first-child { margin-right: auto; }
 .code pre { overflow: auto; padding: 10px 12px; }
 .code pre span { display: block; margin: 0 -12px; padding: 0 12px; white-space: pre; }
 .code pre .plus { background: color-mix(in srgb, var(--ok) 16%, transparent); color: inherit; }
@@ -195,7 +196,7 @@ button.step:hover, .step[aria-expanded="true"] { background: var(--tint); }
 .queue { padding: 6px 8px 6px 14px; }
 .queue header span { flex: 1; color: var(--muted); }
 .queue li { display: flex; align-items: center; gap: 10px; padding: 4px 0; border-top: 1px solid var(--line); }
-.queue li span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.queue li > span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .queue ul { max-height: 140px; margin-top: 6px; overflow-y: auto; }
 .asks { display: grid; gap: 10px; padding: 12px 14px 12px 17px; border-color: var(--warning); box-shadow: inset 3px 0 var(--warning); overflow-wrap: anywhere; }
 .asks .row { flex-wrap: wrap; }
@@ -208,7 +209,23 @@ button.step:hover, .step[aria-expanded="true"] { background: var(--tint); }
 .bar:focus-within { box-shadow: inset 0 0 0 2px var(--link); }
 .bar textarea { display: block; width: 100%; height: 46px; min-height: 46px; padding: 10px 10px 6px; border: 0; outline: 0; background: none; font-size: 16px; resize: none; }
 .bar textarea::placeholder { color: var(--muted); opacity: 1; }
+.bar.drop { box-shadow: inset 0 0 0 2px var(--accent); }
 .bar .row { flex-wrap: wrap; }
+.attached { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px 4px 2px; }
+.attached[hidden] { display: none; }
+.attached li { display: flex; align-items: center; gap: 8px; max-width: 260px; height: 40px; padding: 0 2px 0 8px; border-radius: var(--corners); background: var(--button); box-shadow: inset 0 0 0 1px var(--edge); font-size: 14px; }
+.attached img { width: 30px; height: 30px; margin-left: -4px; border-radius: 4px; object-fit: cover; }
+.attached span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.attached .icon, .file-name .icon { flex: none; width: 16px; height: 16px; }
+.file-name { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; color: var(--muted); font-size: 14px; }
+.file-name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.button.small.square { width: 34px; padding: 0; }
+.button.square .icon { width: 16px; height: 16px; }
+.button.square.down .icon { transform: rotate(180deg); }
+.run textarea { width: 100%; font: 13px/1.55 ui-monospace, "Cascadia Mono", Menlo, Consolas, monospace; }
+.run .code { padding: 0; }
+.run .code header { margin: 0; padding: 7px 12px; }
+.run .code pre { margin: 0; border: 0; box-shadow: none; background: none; max-height: 40vh; white-space: pre-wrap; overflow-wrap: anywhere; }
 .bar select { max-width: 200px; min-height: 34px; text-overflow: ellipsis; }
 .go { width: 46px; height: 36px; border: 0; border-radius: var(--corners); background: var(--accent); }
 .go::before { content: ""; display: block; width: 17px; height: 17px; margin: auto; background: var(--on-accent); clip-path: polygon(50% 4%, 92% 48%, 62% 48%, 62% 96%, 38% 96%, 38% 48%, 8% 48%); }
@@ -271,7 +288,7 @@ dialog > .work { margin-top: 14px; }
 .limits .field { flex: 1; }
 .ways { flex-wrap: wrap; align-items: flex-end; gap: 10px 20px; }
 .ways > .field:first-child:not(:nth-last-child(2)) { flex: 1 1 160px; }
-.ways select { min-height: 42px; width: 100%; }
+.ways select, #rights { min-height: 42px; width: 100%; }
 .ways .row { gap: 4px; }
 .ways .row .button { min-width: 42px; min-height: 42px; }
 .ways > .quiet { padding: 11px 0; }

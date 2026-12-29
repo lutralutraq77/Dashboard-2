@@ -1,8 +1,9 @@
 // The conversation, the question or permission that waits for the person, and the queue.
 
-import { h } from "/dom.js";
+import { h, icon } from "/dom.js";
 import { chosen, here, home, state } from "./store.js";
 import { changes, format } from "./text.js";
+import { mayRun, runningLine } from "./run.js";
 import { button, narrow, plusMinus } from "./side.js";
 import { count, firstNeed, sentWith, time } from "./words.js";
 
@@ -11,20 +12,22 @@ const built = new WeakMap();
 
 export function messages(list, agent, live = null, side = here()) {
   const steps = agent?.steps.map((step) => step.id) ?? [];
+  // Not in a chat that is only read: there is no agent whose folder a command could run in
+  const runs = Boolean(agent) && mayRun(side);
   const one = (message) => {
     const before = built.get(message);
-    if (before?.steps === steps.length) return before.el;
-    const el = draw(message, steps, false, side);
-    built.set(message, { el, steps: steps.length });
+    if (before?.steps === steps.length && before.runs === runs) return before.el;
+    const el = draw(message, steps, false, side, runs);
+    built.set(message, { el, steps: steps.length, runs });
     return el;
   };
   return [...list.map(one), ...(live ? [draw(live, steps, true, side)] : [])];
 }
 
-function draw(message, steps, live, side) {
+function draw(message, steps, live, side, runs = false) {
   // A finished element is kept as it is, so it never shares a key with one that still changes
-  const key = `${message.id}-${live ? "live" : steps.length}`;
-  if (message.from === "person") return h("div", { class: "mine", "data-key": key }, message.parts.map((part) => h("p", {}, part.text)), message.by && h("small", { class: "muted" }, `From the other agent, on ${message.by}`), message.auto && h("small", { class: "muted" }, "Sent by itself, because the job is finished"));
+  const key = `${message.id}-${live ? "live" : steps.length}${runs ? "-runs" : ""}`;
+  if (message.from === "person") return h("div", { class: "mine", "data-key": key }, message.parts.map((part) => (part.kind === "file" ? fileName(part.text) : h("p", {}, part.text))), message.by && h("small", { class: "muted" }, `From the other agent, on ${message.by}`), message.auto && h("small", { class: "muted" }, "Sent by itself, because the job is finished"));
   const parts = [];
   // Tools and thoughts that follow each other become one block that can be opened
   for (const part of message.parts) {
@@ -36,11 +39,13 @@ function draw(message, steps, live, side) {
   const show = ({ quiet, list }, at) => {
     if (quiet) return work(list, live && at === parts.length - 1);
     const [part] = list;
-    return part.kind === "problem" ? h("p", { class: "message" }, part.text) : format(part.text, steps);
+    return part.kind === "problem" ? h("p", { class: "message" }, part.text) : format(part.text, steps, runs);
   };
   const by = message.with && !live && [sentWith(message.with, side.models, side.locals, side.older), message.took > 0 && time(message.took)].filter(Boolean).join(", ");
   return h("div", { class: "theirs", "data-key": key }, parts.map(show), live && !message.parts.length && h("p", { class: "muted" }, "Starting"), by && h("p", { class: "by" }, by));
 }
+
+const fileName = (name) => h("span", { class: "file-name", title: name }, icon("file"), h("span", {}, name));
 
 /** What an agent did between two pieces of text. The newest part is shown while it works. */
 function work(list, now) {
@@ -76,17 +81,35 @@ export function waiting() {
   const agent = chosen();
   if (!agent || state.view === "new") return [];
   const need = firstNeed(agent);
-  return [agent.queue.length > 0 && queue(agent), need && (need.permission ? permission(need) : question(need))];
+  return [runningLine(), agent.queue.length > 0 && queue(agent), need && (need.permission ? permission(need) : question(need))];
 }
 
 function queue(agent) {
-  const side = here();
   const held = !agent.live && agent.status !== "running";
+  // An answer goes first, so it has no place to change
+  const moves = agent.queue.filter((item) => !item.answer);
   return h(
     "div",
     { class: "queue", "data-key": "queue" },
-    h("header", { class: "row" }, h("span", {}, `${held ? "On hold" : "Up next"}, ${count(agent.queue.length, "message")}`), held && button("Continue", "continue"), agent.queue.some((item) => !item.answer) && button("Clear", "clear")),
-    h("ul", {}, agent.queue.map((item) => h("li", { "data-key": item.id }, h("span", {}, item.text), item.by && h("small", { class: "muted" }, `From the other agent, on ${item.by}`), h("small", { class: "muted" }, sentWith(item.with, side.models, side.locals, side.older)), !item.answer && button("Remove", "unqueue", { "data-id": item.id })))),
+    h("header", { class: "row" }, h("span", {}, `${held ? "On hold" : "Up next"}, ${count(agent.queue.length, "message")}`), held && button("Continue", "continue"), moves.length > 0 && button("Clear", "clear")),
+    h("ul", {}, agent.queue.map((item) => queued(agent, item, moves))),
+  );
+}
+
+function queued(agent, item, moves) {
+  const side = here();
+  const at = moves.indexOf(item);
+  const files = (agent.files ?? []).filter((file) => file.to === item.id);
+  const small = (name, words, what, more) => h("button", { type: "button", class: "button small square", "data-do": what, "data-id": item.id, title: words, "aria-label": words, ...more }, icon(name));
+  const move = (how, off) => small("up", `Move ${how}`, "queue-move", { "data-how": how, disabled: off, class: `button small square ${how}` });
+  return h(
+    "li",
+    { "data-key": item.id },
+    h("span", {}, item.text),
+    files.length > 0 && h("small", { class: "muted", title: files.map((file) => file.name).join("\n") }, count(files.length, "file")),
+    item.by && h("small", { class: "muted" }, `From the other agent, on ${item.by}`),
+    h("small", { class: "muted" }, sentWith(item.with, side.models, side.locals, side.older)),
+    !item.answer && [moves.length > 1 && [move("up", at === 0), move("down", at === moves.length - 1)], !item.by && small("pen", "Edit", "queue-edit"), small("close", "Remove", "unqueue")],
   );
 }
 

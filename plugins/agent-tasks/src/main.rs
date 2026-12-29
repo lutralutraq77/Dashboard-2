@@ -2,6 +2,7 @@
 //! as that person. AGENTS.md in this folder says where things are.
 
 mod api;
+mod attach;
 mod auto;
 mod claude;
 mod commands;
@@ -21,6 +22,7 @@ mod plan;
 mod record;
 mod run;
 mod settings;
+mod shell;
 mod step;
 mod stream;
 #[cfg(test)]

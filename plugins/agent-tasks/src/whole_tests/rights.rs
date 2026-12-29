@@ -1,0 +1,136 @@
+//! What an agent may do without asking.
+
+use super::{moves::linked, *};
+
+impl Place {
+    fn start_with(&self, more: Value) -> String {
+        let mut new = json!({ "do": "start", "text": "Hello", "folder": self.project });
+        for (key, value) in more.as_object().unwrap() {
+            new[key] = value.clone();
+        }
+        self.ok(new)["id"].as_str().unwrap().to_string()
+    }
+
+    /// The arguments that the program was started with the last time.
+    fn last_args(&self) -> String {
+        let args = self.file("args");
+        let at = args.rfind("-p --output-format").unwrap();
+        args[at..].to_string()
+    }
+}
+
+#[test]
+fn without_a_choice_everything_stays_as_it_was() {
+    let place = Place::new();
+    for (own_copy, rights, mode) in [(true, "edit", "acceptEdits"), (false, "ask", "default")] {
+        let id = place.start("Hello", own_copy);
+        assert_eq!(place.is(&id, "done")["rights"], rights);
+        let args = place.last_args();
+        assert!(
+            args.contains(&format!("--permission-mode {mode}")),
+            "{args}"
+        );
+        assert!(!args.contains("--tools"), "{args}");
+    }
+}
+
+#[test]
+fn an_agent_that_may_only_read_never_gets_to_do_more() {
+    let place = Arc::new(Place::new());
+    let id = place.start_with(json!({ "text": "wait", "rights": "read", "own_copy": true }));
+    place.works(&id);
+    let args = place.last_args();
+    assert!(args.contains("--permission-mode default"));
+    assert!(args.contains("--tools Read,Glob,Grep,WebFetch,WebSearch,AskUserQuestion"));
+    assert!(args.contains("--strict-mcp-config"));
+    assert!(args.contains("You may only read here"));
+    // Not even with a yes from before
+    let desk = place.office.desk(&id).unwrap();
+    let make = json!({ "command": "make" });
+    desk.lock().agent.grant("Bash", &make, false);
+    for (tool, input) in [
+        ("Bash", make),
+        ("Write", json!({ "file_path": "a", "content": "b" })),
+        ("mcp__other__do", json!({})),
+    ] {
+        let answer = place.wish(&id, tool, input).join().unwrap();
+        assert_eq!(answer["behavior"], "deny", "{tool}");
+    }
+    assert_eq!(place.agent(&id)["asks"], json!([]), "nobody is asked");
+    // The web is still asked for
+    let waiting = place.wish(&id, "WebFetch", json!({ "url": "https://example.org" }));
+    place.until(&id, "asking", |a| a["status"] == "blocked");
+    place.ok(json!({ "do": "stop", "id": id }));
+    waiting.join().unwrap();
+    place.is(&id, "paused");
+}
+
+#[test]
+fn a_person_changes_what_an_agent_may_do() {
+    let place = Place::new();
+    let id = place.start("Hello", false);
+    place.is(&id, "done");
+    let rights = |to: &str| json!({ "do": "rights", "id": id, "rights": to });
+    place.refused(rights("everything"));
+    place.refused(json!({ "do": "rights", "id": id }));
+    let program = Caller {
+        by: By {
+            kind: Kind::Agent,
+            name: "x".into(),
+        },
+        ..alex()
+    };
+    assert!(
+        place
+            .office
+            .answer_request(&program, rights("edit"))
+            .is_err()
+    );
+    // From another server only less
+    let far = |request: Value| place.office.answer_request(&linked(true), request);
+    assert!(far(rights("edit")).is_err());
+    far(rights("read")).unwrap();
+    assert!(far(rights("ask")).is_err());
+    assert_eq!(place.agent(&id)["rights"], "read");
+    place.ok(rights("edit"));
+    let lines = place.agent(&id)["log"].as_array().unwrap().len();
+    place.ok(rights("edit"));
+    assert_eq!(place.agent(&id)["log"].as_array().unwrap().len(), lines);
+    place.ok(json!({ "do": "send", "id": id, "text": "Hello" }));
+    place.until(&id, "done again", |_| place.texts(&id).len() == 4);
+    assert!(place.last_args().contains("--permission-mode acceptEdits"));
+}
+
+#[test]
+fn a_role_brings_what_its_agents_may_do() {
+    let place = Place::new();
+    let id = place.start_with(json!({ "role": "Reviewer" }));
+    assert_eq!(place.is(&id, "done")["rights"], "read");
+    let id = place.start_with(json!({ "role": "Reviewer", "rights": "ask" }));
+    assert_eq!(place.is(&id, "done")["rights"], "ask");
+    place.ok(json!({ "do": "role-save", "name": "Quick", "rights": "edit" }));
+    place.refused(json!({ "do": "role-save", "name": "Quick", "rights": "all" }));
+    let id = place.start_with(json!({ "role": "Quick" }));
+    assert_eq!(place.is(&id, "done")["rights"], "edit");
+
+    let quick = || {
+        let everything = place.ok(json!({ "get": "everything" }));
+        let roles = everything["roles"].as_array().unwrap().clone();
+        roles.into_iter().find(|r| r["name"] == "Quick").unwrap()
+    };
+    place.ok(json!({ "do": "role-save", "was": "Quick", "name": "Quick", "text": "Be quick" }));
+    assert_eq!(quick()["rights"], "edit");
+    place.ok(json!({ "do": "role-save", "was": "Quick", "name": "Quick", "rights": null }));
+    assert_eq!(quick()["rights"], Value::Null);
+    place.ok(json!({ "do": "role-save", "was": "Quick", "name": "Quick", "rights": "edit" }));
+
+    // Through the link nobody gets an agent that changes the project itself without asking
+    let new = |more: &str| {
+        let mut new = json!({ "do": "start", "text": "Hello", "folder": place.project });
+        new[more] = if more == "role" { "Quick" } else { "edit" }.into();
+        place.office.answer_request(&linked(true), new)
+    };
+    assert!(new("rights").is_err());
+    let id = new("role").unwrap()["id"].as_str().unwrap().to_string();
+    assert_eq!(place.is(&id, "done")["rights"], "ask");
+}
