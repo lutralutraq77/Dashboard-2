@@ -21,7 +21,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use crate::{
     agents::{Agent, Agents},
     config::LiveConfig,
-    defaults, pam,
+    container, defaults, pam,
 };
 
 /// Everything the helper can be asked to do.
@@ -115,6 +115,9 @@ fn agent_in(
 
 /// Starts or stops the units of `mainlib-session@` and `mainlib-act@`.
 fn session_units(action: &str, uid: Option<u32>) -> Result<(), String> {
+    if container::inside() {
+        return container::ask(Path::new(defaults::PARTS_SOCKET), action, uid);
+    }
     let which = uid.map_or("*".to_string(), |uid| uid.to_string());
     let mut units = Vec::new();
     for part in ["session", "act"] {

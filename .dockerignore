@@ -1,0 +1,8 @@
+# What the image is built from, and nothing else
+*
+!Cargo.toml
+!Cargo.lock
+!crates
+!plugins
+!web
+!install

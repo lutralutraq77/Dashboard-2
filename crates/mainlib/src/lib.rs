@@ -9,6 +9,7 @@ pub mod cert;
 pub mod change;
 pub mod command;
 pub mod config;
+pub mod container;
 pub mod dashboards;
 pub mod defaults;
 pub mod end;

@@ -14,7 +14,7 @@ use super::{
     live::Places,
     manifest::{Manifest, Permission, Settings},
 };
-use crate::{config::save, defaults, helper::uid_of};
+use crate::{config::save, container, defaults, helper::uid_of};
 
 const HELP: &str = "Plugins of the dashboard. Run these with sudo.
 
@@ -35,6 +35,9 @@ pub struct Outside<'a> {
 }
 
 pub fn run(args: &[String]) -> Result<(), String> {
+    if container::inside() {
+        return Err(container::NO_PLUGINS.into());
+    }
     let systemctl = |args: &[&str]| {
         let output = Command::new("systemctl")
             .args(args)

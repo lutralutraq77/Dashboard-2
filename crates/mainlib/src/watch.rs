@@ -15,7 +15,7 @@ pub mod vms;
 use std::{
     io::{BufRead, BufReader, Read, Write},
     os::unix::net::UnixStream,
-    path::PathBuf,
+    path::{Path, PathBuf},
     time::Duration,
 };
 
@@ -27,7 +27,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::{
-    defaults,
+    container, defaults,
+    runs::services,
     sources::{Reading, Source},
 };
 
@@ -43,6 +44,10 @@ pub enum Look {
     Vms,
     /// The names of the files that are open in shares.
     OpenFiles,
+    /// What `systemctl` says about services and timers, for a web service in a container.
+    Units,
+    UnitDetails,
+    UnitFiles,
 }
 
 #[derive(Debug, Deserialize, PartialEq, Serialize)]
@@ -77,6 +82,15 @@ pub trait Looker {
     fn look(&mut self) -> Result<Option<Value>, String>;
 }
 
+/// Asks `systemctl` one of the three things in `runs/services.rs`.
+struct Units(Vec<&'static str>);
+
+impl Looker for Units {
+    fn look(&mut self) -> Result<Option<Value>, String> {
+        services::systemctl(&self.0).map(|text| Some(text.into()))
+    }
+}
+
 fn looker(look: Look) -> Box<dyn Looker> {
     let root = std::path::Path::new("/");
     match look {
@@ -87,6 +101,9 @@ fn looker(look: Look) -> Box<dyn Looker> {
         Look::Shares => Box::new(shares::Shares::new(root)),
         Look::Vms => Box::new(vms::Vms::new(root)),
         Look::OpenFiles => Box::new(shares::OpenFiles(shares::Shares::new(root))),
+        Look::Units => Box::new(Units(services::LIST.to_vec())),
+        Look::UnitDetails => Box::new(Units(services::details_words())),
+        Look::UnitFiles => Box::new(Units(services::FILES.to_vec())),
     }
 }
 
@@ -138,6 +155,9 @@ fn serve(
             other => other.insert((look, looker(look))),
         };
         let answer = match looker.look() {
+            Ok(Some(details)) if container::inside() => Answer::Found {
+                details: only_look(details),
+            },
             Ok(Some(details)) => Answer::Found { details },
             Ok(None) => Answer::Absent,
             Err(error) => Answer::Error { error },
@@ -153,6 +173,16 @@ fn serve(
             return Ok(None);
         }
     }
+}
+
+/// Takes out what could be done with pools and drives, which a container cannot reach.
+fn only_look(mut details: Value) -> Value {
+    for one in details.as_array_mut().into_iter().flatten() {
+        if let Some(can) = one.get_mut("can") {
+            *can = Value::Array(Vec::new());
+        }
+    }
+    details
 }
 
 type Tell = Box<dyn Fn(Result<&Value, &str>) + Send>;
@@ -217,6 +247,25 @@ impl Watched {
             return Err(std::io::ErrorKind::ConnectionReset.into());
         }
         Ok(serde_json::from_str(&line)?)
+    }
+}
+
+/// Asks the watcher for one thing, and hangs up. It may take as long as a list of services.
+pub fn ask_once(socket: &Path, look: Look) -> Result<Value, String> {
+    let talk = || {
+        let mut stream = UnixStream::connect(socket)?;
+        stream.set_read_timeout(Some(defaults::SERVICES_TIME))?;
+        writeln!(stream, "{}", serde_json::to_string(&Request::Look(look))?)?;
+        let mut line = String::new();
+        let mut limited = BufReader::new(stream.take(defaults::MOST_WATCHED));
+        limited.read_line(&mut line)?;
+        Ok::<_, std::io::Error>(serde_json::from_str(&line)?)
+    };
+    match talk() {
+        Ok(Answer::Found { details }) => Ok(details),
+        Ok(Answer::Absent) => Ok(Value::Null),
+        Ok(Answer::Error { error }) => Err(error),
+        Err(error) => Err(format!("the watcher did not answer: {error}")),
     }
 }
 
@@ -330,6 +379,38 @@ mod tests {
             assert_eq!(told[2], Ok(Value::Null));
             assert!(told[3].as_ref().unwrap_err().contains("did not answer"));
         }
+    }
+
+    #[test]
+    fn one_question_gets_one_answer() {
+        let socket = temp_dir().join("watch.sock");
+        assert!(ask_once(&socket, Look::Units).is_err());
+        let listener = UnixListener::bind(&socket).unwrap();
+        thread::spawn(move || {
+            for look in [Look::Units, Look::UnitDetails, Look::UnitFiles] {
+                let stream = listener.accept().unwrap().0;
+                let input = BufReader::new(stream.try_clone().unwrap());
+                let answer = move |asked| -> Box<dyn Looker> {
+                    assert_eq!(asked, look);
+                    let words = [Ok(Some(json!("web.service"))), Ok(None), Err("no".into())];
+                    Box::new(Fake(vec![
+                        words[look as usize - Look::Units as usize].clone(),
+                    ]))
+                };
+                serve(input, stream, answer).unwrap();
+            }
+        });
+        assert_eq!(ask_once(&socket, Look::Units), Ok(json!("web.service")));
+        assert_eq!(ask_once(&socket, Look::UnitDetails), Ok(Value::Null));
+        assert_eq!(ask_once(&socket, Look::UnitFiles), Err("no".into()));
+    }
+
+    #[test]
+    fn in_a_container_pools_and_drives_are_only_looked_at() {
+        let seen = json!([{ "name": "tank", "can": ["scrub"] }, { "name": "sda" }]);
+        let left = json!([{ "name": "tank", "can": [] }, { "name": "sda" }]);
+        assert_eq!(only_look(seen), left);
+        assert_eq!(only_look(json!({ "cards": 1 })), json!({ "cards": 1 }));
     }
 
     #[test]

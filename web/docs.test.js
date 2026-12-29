@@ -6,7 +6,7 @@ import { test } from "node:test";
 
 const at = (path, from = new URL("../", import.meta.url)) => new URL(path, from);
 const read = (path) => readFileSync(at(path), "utf8");
-const PAGES = ["README.md", "docs/INSTALL.md", "docs/GUIDE.md", "docs/SECURITY.md"];
+const PAGES = ["README.md", "docs/INSTALL.md", "docs/CONTAINER.md", "docs/GUIDE.md", "docs/SECURITY.md"];
 
 /** The names that GitHub gives to the headings of a page, for links to them. */
 function headings(text) {

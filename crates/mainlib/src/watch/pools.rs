@@ -12,7 +12,13 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::Looker;
-use crate::{command, defaults, runs::times, sources::filesystems::on_devices};
+use crate::{
+    command,
+    container::{self, path_inside, path_outside},
+    defaults,
+    runs::times,
+    sources::filesystems::on_devices,
+};
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Pool {
@@ -210,8 +216,9 @@ fn mounted(mounts: &str, devices: &HashSet<String>) -> Option<String> {
         let mut after = after.split(' ');
         let kind = after.next()?;
         let device = after.next()?.rsplit('/').next()?;
-        let place = before.split(' ').nth(4)?;
-        (kind == "btrfs" && devices.contains(device)).then(|| place.replace("\\040", " "))
+        let place = before.split(' ').nth(4)?.replace("\\040", " ");
+        let place = path_outside(&place, container::outside())?;
+        (kind == "btrfs" && devices.contains(device)).then_some(place)
     });
     places.min_by_key(String::len)
 }
@@ -248,7 +255,9 @@ fn btrfs(root: &Path) -> Vec<Pool> {
             (1, _) => ("degraded", Some("1 drive is missing".into())),
             (n, _) => ("degraded", Some(format!("{n} drives are missing"))),
         };
-        let space = place.as_deref().and_then(|place| statvfs(place).ok());
+        let space = place
+            .as_deref()
+            .and_then(|place| statvfs(&path_inside(place, container::outside())).ok());
         let space = space.map(|s| {
             let unit = s.fragment_size();
             (
@@ -326,6 +335,7 @@ fn scrub(text: &str) -> Option<Check> {
 fn zfs() -> Result<Vec<Pool>, String> {
     let zpool = |args: &[&str]| match command::run("zpool", args, defaults::COMMAND_TIME)? {
         Some(output) => output.good("zpool"),
+        None if container::inside() => Err("a container cannot ask ZFS".into()),
         None => Err("zpool is missing; install the ZFS tools".into()),
     };
     let list = zpool(&["list", "-Hp", "-o", "name,size,allocated,free,health"])?;

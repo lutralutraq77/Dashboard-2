@@ -13,6 +13,7 @@ web files and no web libraries.
 | `.../config.rs` | The settings file, and keeping the last good one |
 | `.../change.rs` | `mainlib set`: changes one setting in the file, for people and for the switches on the page |
 | `.../helper.rs`, `pam.rs` | The root helper: its fixed list of requests, and the password check |
+| `.../container.rs` | `mainlib container`: starts the parts where there is no systemd, and says what cannot be seen from a container |
 | `.../session.rs` | The session process: runs as the signed-in person and looks after their files |
 | `.../act.rs` | The act process: runs actions and terminals with the rights of the signed-in person, and asks sudo for more |
 | `.../actions.rs`, `web/actions.rs` | The one list of actions and the command behind each; running one exactly once |
@@ -78,6 +79,7 @@ web files and no web libraries.
 | `web/theme.js` | Light and dark, and themes |
 | `crates/mainlib/tests/` | The program run as systemd and the installer run it |
 | `install/` | Installer, systemd units, example settings, and `test/` to try it on other Linuxes |
+| `compose.yaml`, `install/container/` | The image and how it starts. `try.sh` tries it on a throwaway server, and GitHub runs it for every pull request |
 | `docs/` | `PLAN.md` says what is planned, `STATUS.md` what is done, `PLUGINS.md` how plugins work |
 
 ## Run and check
@@ -176,6 +178,10 @@ From another computer, send `{"text": "help"}` to `/api/commands` with
 **Add a request to the API.** Add a route in `router()` in `web.rs`. Start its function with
 `app.session(...)`, and answer errors with `ApiError`. Add it to the test that tries everything
 without signing in.
+
+**Add something that looks at the server.** In the container, `/` is not the server: files are below
+`container::outside()`, and programs of the server are missing. Use that folder, or add it to `unseen()` in
+`container.rs`, so that it never shows the container in place of the server.
 
 **Add a setting.** Add it to `Config` in `config.rs` with a default, check it in `check()`, and
 explain it in `install/config.example.yaml`.

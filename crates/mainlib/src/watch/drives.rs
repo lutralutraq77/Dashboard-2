@@ -12,7 +12,12 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::{Looker, pools::size_of};
-use crate::{command, defaults, sources::filesystems::on_devices};
+use crate::{
+    command,
+    container::{self, path_inside},
+    defaults,
+    sources::filesystems::on_devices,
+};
 
 /// Not drives, or drives that only exist in software.
 const LEFT_OUT: [&str; 13] = [
@@ -178,7 +183,9 @@ fn fullness(root: &Path) -> HashMap<String, f64> {
         let mut on = HashSet::new();
         for device in devices {
             // `/dev/mapper/NAME` is a link to the name that Linux uses.
-            let real = Path::new(&device).canonicalize().unwrap_or(device.into());
+            let real = path_inside(&device, container::outside())
+                .canonicalize()
+                .unwrap_or(device.into());
             let name = real
                 .file_name()
                 .unwrap_or_default()
@@ -322,6 +329,9 @@ fn ask(name: &str) -> Health {
         &device,
     ];
     match command::run("smartctl", &args, defaults::COMMAND_TIME) {
+        Ok(None) if container::inside() => {
+            Health::unknown("a container cannot ask a drive for its health")
+        }
         Ok(None) => Health::unknown("install smartmontools to see its health"),
         // The number it ends with has a bit for each thing it noticed, so the text decides.
         Ok(Some(output)) => match serde_json::from_str(&output.text) {

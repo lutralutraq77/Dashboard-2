@@ -14,6 +14,7 @@ use mainlib::{
     agents::{self, Agents},
     care, cert, change,
     config::{Config, LiveConfig},
+    container,
     dashboards::{self, files::Kind},
     defaults, end,
     helper::{self, HelperClient},
@@ -55,6 +56,7 @@ const HELP: &str = "Dashboard for one Linux server.
   mainlib set                 change a setting, such as who may sign in; it explains itself
   mainlib pool VERB NAME      scrub a pool, or pause, resume or cancel that, as root
   mainlib drive VERB NAME     test a drive (short, long), or send it to sleep or wake it, as root
+  mainlib container           run all parts inside a container (docker compose starts this)
   mainlib version
 
 Options, all with a default:
@@ -138,6 +140,9 @@ fn main() -> ExitCode {
     if role == "set" {
         let args = args.collect::<Vec<_>>();
         return finish(change::run(Path::new(defaults::CONFIG_FILE), &args));
+    }
+    if role == "container" {
+        return finish(container::run(&args.collect::<Vec<_>>()));
     }
     if role == "plugin" {
         return finish(install::run(&args.collect::<Vec<_>>()));
@@ -321,6 +326,9 @@ fn run_web(options: Options) -> Result<(), String> {
     let check_images = move || settings.current().check_images;
     let (watcher, services) = (&options.watcher, &options.services);
     sources.extend(runs::all(root, watcher, services, check_images));
+    if container::inside() {
+        container::replace_unseen(&mut sources, container::outside());
+    }
     runtime
         .block_on(async {
             let listen = config.current().listen.clone();

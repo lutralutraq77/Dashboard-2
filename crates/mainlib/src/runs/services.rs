@@ -14,8 +14,9 @@ use serde_json::json;
 use super::{Seen, times};
 use crate::{
     command::run,
-    defaults, now,
+    container, defaults, now,
     sources::{Reading, Source},
+    watch::{self, Look},
 };
 
 const DETAILS: &str = "-p Id,Description,LoadState,ActiveState,SubState,Result,ExecMainStatus,\
@@ -204,7 +205,11 @@ impl Services {
             read_at: None,
             took: Duration::ZERO,
             details: serde_json::Value::Null,
-            systemctl,
+            systemctl: if container::inside() {
+                through_watcher
+            } else {
+                systemctl
+            },
         }
     }
 
@@ -215,7 +220,42 @@ impl Services {
     }
 }
 
-fn systemctl(args: &[&str]) -> Result<String, String> {
+/// The three things that are asked. The watcher runs the same for the container.
+pub const LIST: [&str; 7] = [
+    "list-units",
+    "--all",
+    "--type=service,timer",
+    "--plain",
+    "--no-legend",
+    "--full",
+    "--no-pager",
+];
+pub const FILES: [&str; 5] = [
+    "list-unit-files",
+    "--type=service",
+    "--plain",
+    "--no-legend",
+    "--no-pager",
+];
+
+pub fn details_words() -> Vec<&'static str> {
+    let start = ["show", "*.service", "*.timer", "--no-pager"];
+    start.into_iter().chain(DETAILS.split(' ')).collect()
+}
+
+/// The user of the web service is not known outside of its container, so systemd of the server
+/// does not talk to it. It does talk to the watcher.
+fn through_watcher(args: &[&str]) -> Result<String, String> {
+    let look = match args[0] {
+        "list-units" => Look::Units,
+        "show" => Look::UnitDetails,
+        _ => Look::UnitFiles,
+    };
+    let said = watch::ask_once(Path::new(defaults::WATCH_SOCKET), look)?;
+    Ok(said.as_str().unwrap_or_default().to_string())
+}
+
+pub fn systemctl(args: &[&str]) -> Result<String, String> {
     let output = run("systemctl", args, defaults::SERVICES_TIME)?;
     output.ok_or("systemctl is missing")?.good("systemctl")
 }
@@ -260,31 +300,15 @@ impl Source for Services {
         if !self.root.join("run/systemd/system").exists() {
             return Ok(Reading::Absent);
         }
-        let list = (self.systemctl)(&[
-            "list-units",
-            "--all",
-            "--type=service,timer",
-            "--plain",
-            "--no-legend",
-            "--full",
-            "--no-pager",
-        ])?;
+        let list = (self.systemctl)(&LIST)?;
         // The dashboard's own helpers come and go with each question.
         let own = |line: &&str| !OWN.iter().any(|own| line.contains(own));
         let list: String = list.lines().filter(own).collect::<Vec<_>>().join("\n");
         let age = self.read_at.map(|at| at.elapsed());
         if is_due(age, self.took, list != self.list) {
             let began = Instant::now();
-            let mut args = vec!["show", "*.service", "*.timer", "--no-pager"];
-            args.extend(DETAILS.split(' '));
-            let text = (self.systemctl)(&args)?;
-            let files = (self.systemctl)(&[
-                "list-unit-files",
-                "--type=service",
-                "--plain",
-                "--no-legend",
-                "--no-pager",
-            ])?;
+            let text = (self.systemctl)(&details_words())?;
+            let files = (self.systemctl)(&FILES)?;
             let mut units = blocks(&text);
             // Names that others only mention, and that are not on this server.
             units.retain(|unit| get(unit, "LoadState") == "loaded");

@@ -11,6 +11,7 @@ use serde::Serialize;
 use serde_json::json;
 
 use super::{Reading, Source, read_text};
+use crate::container::{self, path_inside, path_outside};
 
 const LOCAL_TYPES: [&str; 9] = [
     "ext2", "ext3", "ext4", "xfs", "btrfs", "zfs", "f2fs", "bcachefs", "jfs",
@@ -18,12 +19,15 @@ const LOCAL_TYPES: [&str; 9] = [
 
 pub struct Filesystems {
     root: PathBuf,
+    /// Where the server is mounted, which is `/` unless this runs in a container.
+    outside: PathBuf,
 }
 
 impl Filesystems {
     pub fn new(root: &Path) -> Self {
         Self {
             root: root.to_path_buf(),
+            outside: container::outside().to_path_buf(),
         }
     }
 }
@@ -73,13 +77,14 @@ fn unescape(text: &str) -> String {
 
 /// Local mounts, each device once. If there are none, the root folder alone, which is all
 /// there is to see inside a container. Containers also have single files mounted from the
-/// server outside, which `is_folder` keeps out.
-fn mounts(text: &str, is_folder: impl Fn(&str) -> bool) -> Vec<Mount> {
+/// server outside, which `is_folder` keeps out. In the container of the dashboard itself, the
+/// server is mounted at `outside`: then only what is in there counts, by its name on the server.
+fn mounts(text: &str, outside: &Path, is_folder: impl Fn(&str) -> bool) -> Vec<Mount> {
     let all: Vec<(Mount, String)> = text
         .lines()
         .filter_map(|line| {
             let (before, after) = line.split_once(" - ")?;
-            let path = unescape(before.split(' ').nth(4)?);
+            let path = path_outside(&unescape(before.split(' ').nth(4)?), outside)?;
             let mut after = after.split(' ');
             let kind = after.next()?.to_string();
             let source = unescape(after.next()?);
@@ -133,10 +138,11 @@ fn percent(used: u64, free: u64) -> f64 {
 /// because its pools know better.
 pub fn on_devices(root: &Path) -> Vec<(String, u64, u64)> {
     let text = read_text(&root.join("proc/self/mountinfo")).unwrap_or_default();
-    let mounts = mounts(&text, |path| Path::new(path).is_dir()).into_iter();
+    let outside = container::outside();
+    let mounts = mounts(&text, outside, |path| path_inside(path, outside).is_dir()).into_iter();
     let mounts = mounts.filter(|mount| mount.kind != "zfs" && mount.device.starts_with("/dev/"));
     let spaces = mounts.filter_map(|mount| {
-        let stat = statvfs(Path::new(&mount.path)).ok()?;
+        let stat = statvfs(&path_inside(&mount.path, outside)).ok()?;
         let unit = stat.fragment_size();
         let used = (stat.blocks() - stat.blocks_free()) * unit;
         Some((mount.device, used, stat.blocks_available() * unit))
@@ -156,9 +162,10 @@ impl Source for Filesystems {
     fn read(&mut self) -> Result<Reading, String> {
         let text = read_text(&self.root.join("proc/self/mountinfo"))?;
         let mut spaces = Vec::new();
-        for mount in mounts(&text, |path| Path::new(path).is_dir()) {
+        let real = |path: &str| path_inside(path, &self.outside);
+        for mount in mounts(&text, &self.outside, |path| real(path).is_dir()) {
             // A mount this service may not look into is left out, not an error.
-            let Ok(stat) = statvfs(Path::new(&mount.path)) else {
+            let Ok(stat) = statvfs(&real(&mount.path)) else {
                 continue;
             };
             let block = stat.fragment_size();
@@ -166,10 +173,7 @@ impl Source for Filesystems {
                 continue;
             }
             let used = |s: &Statvfs| (s.blocks() - s.blocks_free()) * s.fragment_size();
-            let parts = mount
-                .parts
-                .iter()
-                .filter_map(|p| statvfs(Path::new(p)).ok());
+            let parts = mount.parts.iter().filter_map(|p| statvfs(&real(p)).ok());
             spaces.push(Space {
                 path: mount.path,
                 kind: mount.kind,
@@ -205,7 +209,7 @@ mod tests {
 28 1 0:43 / /mnt/nas rw - nfs4 nas:/films rw
 29 1 0:44 / /tmp rw - tmpfs tmpfs rw
 ";
-        let found: Vec<_> = mounts(text, |_| true)
+        let found: Vec<_> = mounts(text, Path::new("/"), |_| true)
             .into_iter()
             .map(|m| (m.path, m.device))
             .collect();
@@ -226,7 +230,7 @@ mod tests {
 29 1 0:43 / /tank/music/live rw - zfs tank/music rw
 30 1 0:44 / /other rw - zfs other rw
 ";
-        let found = mounts(text, |_| true);
+        let found = mounts(text, Path::new("/"), |_| true);
         assert_eq!(found.len(), 2);
         assert_eq!(found[0].parts, ["/tank/films", "/tank/music/live"]);
         assert!(found[1].parts.is_empty());
@@ -236,10 +240,36 @@ mod tests {
     fn a_container_shows_its_root_folder() {
         let text = "1 0 0:9 / / rw - overlay overlay rw\n2 1 0:5 / /proc rw - proc proc rw\n\
                     3 1 8:2 /x/hosts /etc/hosts rw - ext4 /dev/sda2 rw\n";
-        let found = mounts(text, |path| path != "/etc/hosts");
+        let found = mounts(text, Path::new("/"), |path| path != "/etc/hosts");
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].path, "/");
-        assert!(mounts("", |_| true).is_empty());
+        assert!(mounts("", Path::new("/"), |_| true).is_empty());
+    }
+
+    #[test]
+    fn in_the_container_only_the_server_counts() {
+        let text = "\
+1 0 0:9 / / rw - overlay overlay rw
+2 1 8:2 / /host ro - ext4 /dev/sda2 rw
+3 1 8:2 /home /home rw - ext4 /dev/sda2 rw
+4 2 8:3 / /host/srv/films ro - xfs /dev/sdb1 rw
+5 1 8:4 / /hostile rw - ext4 /dev/sdc1 rw
+";
+        let found: Vec<_> = mounts(text, Path::new("/host"), |_| true)
+            .into_iter()
+            .map(|m| (m.path, m.device))
+            .collect();
+        let expected = [("/", "/dev/sda2"), ("/srv/films", "/dev/sdb1")];
+        assert_eq!(found, expected.map(|(a, b)| (a.to_string(), b.to_string())));
+        // Without the mount there is nothing to show, and never the container itself
+        assert!(
+            mounts(
+                "1 0 0:9 / / rw - overlay o rw\n",
+                Path::new("/host"),
+                |_| true
+            )
+            .is_empty()
+        );
     }
 
     #[test]

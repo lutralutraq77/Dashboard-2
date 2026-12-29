@@ -95,6 +95,9 @@ answer leaves the page by itself, with one line that says so.
 **Agents on both servers.** An agent can lead on this server and give work to a helper on the other one. The plan shows
 where each step is done, both share one spending limit, and what waits for a server goes on when it is back.
 
+**In a container.** `compose.yaml` runs the dashboard with Docker Compose. `CONTAINER.md` says what works that way.
+Plugins, terminals, updates, virtual machines and shares do not.
+
 **The Blender plugin.** Blender without a display: a 3D view to move and change objects, scripts, a
 render queue and undo. Each job runs locked away from the person's other files and the network. Its
 `AGENTS.md` explains it.
@@ -206,9 +209,12 @@ A comparison with the mock-up, page by page, and a list of what stays different.
   server and moved here.
 - The third part in the same way: one workflow with steps on both, allowed, declined, with the other server stopped and
   started during a run, with a key that does not let you allow, and phone width.
+- The container on Ubuntu 24.04 with systemd, itself a container: `install/container/try.sh`. Sign-in, a changed password,
+  what is shown, restarting a service and a container, the rights of each part, and with less access.
 
 ## Not checked
 
+- The container on a server that enforces AppArmor or SELinux, on another Linux than Ubuntu, and restarting the server from it.
 - Two linked servers over Tailscale or on two machines. Both copies ran on one computer.
 - Updating Claude Code when it was installed in another way than with npm.
 - Blender on a graphics card, `mainlib-blender get` against the real download site, and any Blender
@@ -227,6 +233,12 @@ A comparison with the mock-up, page by page, and a list of what stays different.
 
 ## Decisions
 
+- **The container starts the parts itself, without systemd inside**, because systemd in a container needs nearly all
+  rights, and there would be two of them to mix up.
+- **What a container cannot see is said, or left out.** It never shows the updates, shares or shell of the container as if
+  they were those of the server.
+- **In the container, the watcher asks systemd for the list of services**, because the server does not know the user of the web
+  service, and turns it away.
 - **A linked server can only be looked at**, apart from plugins, and its own rights decide what is seen. Its key is made and ended in a
   terminal with sudo, because it opens a server to another one.
 - **Each server asks for itself.** The page only speaks to the server that you opened, so the other one needs no

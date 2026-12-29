@@ -3,7 +3,7 @@
 
 use serde::Serialize;
 
-use crate::{defaults::SESSION_MINUTES_CHOICES, logs::is_name};
+use crate::{container, defaults::SESSION_MINUTES_CHOICES, logs::is_name};
 
 /// What an action is done to.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
@@ -275,8 +275,12 @@ impl Op {
     /// Why it makes no sense now, or nothing if it does. `state` is how the thing is, and `boot`
     /// is whether a service starts with the server.
     pub fn pointless(&self, target: &str, state: &str, boot: &str) -> Option<String> {
-        let own = target == "mainlib" || target.starts_with("mainlib-");
-        if self.kind == Service && own && !self.name.ends_with("able") {
+        let own = match self.kind {
+            Service => target == "mainlib" || target.starts_with("mainlib-"),
+            Container => target == container::NAME,
+            _ => false,
+        };
+        if own && !self.name.ends_with("able") {
             return Some(
                 "This is the dashboard itself, so it cannot see how this ends. Use a terminal over SSH.".into(),
             );
@@ -555,6 +559,15 @@ mod tests {
 
     #[test]
     fn the_dashboard_does_not_stop_itself() {
+        for op in ["container.stop", "container.restart", "container.pause"] {
+            let why = |target| find(op).unwrap().pointless(target, "running", "");
+            assert!(
+                why(container::NAME)
+                    .unwrap()
+                    .contains("the dashboard itself")
+            );
+            assert_eq!(why("mainlib"), None, "a container of someone else");
+        }
         let own = |name, target| find(name).unwrap().pointless(target, "running", "enabled");
         assert!(own("service.restart", "mainlib").unwrap().contains("SSH"));
         assert!(own("service.stop", "mainlib-act@1000").is_some());

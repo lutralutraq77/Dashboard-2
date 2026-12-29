@@ -64,3 +64,17 @@ does nothing wrong: something did answer.
 **Proposal.** After closing the server, wait until nothing answers, for at most five seconds, and
 fail if something still does. What the tests check stays the same. Tried in a separate copy: 75 runs
 of all tests without a failure.
+
+## A test of the Agents plugin needs a name for Git on the computer
+
+Found and corrected on 29 December 2026, after a person agreed to the proposal below.
+
+- `whole_tests::moves::another_project_gives_a_new_branch_without_the_changes` in
+  `plugins/agent-tasks/src/whole_tests/moves.rs`
+
+**What happens.** The test changes a commit with `git commit --amend`. Git refuses that on a computer where nobody has
+set a name and an address for Git, such as GitHub's. So the job `check` always fails there, on `main` too. It passes on
+a computer with a name for Git, which is why nobody noticed.
+
+**Proposal.** Give a made-up name in that one command, as `whole_tests/features.rs` already does. What the test checks
+stays the same. Tried in a separate copy without a name for Git: it fails before, and passes after.

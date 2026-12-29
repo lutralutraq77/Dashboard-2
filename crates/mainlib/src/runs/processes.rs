@@ -45,7 +45,7 @@ fn as_text<S: serde::Serializer>(number: &u64, to: S) -> Result<S::Ok, S::Error>
 pub struct Stat {
     comm: String,
     state: char,
-    parent: u32,
+    pub parent: u32,
     /// Ticks of work so far.
     work: u64,
     pub started: u64,
