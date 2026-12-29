@@ -14,6 +14,7 @@ use crate::{
     files::{Part, PartKind, is_id, new_id},
     models::Known,
     office::{Desk, Done, New, Office, State, Way, no},
+    record::Rights,
     record::{Choice, From, Lead, Level, Queued, Status, line},
     settings::{HELPER_ANSWER, LIMIT, LONGEST_MESSAGE, MINUTES},
 };
@@ -34,6 +35,8 @@ struct Wanted {
     effort: String,
     limit: f64,
     minutes: u32,
+    /// Read, if the lead may only read. Then its helper may not do more.
+    rights: Option<Rights>,
 }
 
 /// The lead takes `field` as: that helper is not here any more.
@@ -48,6 +51,11 @@ fn hello(lead: &str, server: &str) -> String {
          you are done, end with a message that says all it needs to know: only your last message \
          goes back to it."
     )
+}
+
+/// What the lead allows, if that is less than usual here. More is only chosen here.
+fn only_read(wanted: Option<Rights>) -> Option<Rights> {
+    wanted.filter(|r| *r == Rights::Read)
 }
 
 impl Office {
@@ -133,10 +141,12 @@ impl Office {
                     thinking: true,
                 },
                 role: None,
+                rights: only_read(wanted.rights),
             }],
             limit: wanted.limit.min(LIMIT),
             minutes: wanted.minutes.min(MINUTES),
             helper: None,
+            files: Vec::new(),
             news: hello(&title, server),
             leads: Some(Lead {
                 key: wanted.key,
@@ -158,6 +168,7 @@ impl Office {
         lead.job = wanted.job.clone();
         lead.dropped = false;
         lead.title = line(&wanted.title);
+        agent.lead_rights = only_read(wanted.rights);
         // As from any other server: only so much more at a time
         agent.limit = wanted.limit.clamp(0.01, agent.spent() + LIMIT);
         agent.queue.push(Queued {
@@ -200,6 +211,7 @@ impl Office {
         let agent = &mut state.agent;
         agent.queue.retain(|m| m.by.is_empty());
         if let Some(lead) = agent.leads.take() {
+            agent.lead_rights = None;
             agent.helper_news = format!(
                 "You do not help \"{}\" on {server} any more. A person writes to you now.",
                 lead.title

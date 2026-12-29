@@ -3,11 +3,11 @@
 import { h, shape } from "/dom.js";
 import { arrivedRules } from "./move.js";
 import { home, sideOf, state } from "./store.js";
-import { costOf, dollars, isLocal, kilo, localName, meterOf, tooSmall, triesOf } from "./words.js";
+import { RIGHTS, costOf, dollars, isLocal, kilo, localName, meterOf, tooSmall, triesOf } from "./words.js";
 
 const quiet = (words, what) => h("button", { type: "button", class: "quiet small", "data-do": what }, words);
 
-export const about = (agent) => [agent.memory && memory(agent), h("div", { class: "row small muted extra", "data-key": "about" }, role(agent), note(agent)), arrivedRules(agent), tries(agent)];
+export const about = (agent) => [agent.memory && memory(agent), h("div", { class: "row small muted extra", "data-key": "about" }, role(agent), agent.rights === "read" && h("span", { title: RIGHTS.read[1] }, "Read only"), note(agent)), arrivedRules(agent), tries(agent)];
 
 function memory(agent) {
   const { memory: its, with: { model } } = agent;

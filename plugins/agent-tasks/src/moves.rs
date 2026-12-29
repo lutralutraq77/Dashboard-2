@@ -23,20 +23,22 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::{
+    attach::Attached,
     files::{Chat, Message, is_id, new_id, now},
     git,
     office::{Done, Office, State, blank, message, no, sentence},
     record::{
-        Agent, Branch, Choice, From, Level, LogLine, Moving, Queued, RoleCopy, Status, Step, line,
+        Agent, Branch, Choice, From, Level, LogLine, Moving, Queued, Rights, RoleCopy, Status,
+        Step, line,
     },
     settings::{
         HIGHEST_LIMIT, LIMIT, LOG_LINES, LONGEST_MESSAGE, LONGEST_NOTE, LONGEST_ROLE, MINUTES,
-        MOST_AGENTS, MOST_ARRIVING, MOST_FILES, MOST_MINUTES, MOST_MOVED, MOST_STEPS, MOST_WAITING,
-        MOVE_KEPT, MOVE_PART,
+        MOST_AGENTS, MOST_ARRIVING, MOST_ATTACHED, MOST_FILES, MOST_MINUTES, MOST_MOVED,
+        MOST_STEPS, MOST_WAITING, MOVE_KEPT, MOVE_PART,
     },
 };
 
-/// The first line of the file. The rest of it is a Git bundle, if there is one.
+/// The first line of the file. Files that a person attached stay behind. The rest of it is a Git bundle, if there is one.
 #[derive(Deserialize, Serialize)]
 struct Pack {
     agent: Agent,
@@ -74,7 +76,7 @@ fn to_hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn from_hex(text: &str) -> Option<Vec<u8>> {
+pub fn from_hex(text: &str) -> Option<Vec<u8>> {
     let digit = |b: u8| (b as char).to_digit(16).map(|d| d as u8);
     let pairs = text.as_bytes().chunks(2);
     pairs
@@ -152,6 +154,8 @@ fn welcome(sent: Agent, new: &Arrival, folder: &Path, with: Choice) -> Agent {
             text: clip(&role.text, LONGEST_ROLE),
         }),
         pin: clip(&sent.pin, LONGEST_NOTE),
+        // Less than usual comes along, more does not
+        rights: sent.rights.filter(|r| *r != Rights::Edit),
         due: sent.due,
         tests: line(&sent.tests),
         moving: Some(Moving {
@@ -167,7 +171,7 @@ fn welcome(sent: Agent, new: &Arrival, folder: &Path, with: Choice) -> Agent {
         .take(MOST_WAITING)
         .map(|message| Queued {
             id: new_id('m'),
-            text: clip(&message.text, LONGEST_MESSAGE),
+            text: with_lost_files(&message, &sent.files),
             with: with.clone(),
             // So that a person here can take it back
             answer: false,
@@ -176,6 +180,20 @@ fn welcome(sent: Agent, new: &Arrival, folder: &Path, with: Choice) -> Agent {
         })
         .collect();
     agent
+}
+
+/// A waiting message, with a word about its files. Those stay on the other server.
+fn with_lost_files(message: &Queued, files: &[Attached]) -> String {
+    let its = files.iter().filter(|f| f.to == message.id);
+    let names: Vec<_> = its.take(MOST_ATTACHED).map(|f| line(&f.name)).collect();
+    let text = clip(&message.text, LONGEST_MESSAGE);
+    match names.is_empty() {
+        true => text,
+        false => format!(
+            "{text}\n\n(Files that did not come along from the other server: {})",
+            names.join(", ")
+        ),
+    }
 }
 
 fn clip(text: &str, most: usize) -> String {
@@ -294,6 +312,7 @@ impl Office {
             if let Some(refusal) = stops(&state) {
                 return Err(refusal);
             }
+            self.no_command(id)?;
             let moving = Moving {
                 id: journey.clone(),
                 server: server.into(),

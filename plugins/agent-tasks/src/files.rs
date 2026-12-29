@@ -20,6 +20,8 @@ pub enum PartKind {
     Text,
     Thinking,
     Tool,
+    /// The name of a file that came with a message.
+    File,
     /// Something that went wrong, or why it stopped.
     Problem,
 }

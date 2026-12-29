@@ -121,6 +121,26 @@ export function meterOf({ used, size, shorten }) {
 
 export const LEVELS = { low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max" };
 
+/** What an agent may do without asking: its name, and what that means. */
+export const RIGHTS = {
+  read: ["Read only", "It reads and searches in its folder. It cannot change files or run programs, not even by asking."],
+  ask: ["Ask before each change", "It reads files. It asks you before it changes one, runs a program or reaches the internet."],
+  edit: ["Change files", "It reads and changes files in its folder. It asks you before it runs a program or reaches the internet."],
+};
+const ORDER = Object.keys(RIGHTS);
+
+/** What an agent can be allowed to do. From another server only less than `most`, not more. */
+export const rightsUpTo = (most) => ORDER.slice(0, ORDER.indexOf(most) + 1);
+
+/** What a new agent may do, by what was chosen in the form or else by its role. `far` says that
+ * it is for another server, where it changes files by itself only in its own copy. */
+export function rightsOf({ chosen, role, copy, far }) {
+  const usual = copy ? "edit" : "ask";
+  const most = far ? usual : "edit";
+  const wanted = chosen || role || usual;
+  return { now: rightsUpTo(most).includes(wanted) ? wanted : most, list: rightsUpTo(most) };
+}
+
 const LOCAL = "local:";
 export const isLocal = (model) => model.startsWith(LOCAL);
 export const localName = (model) => model.slice(LOCAL.length);
@@ -196,6 +216,31 @@ export function limitSays({ name, used, resets }, now) {
 export function ringsOf(side, model, now) {
   if (!usesPlan(side) || !model || isLocal(model)) return [];
   return side.account.plan.limits.map((one) => limitSays(one, now)).filter((one, at) => at < 2 || one.level);
+}
+
+/** How a command that the person ran is doing. */
+export function ranSays({ state, code, took }) {
+  if (state === "running") return "It runs now.";
+  const after = `after ${time(took)}`;
+  if (state === "stopped") return `You stopped it ${after}.`;
+  if (state === "too_long") return `It was stopped ${after}, because that is the longest a command may take.`;
+  return code === 0 ? `It ended well ${after}.` : `It ended with ${code === null ? "a crash" : `error code ${code}`} ${after}.`;
+}
+
+/** The end of the output that is passed on. More would fill the memory of the agent. */
+const PASSED = 12_000;
+
+/** The message to an agent about a command that the person ran. */
+export function outputSays(run) {
+  const end = run.output.slice(-PASSED).trimEnd();
+  const short = run.cut || run.output.length > PASSED;
+  // A longer fence than any inside, so that the code ends where it should
+  const fenced = (text) => {
+    const longest = Math.max(2, ...(text.match(/`+/g) ?? []).map((ticks) => ticks.length));
+    const fence = "`".repeat(longest + 1);
+    return `${fence}\n${text}\n${fence}`;
+  };
+  return [`I ran this command in ${run.folder}:`, fenced(run.command), ranSays(run).replace("You stopped", "I stopped"), end ? `${short ? "The end of what it printed" : "It printed"}:` : "It printed nothing.", end && fenced(end)].filter(Boolean).join("\n");
 }
 
 /** What the page says about Claude's program: a line for the menu, and the details for its window. */

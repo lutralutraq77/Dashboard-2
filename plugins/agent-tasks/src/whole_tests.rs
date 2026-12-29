@@ -20,11 +20,14 @@ use crate::{
     tools::Call,
 };
 
+mod attach;
 mod features;
 mod helpers;
 mod models;
 mod moves;
 pub mod plan;
+mod rights;
+mod shell;
 
 const CLAUDE: &str = r##"#!/bin/bash
 here="$(dirname "$0")"

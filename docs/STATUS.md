@@ -4,14 +4,14 @@ Update this file when a milestone changes. The plan is in `PLAN.md`.
 
 ## Pieces of "six additions to Agents"
 
-0 of 6 done, 2 waiting to be merged. Finished means that each one works on the page and as a text command, on either server.
+2 of 6 done, 4 waiting to be merged. Finished means that each one works on the page and as a text command, on either server.
 
-1. In progress, waiting to be merged: agents that use your Claude plan instead of an API key.
-2. In progress, waiting to be merged: rings for the plan's 5-hour and weekly limits.
-3. Not started: files and screenshots in a message.
-4. Not started: a permission choice for each agent, such as "Read only".
-5. Not started: editing and reordering waiting messages.
-6. Not started: running a command from an answer, after you confirm it.
+1. Done: agents that use your Claude plan instead of an API key.
+2. Done: rings for the plan's 5-hour and weekly limits.
+3. In progress, waiting to be merged: files and screenshots in a message.
+4. In progress, waiting to be merged: a permission choice for each agent, such as "Read only".
+5. In progress, waiting to be merged: editing and reordering waiting messages.
+6. In progress, waiting to be merged: running a command from an answer, after you confirm it.
 
 ## Pieces of "two servers on one dashboard"
 
@@ -85,6 +85,10 @@ one needs no new version of the plugin. Claude Code is updated once a day while 
 **Agents with your Claude plan.** Agents can use the plan that Claude Code on this server is signed in with, such as Pro or
 Max, instead of an API key. The page tells how to sign in, notices it, and shows how much of the 5-hour and weekly
 limits is used.
+
+**Agents, files and permissions.** Files and screenshots go along with a message. For each agent you choose whether it may
+only read, asks before each change, or changes files by itself. Messages that wait can be edited and moved, and a
+command in an answer has a button that runs it after you have seen it.
 
 **Agents, ready for a second server.** The program of the plugin can hand an agent to the same program on
 another server, with its chat, plan, pinned note, role, spending and queue. Its branch goes along if the
@@ -171,6 +175,9 @@ A comparison with the mock-up, page by page, and a list of what stays different.
   restart in the middle of work. In light, dark and phone width.
 - Agents with a Claude plan: Claude Code 2.1.358 itself said how it is signed in and how much is used, with a made-up
   sign-in and a stand-in for Anthropic's server. The work of the agents came from a stand-in.
+- Files and permissions with Claude's own program (2.1.358) and a stand-in for the model: it read an attached file without a
+  question, asked for one elsewhere, and with "Read only" had no tool to write with. In a browser, on both servers and at
+  phone width: attaching, dropping and pasting files, editing and moving messages, and running a command.
 - Agents over a real link: two copies of the dashboard on one computer, and a relay between them that could cut
   the connection, make it break often, or stay silent. An agent was started on the other server and a command there
   allowed once. An agent moved both ways with a 6 MB file, and to the other server with one of 40 MB. In eight
@@ -278,6 +285,11 @@ A comparison with the mock-up, page by page, and a list of what stays different.
   command that an agent runs could read it.
 - **Signing in to a Claude plan happens in a terminal**, with Claude Code's own command. Anthropic does not let other
   programs offer it. Whoever has a key keeps using it until they choose the plan.
+- **An agent can never be allowed everything at once.** It always asks before it runs a program, so there is no choice such
+  as "Full access".
+- **A command from an answer runs as you and gets no answers to its questions**, for ten minutes at most. For
+  anything else there is the terminal.
+- **Attached files stay on the server they were sent to.** An agent that moves is told that they did not come along.
 - **Agents never go from the plan to the key by themselves**, because the key costs money. When the sign-in has ended,
   they say so and wait.
 - **The spending limit also counts for a plan**, at the prices of the API, so an agent cannot use up the plan unnoticed.

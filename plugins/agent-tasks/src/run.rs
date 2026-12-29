@@ -25,6 +25,7 @@ use nix::{
 use serde_json::{Value, json};
 
 use crate::{
+    attach,
     claude::{self, Run},
     files::{Message, Part, PartKind, new_id, new_session, now},
     git,
@@ -32,10 +33,10 @@ use crate::{
     memory::{self, Fit},
     office::{Desk, Doing, Done, Live, Office, Why, interrupt, message, no, text_of},
     record::{
-        Agent, Ask, Choice, From, Level, Need, Queued, Status, StepStatus, Tokens,
+        Agent, Ask, Choice, From, Level, Need, Queued, Rights, Status, StepStatus, Tokens,
         answers_in_words, line, questions, title_of,
     },
-    settings::{LEAST_MEMORY, LOOK_EVERY, NOTE_EVERY, PATIENCE, STOPPING, TRY_FOR},
+    settings::{LEAST_MEMORY, LOOK_EVERY, NOTE_EVERY, PATIENCE, READING_TOOLS, STOPPING, TRY_FOR},
     stream::{Heard, Problem, changes_files, edits_files, hear, in_words, wish},
     tools::{self, Call},
     update,
@@ -120,6 +121,14 @@ impl Office {
             helper.asked = 0;
         }
         let mut sent = message(From::Person, &next.text);
+        let files = self.files_for(&state.agent, &next.id);
+        sent.parts.extend(files.iter().map(|(_, name)| Part {
+            kind: PartKind::File,
+            text: name.clone(),
+        }));
+        for file in state.agent.files.iter_mut().filter(|f| f.to == next.id) {
+            file.to = sent.id.clone();
+        }
         sent.auto = next.auto;
         sent.by = next.by.clone();
         self.say(&state.agent, &sent);
@@ -153,17 +162,17 @@ impl Office {
         if left <= 0.0 && !is_local {
             return Err(limit_words(&agent));
         }
-        let mut prompt = agent.prompt(&next.text);
+        let mut prompt = agent.prompt(&match files.is_empty() {
+            true => next.text.clone(),
+            false => format!("{}\n\n{}", next.text, attach::in_words(&files)),
+        });
         let gone = agent.begun && self.files.conversation(&agent.session).is_none();
         if let Some(why) = starts_again(&agent, &fit, gone) {
             let before = std::mem::replace(&mut agent.session, new_session());
             agent.session_cost = 0.0;
             agent.begun = false;
             agent.used = 0;
-            prompt = format!(
-                "{}\n\n{prompt}",
-                self.so_far(&agent.chat, &before, fit.retold())
-            );
+            prompt = format!("{}\n\n{prompt}", self.so_far(&agent, &before, fit.retold()));
             self.log(&mut agent, Level::Warn, why);
         }
         if !agent.begun {
@@ -191,17 +200,22 @@ impl Office {
                  plan. Take that out of its .claude folder, or stop trusting the folder"
             ));
         }
-        command.args(claude::args(&Run {
+        let rights = agent.rights();
+        let mut args = claude::args(&Run {
             with: &next.with,
             session: &agent.session,
             resume: agent.begun,
             trusted,
-            own_copy: agent.branch.is_some(),
+            own_copy: rights == Rights::Edit,
             left,
             tools: &config,
             light: agent.light,
             role: agent.role.as_ref(),
-        }));
+        });
+        if rights == Rights::Read {
+            claude::only_read(&mut args, agent.light);
+        }
+        command.args(args);
 
         let mut state = desk.lock();
         state.agent.branch = agent.branch;
@@ -245,7 +259,8 @@ impl Office {
 
     /// The last part of a conversation, for an agent that has to start without its memory. A
     /// conversation can hold several chats.
-    fn so_far(&self, chat: &str, session: &str, most: usize) -> String {
+    fn so_far(&self, agent: &Agent, session: &str, most: usize) -> String {
+        let chat = agent.chat.as_str();
         let mut chats = self.files.chats();
         chats.retain(|c| c.session == session && c.id != chat);
         chats.sort_by_key(|c| c.created);
@@ -253,7 +268,7 @@ impl Office {
         let mut messages: Vec<_> = ids.flat_map(|id| self.files.messages(id)).collect();
         // The newest is the one that is being sent
         messages.pop();
-        retell(&messages, most)
+        retell(&self.with_files_named(agent, messages), most)
     }
 
     fn follow(self: &Arc<Self>, desk: &Arc<Desk>, mut child: Child) -> Ending {
@@ -743,6 +758,13 @@ impl Office {
     fn permit(&self, desk: &Desk, name: &str, input: &Value) -> Value {
         let mut state = desk.lock();
         let asks = name == "AskUserQuestion";
+        if self.reads_attached(&state.agent, name, input) {
+            return allow(input);
+        }
+        let reads = READING_TOOLS.split(',').any(|tool| tool == name);
+        if state.agent.rights() == Rights::Read && !reads {
+            return refuse("This agent may only read. Only the person can change that");
+        }
         if !asks && state.agent.may(name, input) {
             self.changed(&mut state);
             return allow(input);

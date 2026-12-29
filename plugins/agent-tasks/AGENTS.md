@@ -10,7 +10,8 @@ Claude's own program (`claude -p`), reads its JSON lines and resumes the same co
 time. The agent reports its plan and asks for permission through a small tool server, which is the
 same program started as `mainlib-agents mcp` and talks to it over a socket.
 
-What it keeps is in `~/.local/state/mainlib/agent-tasks/`: `agents/` (a record and a log for each),
+What it keeps is in `~/.local/state/mainlib/agent-tasks/`: `agents/` (a record and a log for each, and `files/` that came with
+its messages), `uploads/` (files whose message is not sent yet, for a day at most),
 `chats/`, `models.json` (Claude's models, and the version of its program), `trees/` (each agent's own copy of a project), `steps/` (results for Workflow), `key` and
 `trusted.json`. `plan.json` is what Claude's program last said about the person's plan, and `plan-chosen` is there when
 agents use the plan although there is a key. `leaving/` and `arriving/` hold agents on their way to or from another server, and
@@ -30,6 +31,8 @@ told the real size, or a long chat would fail instead of being shortened.
 | `src/record.rs` | What is known about an agent, and the rules for plan, queue and permissions |
 | `src/office.rs` | All agents of a person: start, stop, queue, merge, chats |
 | `src/tries.rs` | One task tried several ways: starting, sharing the money, keeping one |
+| `src/attach.rs` | Files in messages: uploading, giving them to the agent, and which reads need no question |
+| `src/shell.rs` | A command from an answer that the person runs |
 | `src/moves.rs` | Moving an agent to another server. Its first lines list the steps |
 | `src/link.rs` | What a person may do here from the dashboard of another server |
 | `src/helpers.rs` | An agent on both servers: the side of the one that leads, and the courier that visits its helper |
@@ -57,6 +60,11 @@ told the real size, or a long chat would fail instead of being shortened.
 
 - **Only people answer, allow, merge, skip, reorder, stop and continue.** The list is `ONLY_PEOPLE`
   in `api.rs`. A new request that decides for a person goes in it.
+- **An agent that may only read gets no tool for more**, and `permit()` in `run.rs` refuses the rest without asking. What
+  each choice means is `Rights` in `record.rs`. From another server a person can only allow less.
+- **A command that a person runs is theirs, not the agent's.** They see it first. The agent hears nothing of it unless they
+  send it the output. Its programs end with it, and letters that show nothing are refused.
+- **An attached file is read without a question, and only that file.** It is not in the project, so no commit takes it along.
 - **The key never leaves.** It is not in an answer, a log, the environment or an argument.
 - **The sign-in to a Claude plan is Claude's own.** Anthropic does not let other programs offer it or handle it, so the
   person runs `claude auth login` in a terminal. Never add a form for it, and never read the file it leaves, only its

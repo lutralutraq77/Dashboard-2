@@ -9,7 +9,7 @@ import { optionsOf } from "./pick.js";
 import { pageId } from "./servers.js";
 import { button } from "./side.js";
 import { draw, here, home, reachable, send, state, tell } from "./store.js";
-import { LEVELS, isLocal, localId, canUse, dollarsSay, modelChoices, usable } from "./words.js";
+import { LEVELS, RIGHTS, isLocal, localId, canUse, dollarsSay, modelChoices, rightsOf, usable } from "./words.js";
 
 /** After the last key, before the folder is looked at. */
 const PAUSE = 300;
@@ -60,13 +60,26 @@ export function fresh() {
         h("div", { class: "field", "data-key": "minutes" }, h("label", { for: "minutes" }, "Minutes for one message"), h("input", { id: "minutes", class: "input", inputmode: "numeric", autocomplete: "off", placeholder: String(role?.minutes ?? here().minutes) })),
       ),
       paid && dollarsSay(here()) && h("p", { class: "muted", "data-key": "covered" }, dollarsSay(here())),
-      h("p", { class: "muted", "data-key": "asks" }, "It may read and change files in its folder and make a plan. It asks you before it runs programs or reaches the internet."),
+      allowed(form),
     ),
   ];
 }
 
 const roleOf = (name) => here().roles.find((role) => role.name === name);
 const roleOptions = () => optionsOf([["", "No role"], ...here().roles.map((role) => [role.name, role.name])]);
+
+/** What the new agent may do without asking, as it would be now. */
+function rightsNow(form) {
+  const many = form.ways > 1;
+  const copy = many || (Boolean(form.about?.branch) && form.own_copy);
+  return rightsOf({ chosen: form.rights, role: many ? null : roleOf(form.role)?.rights, copy, far: here() !== home });
+}
+
+function allowed(form) {
+  const { now, list } = rightsNow(form);
+  const byRole = form.ways > 1 && !form.rights && form.tries.slice(0, form.ways).some((one) => roleOf(one.role)?.rights);
+  return h("div", { class: "field", "data-key": "rights" }, h("label", { for: "rights" }, "What it may do"), h("select", { id: "rights" }, optionsOf(list.map((name) => [name, RIGHTS[name][0]]))), h("p", { class: "muted" }, RIGHTS[now][1], byRole && " A role with its own setting keeps that."));
+}
 
 /** One row for each try: its role, model and effort. */
 function tries(form) {
@@ -169,9 +182,10 @@ export function typed(input) {
     if (what === "model") one.effort = effortOf(one.model);
   } else if (input.id === "role") {
     form.role = input.value;
+    form.rights = "";
     takeRole(form.with, input.value);
   } else if (input.id === "own-copy") form.own_copy = input.checked;
-  else if (input.id === "limit" || input.id === "minutes") form[input.id] = input.value;
+  else if (["limit", "minutes", "rights"].includes(input.id)) form[input.id] = input.value;
   else if (input.id === "folder") {
     Object.assign(form, { folder: input.value, about: null, problem: "" });
     clearTimeout(timer);
@@ -211,12 +225,13 @@ export function fill() {
   // A role may have been removed in the meantime
   for (const one of [state.fresh, ...state.fresh.tries]) if (!roleOf(one.role)) one.role = "";
   pick("role", state.fresh.role);
+  pick("rights", rightsNow(state.fresh).now);
   pick("far-model", state.fresh.far?.model);
   state.fresh.tries.forEach((one, i) => ["role", "model", "effort"].forEach((what) => pick(`try-${i}-${what}`, one[what])));
 }
 
-/** Starts the agent, or one for each try. Gives their ids if that worked. */
-export async function begin(text) {
+/** Starts the agent, or one for each try. `files` are uploaded already. Gives their ids if that worked. */
+export async function begin(text, files) {
   const form = state.fresh;
   const { server } = form;
   const number = (typed) => (typed.trim() ? Number(typed.trim().replace(",", ".")) : undefined);
@@ -228,9 +243,10 @@ export async function begin(text) {
   }
   const help = form.far ? farRequest(form) : undefined;
   if (help === null) return null;
-  const how = form.ways > 1 ? { own_copy: true, tries: form.tries.slice(0, form.ways) } : { own_copy: Boolean(form.about?.branch) && form.own_copy, role: form.role, ...form.with };
-  const answer = await tell({ do: "start", text, folder: form.folder.trim(), limit, minutes, help, ...how }, server);
+  const rights = form.rights ? rightsNow(form).now : undefined;
+  const how = form.ways > 1 ? { own_copy: true, tries: form.tries.slice(0, form.ways).map((one) => ({ ...one, rights })) } : { own_copy: Boolean(form.about?.branch) && form.own_copy, role: form.role, rights, ...form.with };
+  const answer = await tell({ do: "start", text, folder: form.folder.trim(), limit, minutes, help, files, ...how }, server);
   if (!answer) return null;
-  Object.assign(form, { limit: "", minutes: "", role: "", ways: 1, tries: [], far: null });
+  Object.assign(form, { limit: "", minutes: "", rights: "", role: "", ways: 1, tries: [], far: null });
   return answer.ids.map((id) => pageId(server, id));
 }

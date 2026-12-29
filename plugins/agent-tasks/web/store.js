@@ -42,6 +42,10 @@ export const state = {
   writing: null,
   /** The whole log of an agent, once asked for: { agent, lines }. */
   log: null,
+  /** The person just sent something, so the chat goes to its end once. */
+  toEnd: false,
+  /** The last command that the person ran for each agent, see run.js. */
+  runs: new Map(),
   /** True while "Merge … into main?" is asked. */
   sure: false,
   /** The comparison: the file shown, the try that "Keep try A?" is asked about, and the
@@ -53,7 +57,7 @@ export const state = {
   /** Options ticked in a question where several may be chosen. */
   ticked: new Set(),
   /** The form for a new agent. `far`: its part on another server, see helper.js. */
-  fresh: { server: HERE, folder: "", about: null, problem: "", own_copy: true, limit: "", minutes: "", with: null, role: "", ways: 1, tries: [], far: null },
+  fresh: { server: HERE, folder: "", about: null, problem: "", own_copy: true, rights: "", limit: "", minutes: "", with: null, role: "", ways: 1, tries: [], far: null },
 };
 
 let drawing = false;
@@ -156,10 +160,22 @@ export async function loadSide(id) {
     return false;
   }
   if (id === HERE) state.lost = false;
+  for (const [agent, run] of state.runs) if (serverOf(agent) === id && run.state === "running") askRun(agent);
   settle();
   draw();
   if (state.loaded && serverOf(state.selected) === id) await loadChat();
   return true;
+}
+
+/** Asks how the last command of an agent is doing, when its news may have been missed. */
+export async function askRun(id) {
+  const before = state.runs.get(id);
+  const answer = await send({ get: "run", id }).catch(() => null);
+  // What came in the meantime is newer
+  if (!answer || state.runs.get(id) !== before) return;
+  if (answer.run) state.runs.set(id, answer.run);
+  else state.runs.delete(id);
+  draw();
 }
 
 /** Another server answered with a problem. The rest of the page goes on without it. */
@@ -336,6 +352,7 @@ export function take(event) {
     side.agents = side.agents.filter((agent) => agent.id !== data.id);
     settle();
   } else if (type === "agent") takeAgent(side, data);
+  else if (type === "run") state.runs.set(data.agent, data.run);
   else if (state.chat?.agent === data?.agent) takeMessage(type, data);
   draw();
 }

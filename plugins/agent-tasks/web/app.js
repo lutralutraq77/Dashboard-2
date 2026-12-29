@@ -8,7 +8,8 @@
 //   now.js      the opening view, chat.js the conversation, fresh.js the form for a new agent
 //   compare.js  several tries of one task beside each other
 //   about.js    an agent's memory, role and pinned note, on the left side
-//   bar.js      the box to type in, pick.js the options of its lists
+//   bar.js      the box to type in, files.js what is attached (tested), pick.js the options of its lists
+//   run.js      the window that runs a command from an answer
 //   account.js  your Claude plan or API key, and the rings for the limits of the plan
 //   windows.js  past chats, limits, commands, Claude's program
 //   models.js   the window for local models, lists.js those for roles, buttons and the note
@@ -30,6 +31,7 @@ import { models } from "./models.js";
 import * as move from "./move.js";
 import { now } from "./now.js";
 import { patch } from "./patch.js";
+import { runCommand } from "./run.js";
 import * as side from "./side.js";
 import { act, chosen, closeFile, draw, fetchAgent, here, home, loadAll, onDraw, openAgent, openFile, openStep, reachable, select, settle, sideOf, state, take, takeServers, tell } from "./store.js";
 import * as windows from "./windows.js";
@@ -127,7 +129,7 @@ function paint() {
 
   // A new view starts at its top, a chat at its end, and a chat follows what is being written
   const place = [state.view, state.selected, state.file?.path, state.view === "chat" && state.chat?.id].join("\n");
-  const follow = place !== drawn || parts.view.scrollHeight - parts.view.scrollTop - parts.view.clientHeight < NEAR;
+  const follow = place !== drawn || state.toEnd || parts.view.scrollHeight - parts.view.scrollTop - parts.view.clientHeight < NEAR;
   const kind = state.view === "new" ? "form" : state.file && state.view !== "compare" && !side.narrow.matches ? "file" : state.view;
   if (parts.view.dataset.kind !== kind) parts.view.replaceChildren();
   parts.view.dataset.kind = kind;
@@ -140,11 +142,12 @@ function paint() {
   if (kind === "chat" && follow) parts.view.scrollTop = parts.view.scrollHeight;
   else if (place !== drawn) parts.view.scrollTop = 0;
   drawn = place;
+  state.toEnd = false;
   windows.redrawWindows();
 }
 
-async function begin(text) {
-  const ids = await form.begin(text);
+async function begin(text, files) {
+  const ids = await form.begin(text, files);
   if (!ids) return false;
   for (const id of ids) await fetchAgent(id);
   select(ids[0], ids.length > 1 ? "compare" : "now");
@@ -270,6 +273,10 @@ const ACTIONS = {
   "new-chat": () => act("new-chat"),
   clear: () => act("clear"),
   unqueue: ({ id }) => act("unqueue", { item: id }),
+  "queue-edit": ({ id }) => windows.editWaiting(id),
+  "queue-move": ({ id, how }) => act("queue-move", { item: id, how }),
+  run: ({ text }) => runCommand(text),
+  "run-show": () => runCommand(),
   "copy-code": (_, button) => copy(button.closest(".code").querySelector("pre").textContent, button),
   trust: async ({ folder, on }) => {
     await tell({ do: "trust", folder, on: on === "1" });
@@ -287,6 +294,7 @@ const ACTIONS = {
   past: windows.pastChats,
   rename: windows.rename,
   limits: windows.limits,
+  rights: windows.rights,
   remove: windows.remove,
   account: ({ side }) => account(state.sides.get(side) ?? home),
   use: ({ uses }) => tell({ do: "account", uses }),

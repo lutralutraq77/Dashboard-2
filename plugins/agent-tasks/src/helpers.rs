@@ -737,6 +737,7 @@ fn words(errand: &Errand, agent: &Agent, helper: &Helper) -> Value {
             "title": agent.title,
             "folder": helper.folder,
             "own_copy": helper.own_copy,
+            "rights": agent.rights(),
             "model": helper.with.model,
             "effort": helper.with.effort,
             "limit": helper.limit,

@@ -16,7 +16,10 @@ use crate::{
     local::{self, Local},
     memory, plan,
     record::{Choice, RoleCopy},
-    settings::{ABOUT_THE_PAGE, LIGHT, LIGHT_TOOLS, SLOW_ANSWER_MS},
+    settings::{
+        ABOUT_THE_PAGE, LIGHT, LIGHT_READING_TOOLS, LIGHT_TOOLS, ONLY_READ, READING_TOOLS,
+        SLOW_ANSWER_MS,
+    },
 };
 
 /// The name of our own tools in Claude's program.
@@ -155,6 +158,31 @@ pub fn args(run: &Run) -> Vec<String> {
     args
 }
 
+/// Changes the arguments of `args` for an agent that may only read. It does not even get the
+/// tools for more, so no rule of the person or the project can allow them.
+pub fn only_read(args: &mut Vec<String>, light: bool) {
+    let after = |args: &[String], name: &str| args.iter().position(|a| a == name).map(|at| at + 1);
+    let tools = if light {
+        LIGHT_READING_TOOLS
+    } else {
+        READING_TOOLS
+    };
+    match after(args, "--tools") {
+        Some(at) => args[at] = tools.into(),
+        None => args.extend(["--tools".into(), tools.into()]),
+    }
+    for told in ["--system-prompt", "--append-system-prompt"] {
+        if let Some(at) = after(args, told) {
+            args[at].push_str(ONLY_READ);
+        }
+    }
+    // Tools of the person or the project could do anything
+    let strict = "--strict-mcp-config";
+    if !args.iter().any(|a| a == strict) {
+        args.push(strict.into());
+    }
+}
+
 pub fn output_args() -> Vec<String> {
     let args = [
         "-p",
@@ -172,14 +200,18 @@ fn stays_out(variable: &str) -> bool {
     starts.iter().any(|start| variable.starts_with(start))
 }
 
-/// Claude's program with a clean environment, and without an account.
-pub fn clean(program: &Path, path: &str, files: &Files) -> Command {
-    let mut command = Command::new(program);
+pub fn without_account(mut command: Command) -> Command {
     for (name, _) in env::vars_os() {
         if stays_out(&name.to_string_lossy()) {
             command.env_remove(&name);
         }
     }
+    command
+}
+
+/// Claude's program with a clean environment, and without an account.
+pub fn clean(program: &Path, path: &str, files: &Files) -> Command {
+    let mut command = without_account(Command::new(program));
     command
         .env("PATH", path)
         .env("HOME", &files.home)
@@ -365,6 +397,28 @@ mod tests {
         assert!(has(&later, "--resume", "S") && has(&later, "--permission-mode", "acceptEdits"));
         assert!(has(&later, "--setting-sources", "user,project,local"));
         assert!(!later.contains(&"--strict-mcp-config".to_string()));
+    }
+
+    #[test]
+    fn an_agent_that_only_reads_does_not_get_the_tools_for_more() {
+        let with = agent().with;
+        for light in [false, true] {
+            let mut args = args(&Run {
+                trusted: true,
+                light,
+                ..run(&with)
+            });
+            only_read(&mut args, light);
+            let tools: Vec<_> = args.windows(2).filter(|w| w[0] == "--tools").collect();
+            assert_eq!(tools.len(), 1);
+            assert!(tools[0][1].contains("Read") && tools[0][1].contains("Grep"));
+            for more in ["Bash", "Write", "Edit", "Task"] {
+                assert!(!tools[0][1].contains(more), "{more}");
+            }
+            assert!(args.iter().any(|a| a.contains(ONLY_READ)));
+            let strict = args.iter().filter(|a| *a == "--strict-mcp-config");
+            assert_eq!(strict.count(), 1);
+        }
     }
 
     #[test]

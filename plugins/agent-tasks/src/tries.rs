@@ -58,6 +58,7 @@ impl Office {
         for way in &new.ways {
             self.check_choice(&way.with)?;
         }
+        self.check_files(&new.files)?;
         Self::check_limits(new.limit, new.minutes)?;
         if self.desks().len() + new.ways.len() > MOST_AGENTS {
             return Err(no(format!("There can be {MOST_AGENTS} agents at most."))
@@ -94,12 +95,23 @@ impl Office {
                     gone: 0.0,
                 });
             }
+            let task = agent.queue[0].id.clone();
+            if let Err(refusal) = self.give_files(&mut agent, &new.files, &task) {
+                agents
+                    .iter()
+                    .chain([&agent])
+                    .for_each(|a| self.never_mind(a));
+                return Err(refusal);
+            }
             if let Some((repo, base, from)) = &place {
                 let made = self.own_branch(&agent, repo, base, from);
                 match made {
                     Ok(branch) => agent.branch = Some(branch),
                     Err(problem) => {
-                        agents.iter().for_each(undo);
+                        agents
+                            .iter()
+                            .chain([&agent])
+                            .for_each(|a| self.never_mind(a));
                         return Err(sentence(problem));
                     }
                 }
@@ -108,7 +120,14 @@ impl Office {
         }
         let ids = agents.iter().map(|a| a.id.clone()).collect();
         self.settle_in(agents);
+        self.forget_uploads(&new.files);
         Ok(ids)
+    }
+
+    /// Takes away what was made for an agent that never started.
+    fn never_mind(&self, agent: &Agent) {
+        undo(agent);
+        let _ = self.files.forget(&agent.id);
     }
 
     pub fn own_branch(
@@ -271,6 +290,9 @@ fn first(new: &New, way: &Way, title: &str, folder: &Path) -> Agent {
         limit: new.limit,
         minutes: new.minutes,
         role: way.role.clone(),
+        // What a lead allows counts for its jobs only
+        rights: way.rights.filter(|_| new.leads.is_none()),
+        lead_rights: way.rights.filter(|_| new.leads.is_some()),
         helper: new.helper.clone(),
         leads: new.leads.clone(),
         helper_news: new.news.clone(),

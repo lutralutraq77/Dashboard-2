@@ -4,7 +4,7 @@
 use std::{fs, path::Path, sync::Arc, thread};
 
 use plugin_kit::{Answer, Caller, Events, Link, Program};
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer, de::Error};
 use serde_json::{Value, json};
 
 use crate::{
@@ -17,7 +17,7 @@ use crate::{
     moves::Arrival,
     office::{Done, New, Office, Way, no, sentence, text_of},
     plan::Plan,
-    record::{Choice, From, Helper, Level, Need, RoleCopy, Status, StepStatus},
+    record::{Choice, From, Helper, Level, Need, Rights, RoleCopy, Status, StepStatus},
     run::How,
     settings::{CHATS_SHOWN, LIMIT, LONGEST_MESSAGE, LONGEST_NOTE, MINUTES, usual_effort},
 };
@@ -62,7 +62,7 @@ pub struct Fields {
     thinking: Option<bool>,
     pub limit: Option<f64>,
     pub minutes: Option<u32>,
-    own_copy: Option<bool>,
+    pub own_copy: Option<bool>,
     ask: String,
     question: usize,
     all: bool,
@@ -101,10 +101,20 @@ pub struct Fields {
     /// For a new agent: a helper on another server.
     help: Option<Setup>,
     have: Vec<String>,
+    /// What an agent may do without asking.
+    pub rights: Option<Rights>,
+    /// Uploaded files for a message. As text: their names with commas.
+    #[serde(deserialize_with = "names")]
+    files: Vec<String>,
 }
 
 /// What only a person may do. An agent that answers its own questions has no use for them.
-const ONLY_PEOPLE: [&str; 34] = [
+const ONLY_PEOPLE: [&str; 39] = [
+    "rights",
+    "run",
+    "run-stop",
+    "queue-edit",
+    "queue-move",
     "both",
     "both-end",
     "answer",
@@ -208,6 +218,10 @@ impl Office {
                     .ok_or_else(|| no("There is no such chat."))?;
                 json!({ "chat": chat, "messages": self.files.messages(&chat.id) })
             }
+            "run" => {
+                self.desk(&f.id)?;
+                json!({ "run": self.last_command(&f.id) })
+            }
             "diff" => json!({ "diff": self.diff(&f.id, f.step.as_deref(), &f.path)? }),
             "log" => {
                 self.desk(&f.id)?;
@@ -235,7 +249,8 @@ impl Office {
         let step = f.step.clone().unwrap_or_default();
         match what {
             "start" => {
-                let (ways, role) = self.ways(&f)?;
+                let (mut ways, role) = self.ways(&f)?;
+                let own_copy = f.own_copy == Some(true) || ways.len() > 1;
                 let limit = role.as_ref().map_or(LIMIT, |r| r.limit);
                 let minutes = role.as_ref().map_or(MINUTES, |r| r.minutes);
                 let (mut limit, mut minutes) =
@@ -244,11 +259,18 @@ impl Office {
                     // A role can bring more than another server may give
                     (limit, minutes) = (limit.min(LIMIT), minutes.min(MINUTES));
                 }
+                if caller.via.is_some() || !caller.is_person() {
+                    let most = Rights::usual(own_copy);
+                    for way in &mut ways {
+                        way.rights = way.rights.filter(|r| *r <= most);
+                    }
+                }
                 let ids = self.create(New {
                     task: f.text,
                     title: f.title,
                     folder: f.folder,
-                    own_copy: f.own_copy == Some(true) || ways.len() > 1,
+                    own_copy,
+                    files: f.files,
                     ways,
                     limit,
                     minutes,
@@ -261,7 +283,7 @@ impl Office {
             "send" => {
                 let now = self.desk(id)?.lock().agent.with.clone();
                 let model = f.model.clone().unwrap_or(now.model.clone());
-                self.send(id, &f.text, Some(choice(Some(&now), &f, model)))?;
+                self.send(id, &f.text, choice(Some(&now), &f, model), &f.files)?;
             }
             "choose" => {
                 let now = self.desk(id)?.lock().agent.with.clone();
@@ -283,14 +305,49 @@ impl Office {
             }
             "unqueue" => self.set(id, |agent| {
                 match agent.unqueue(|m| m.id == f.item && !m.answer) {
-                    0 => Err("that message is not waiting any more".into()),
-                    _ => Ok(()),
+                    0 => return Err("that message is not waiting any more".into()),
+                    _ => self.drop_files(agent, std::slice::from_ref(&f.item)),
                 }
-            })?,
-            "clear" => self.set(id, |agent| {
-                agent.unqueue(|m| !m.answer);
                 Ok(())
             })?,
+            "clear" => self.set(id, |agent| {
+                let waiting = agent.queue.iter().filter(|m| !m.answer);
+                let waiting: Vec<_> = waiting.map(|m| m.id.clone()).collect();
+                agent.unqueue(|m| !m.answer);
+                self.drop_files(agent, &waiting);
+                Ok(())
+            })?,
+            "queue-edit" => self.set(id, |agent| agent.edit_waiting(&f.item, &f.text))?,
+            "queue-move" => self.set(id, |agent| match f.how.as_str() {
+                "up" | "down" => agent.move_waiting(&f.item, f.how == "up"),
+                _ => Err("say how: up or down".into()),
+            })?,
+            "attach" => return self.attach(&f.item, &f.name, f.at, &f.data),
+            "detach" => self.detach(&f.item)?,
+            "rights" => {
+                let wanted = f.rights;
+                let wanted = wanted
+                    .ok_or_else(|| no("Say what it may do: read, ask or edit.").field("rights"))?;
+                let desk = self.desk(id)?;
+                let mut state = desk.lock();
+                if state.agent.rights() != wanted {
+                    let words = match wanted {
+                        Rights::Read => "From its next message on it may only read",
+                        Rights::Ask => "From its next message on it asks before each change",
+                        Rights::Edit => "From its next message on it changes files without asking",
+                    };
+                    if wanted < state.agent.rights() {
+                        // An "always allow" from before would still let it do more
+                        state.agent.grants.clear();
+                    }
+                    state.agent.rights = Some(wanted);
+                    state.agent.lead_rights = None;
+                    self.log(&mut state.agent, Level::Info, words);
+                    self.changed(&mut state);
+                }
+            }
+            "run" => return self.run_by_hand(id, &f.text),
+            "run-stop" => self.stop_command(id)?,
             "step-add" => self.set(id, |agent| {
                 agent.add_step(&f.text, "", From::Person, None).map(drop)
             })?,
@@ -556,11 +613,12 @@ impl Office {
                 .clone()
                 .or(of_role.as_ref().map(|c| c.model.clone()));
             let with = choice(of_role.as_ref(), f, model.unwrap_or(known.first().into()));
+            let rights = f.rights.or(role.as_ref().and_then(|r| r.rights));
             let role = role.map(|r| RoleCopy {
                 name: r.name,
                 text: r.text,
             });
-            Ok(Way { with, role })
+            Ok(Way { with, role, rights })
         };
         let list: Vec<Fields> = match &f.tries {
             Value::Null => return Ok((vec![way(f)?], find(&f.role)?)),
@@ -569,6 +627,7 @@ impl Office {
                     model: Some(self.model(model.trim())),
                     role: f.role.clone(),
                     effort: f.effort.clone(),
+                    rights: f.rights,
                     ..Fields::default()
                 };
                 models.split(',').map(one).collect()
@@ -783,6 +842,17 @@ fn says(agent: &crate::record::Agent) -> String {
             format!("Its helper on {} {how}", helper.server)
         }
         _ => "Ready for your next message".into(),
+    }
+}
+
+/// A list, or the same as text with commas, which is how a command says it.
+fn names<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<String>, D::Error> {
+    match Value::deserialize(from)? {
+        Value::String(text) => {
+            let names = text.split(',').map(str::trim).filter(|n| !n.is_empty());
+            Ok(names.map(String::from).collect())
+        }
+        other => serde_json::from_value(other).map_err(D::Error::custom),
     }
 }
 
