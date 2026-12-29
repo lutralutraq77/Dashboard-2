@@ -273,3 +273,15 @@ fn an_agent_that_moved_is_told_which_files_it_lost() {
     let last = &named[0].parts.last().unwrap().text;
     assert_eq!(last, "(Attached file a.log, which is not on this server)");
 }
+
+#[test]
+fn a_full_or_broken_disk_is_told_in_words() {
+    let place = Place::new();
+    // A file where the folder should be
+    fs::write(place.office.files.state.join("uploads"), "").unwrap();
+    let said = place.refused(json!({ "do": "attach", "name": "a.txt", "data": "61" }));
+    assert!(
+        said.contains("director") || said.contains("exists"),
+        "{said:?}"
+    );
+}
