@@ -147,6 +147,16 @@ fn a_command_ends_before_its_agent_is_removed() {
         .to_string();
     place.ok(json!({ "do": "remove", "id": id }));
     assert!(!Path::new(&tree).exists());
+
+    // Also one that works in the project itself, whose folder stays
+    let id = place.start("Hello", false);
+    place.is(&id, "done");
+    place.run(&id, "echo $$; sleep 60; echo");
+    let run = place.output(&id, |run| run["output"] != "");
+    let process = Path::new("/proc").join(run["output"].as_str().unwrap().trim());
+    assert!(process.exists());
+    place.ok(json!({ "do": "remove", "id": id }));
+    assert!(!process.exists(), "it has ended by then");
 }
 
 #[test]
