@@ -353,6 +353,17 @@ mod tests {
     }
 
     #[test]
+    fn a_step_with_the_key_goes_on_when_the_program_says_so() {
+        let place = Place::signed(crate::whole_tests::plan::IN);
+        let key = concat!("sk-ant", "-a-key-for-tests");
+        place.office.files.set_key(key).unwrap();
+        place.says("source", "apiKeyHelper");
+        let good = perform_in(&place, json!({}));
+        assert_eq!((good.status, good.error), (Outcome::Done, None));
+        assert!(place.file("args").contains("apiKeyHelper"));
+    }
+
+    #[test]
     fn a_step_that_waits_for_an_update_has_not_begun() {
         let place = Place::new();
         let files = &place.office.files;
