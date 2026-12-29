@@ -1,0 +1,12 @@
+id: ai-box
+name: AI Box
+about: Claude Code in a closed box that sees one project folder and only the sites you open
+icon: cube
+version: 0.1.0
+api: 1
+tab: true
+page: index.html
+program: mainlib-ai-box
+always: false     # a chat needs a person, so there is nothing to go on with after a restart
+network: true     # Docker fetches the box's parts through its own program
+permissions: [notify]

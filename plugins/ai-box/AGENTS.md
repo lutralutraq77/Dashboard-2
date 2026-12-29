@@ -1,0 +1,46 @@
+# AI Box, for whoever changes it
+
+A plugin of the dashboard. Read the `AGENTS.md` of the repository first, and `docs/PLUGINS.md` for what the
+dashboard gives a plugin. It puts [AI Box](https://github.com/lutralutraq77/claude-box) on a page: Claude Code in a
+closed box that sees one project folder, and reaches only the sites that a person opened.
+
+## How it works
+
+One program for each person, `mainlib-ai-box`, runs as that person and starts their own `ai-box`, which has to be
+installed. **All the walls are in `ai-box`**: the box, the hidden files, the network guard and the lists of sites.
+Never build a second one here. What a chat may reach is asked with `ai-box program ...`, a small interface made for
+programs. `ai-box program help` lists it.
+
+For a chat, `ai-box` starts Claude Code with JSON lines in and out. Claude gets one tool from us, to ask for a site.
+The question goes to the page, and the answer of a person goes to `ai-box`, never to anything inside the box.
+
+What it keeps is in `~/.local/state/mainlib/ai-box/`: the projects and their last chat. The sign-in, the sites and
+Claude's own memory of a project belong to `ai-box`.
+
+## Where things are
+
+| File | What is in it |
+| --- | --- |
+| `src/settings.rs` | Limits, times, and what every chat is told. Start here |
+| `src/api.rs` | All requests, and which ones only a person may send |
+| `src/boxes.rs` | The projects, their chats, building, signing in, removing |
+| `src/chat.rs` | Claude Code's JSON lines, and tools in plain words |
+| `src/outside.rs` | Starting `ai-box`, through the person's service manager where there is one |
+| `src/shell.rs` | Looking inside: a shell in a box of its own |
+| `src/sites.rs` | Names of sites, and the groups such as npm |
+| `src/folders.rs` | Choosing a folder |
+| `src/record.rs`, `src/files.rs` | What is known about a project, and saving it |
+| `src/commands.rs` | The same requests as text commands |
+| `src/whole_tests.rs`, `src/stand-in.sh` | Whole chats with a stand-in for `ai-box` and Claude |
+| `web/app.js` | The page. Its first lines list the other files. It is built like the page of Agents |
+
+## Rules
+
+- **Only a person changes the walls**: folders, sites, answers to Claude's questions, the shell, and AI Box itself.
+  An agent may look, and use a chat in a project that is already there. `only_people` in `api.rs` decides it.
+- **Nothing that comes out of the box is trusted.** It is shown as text, or becomes a question.
+- **Say what is wrong with the server in plain words**, with the command that helps: `trouble()` in `web/words.js`.
+- A chat lives as long as this program. When the program starts again, the page offers to go on with the last chat.
+- The page may not open other pages, so Claude's sign-in address is text with a Copy button.
+- **Nobody waits for a box while holding the state.** What is said to one goes through `outside::writer`.
+- When something new is needed from `ai-box`, add it to `ai-box program` there first, and raise its version.

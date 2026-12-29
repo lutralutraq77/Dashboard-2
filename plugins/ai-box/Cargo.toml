@@ -1,0 +1,19 @@
+[package]
+name = "mainlib-ai-box"
+description = "AI Box plugin: chats with Claude Code in a closed box that sees one folder"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+plugin-kit = { path = "../../crates/plugin-kit" }
+nix = { version = "0.32", features = ["signal", "user"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+mainlib = { path = "../../crates/mainlib" }

@@ -1,0 +1,692 @@
+//! The whole program with a stand-in for ai-box and for Claude, see stand-in.sh.
+
+use std::{
+    fs,
+    path::PathBuf,
+    sync::Arc,
+    thread,
+    time::{Duration, Instant},
+};
+
+use plugin_kit::{By, Caller, Kind, Program, Refusal};
+use serde_json::{Value, json};
+
+use crate::{
+    api::{Api, ForAgents},
+    boxes::Boxes,
+    files::Files,
+    outside::Outside,
+    testing::{script, temp_dir},
+};
+
+struct Server {
+    /// Where the stand-in keeps its things.
+    tools: PathBuf,
+    files: Files,
+    boxes: Arc<Boxes>,
+}
+
+impl Server {
+    /// Everything is ready, and the project `site` is on the list.
+    fn start() -> Self {
+        let server = Self::empty();
+        for file in ["built", "token"] {
+            fs::write(server.tools.join(file), "").unwrap();
+        }
+        server.good(json!({ "do": "check" }));
+        fs::create_dir(server.files.home.join("site")).unwrap();
+        assert_eq!(
+            server.good(json!({ "do": "add", "path": "site" }))["id"],
+            "site"
+        );
+        server
+    }
+
+    fn empty() -> Self {
+        let (tools, home) = (temp_dir(), temp_dir());
+        script(&tools.join("ai-box"), include_str!("stand-in.sh"));
+        let files = Files {
+            state: home.join(".local/state/mainlib/ai-box"),
+            home,
+        };
+        let boxes = Self::open(&tools, &files);
+        Self {
+            tools,
+            files,
+            boxes,
+        }
+    }
+
+    fn open(tools: &std::path::Path, files: &Files) -> Arc<Boxes> {
+        let path = format!("{}:/usr/bin:/bin", tools.display());
+        Boxes::open(files.clone(), Outside::new(path, None))
+    }
+
+    fn ask(&self, request: Value) -> Result<Value, Refusal> {
+        Api(self.boxes.clone()).answer(&Caller::person("alex"), request)
+    }
+
+    fn good(&self, request: Value) -> Value {
+        self.ask(request.clone())
+            .unwrap_or_else(|refusal| panic!("{request}: {refusal:?}"))
+    }
+
+    fn bad(&self, request: Value) -> String {
+        self.ask(request.clone())
+            .expect_err(&request.to_string())
+            .error
+    }
+
+    fn agent(&self, command: &str) -> Result<Value, Refusal> {
+        let by = By {
+            kind: Kind::Person,
+            name: "helper".into(),
+        };
+        let caller = Caller {
+            by,
+            ..Caller::person("alex")
+        };
+        let request = json!({ "do": "command", "text": command });
+        ForAgents(self.boxes.clone()).answer(&caller, request)
+    }
+
+    fn has(&self, file: &str) -> bool {
+        self.tools.join(file).exists()
+    }
+
+    fn read(&self, file: &str) -> String {
+        fs::read_to_string(self.tools.join(file)).unwrap_or_default()
+    }
+
+    fn all(&self) -> Value {
+        self.good(json!({ "get": "all" }))
+    }
+
+    fn site(&self) -> Value {
+        self.all()["projects"][0].clone()
+    }
+
+    fn chat(&self) -> Vec<Value> {
+        let chat = self.good(json!({ "get": "chat", "id": "site" }));
+        chat["entries"].as_array().unwrap().clone()
+    }
+
+    fn say(&self, text: &str) {
+        self.good(json!({ "do": "say", "id": "site", "text": text }));
+    }
+
+    /// Waits until the project is in this state.
+    fn until(&self, state: &str) {
+        wait_for(state, || self.site()["state"] == state);
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.ask(json!({ "do": "end", "id": "site" }));
+        let _ = self.ask(json!({ "do": "close-shell", "id": "site" }));
+    }
+}
+
+fn wait_for(what: &str, is_so: impl Fn() -> bool) {
+    let start = Instant::now();
+    while !is_so() {
+        assert!(
+            start.elapsed() < Duration::from_secs(20),
+            "waited for: {what}"
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn a_chat_from_its_start_to_its_end() {
+    let server = Server::start();
+    assert_eq!(server.site()["state"], "quiet");
+    assert!(
+        server
+            .bad(json!({ "do": "say", "id": "site", "text": "x" }))
+            .contains("No chat is running")
+    );
+    server.good(json!({ "do": "start", "id": "site", "text": "hello" }));
+    server.until("open");
+    let chat = server.chat();
+    assert_eq!(chat[0], json!({ "kind": "you", "text": "hello" }));
+    assert_eq!(chat[1], json!({ "kind": "claude", "text": "Hello" }));
+    assert_eq!(
+        chat[2],
+        json!({ "kind": "tool", "tool": "t1", "text": "Running ls", "then": "Ran ls",
+            "done": true, "failed": false, "out": "a file" })
+    );
+    assert_eq!(chat.len(), 3);
+    let call = server.read("calls");
+    let call = call.lines().find(|line| line.contains(" -p ")).unwrap();
+    assert!(
+        call.starts_with(server.files.home.join("site").to_str().unwrap()),
+        "{call}"
+    );
+
+    // What runs is not replaced by a slip
+    let again = server
+        .ask(json!({ "do": "start", "id": "site" }))
+        .unwrap_err();
+    assert_eq!(again.code.as_deref(), Some("running"));
+    for action in ["off", "forget"] {
+        assert!(
+            server
+                .bad(json!({ "do": action, "id": "site" }))
+                .contains("still running")
+        );
+    }
+    assert!(
+        server
+            .bad(json!({ "do": "uninstall" }))
+            .contains("still open")
+    );
+
+    server.good(json!({ "do": "end", "id": "site" }));
+    server.until("quiet");
+    assert_eq!(server.chat().len(), 3, "an end is no trouble");
+
+    // Going on keeps what was said, and names the conversation
+    assert_eq!(server.site()["goes_on"], true);
+    server.good(json!({ "do": "goon", "id": "site" }));
+    assert_eq!(server.chat().len(), 3);
+    // A new chat in its place starts from nothing
+    server.good(json!({ "do": "start", "id": "site", "over": true }));
+    assert!(server.chat().is_empty());
+    assert_eq!(server.site()["goes_on"], false);
+}
+
+#[test]
+fn the_conversation_that_goes_on_is_named() {
+    let server = Server::start();
+    script(
+        &server.tools.join("ai-box"),
+        &include_str!("stand-in.sh").replace("| cut -c1-200", ""),
+    );
+    server.good(json!({ "do": "start", "id": "site", "text": "hello" }));
+    server.until("open");
+    server.good(json!({ "do": "end", "id": "site" }));
+    server.until("quiet");
+    assert!(!server.read("calls").contains("--resume"));
+    server.good(json!({ "do": "goon", "id": "site" }));
+    let named = "--resume 11111111-2222-3333-4444-555555555555";
+    wait_for("the start", || server.read("calls").contains(named));
+}
+
+#[test]
+fn only_a_person_opens_the_site_that_claude_asks_for() {
+    let server = Server::start();
+    server.good(json!({ "do": "start", "id": "site", "text": "site:PyPI.org" }));
+    server.until("asks");
+    let ask = server.chat()[1].clone();
+    assert_eq!(
+        ask,
+        json!({ "kind": "ask", "site": "pypi.org", "why": "to download it", "answer": null, "over": false })
+    );
+    let answer = |choice: &str| json!({ "do": "answer", "id": "site", "n": 1, "choice": choice });
+    let by = By {
+        kind: Kind::Agent,
+        name: "x".into(),
+    };
+    let agent = Caller {
+        by,
+        ..Caller::person("alex")
+    };
+    let refused = Api(server.boxes.clone())
+        .answer(&agent, answer("once"))
+        .unwrap_err();
+    assert_eq!(refused.code.as_deref(), Some("only_people"));
+    assert!(!server.has("once"));
+
+    server.good(answer("once"));
+    assert_eq!(server.read("once"), "pypi.org\n");
+    server.until("open");
+    assert_eq!(server.chat()[1]["answer"], "once");
+    assert_eq!(
+        server.chat()[2]["text"],
+        "It is open: The user opened pypi.org. Try again."
+    );
+    assert_eq!(server.bad(answer("always")), "This question is over.");
+
+    server.say("site:a.example");
+    server.until("asks");
+    server.good(json!({ "do": "answer", "id": "site", "n": 4, "choice": "no" }));
+    server.until("open");
+    let last = server.chat().pop().unwrap();
+    assert!(
+        last["text"].as_str().unwrap().contains("The user said no."),
+        "{last}"
+    );
+    server.say("site:b.example");
+    server.until("asks");
+    server.good(json!({ "do": "answer", "id": "site", "n": 7, "choice": "always" }));
+    assert_eq!(server.read("sites"), "b.example\n");
+    assert_eq!(server.read("once"), "pypi.org\n");
+}
+
+#[test]
+fn a_question_for_the_home_network_never_reaches_the_person() {
+    let server = Server::start();
+    server.good(json!({ "do": "start", "id": "site" }));
+    for (n, site) in ["192.168.1.1", "*", "*.com"].iter().enumerate() {
+        server.say(&format!("site:{site}"));
+        server.until("open");
+        let chat = server.chat();
+        assert_eq!(chat.len(), 2 * (n + 1));
+        assert!(chat.iter().all(|entry| entry["kind"] != "ask"), "{chat:?}");
+    }
+}
+
+#[test]
+fn a_site_that_cannot_be_opened_keeps_its_question() {
+    let server = Server::start();
+    server.good(json!({ "do": "start", "id": "site", "text": "site:refuse.example" }));
+    server.until("asks");
+    let answer = json!({ "do": "answer", "id": "site", "n": 1, "choice": "always" });
+    assert!(server.bad(answer).contains("Not a site's name"));
+    assert_eq!(server.site()["state"], "asks");
+    // An answer that never came ends with the chat
+    server.good(json!({ "do": "end", "id": "site" }));
+    server.until("quiet");
+    assert_eq!(server.chat()[1]["over"], true);
+}
+
+#[test]
+fn claude_can_be_stopped_and_goes_on() {
+    let server = Server::start();
+    server.good(json!({ "do": "start", "id": "site", "text": "slow" }));
+    server.until("working");
+    server.good(json!({ "do": "stop", "id": "site" }));
+    server.until("open");
+    assert!(server.chat().iter().all(|entry| entry["kind"] != "trouble"));
+    server.say("wrong");
+    server.until("open");
+    assert_eq!(
+        server.chat().pop().unwrap(),
+        json!({ "kind": "trouble", "text": "it broke" })
+    );
+}
+
+#[test]
+fn a_box_that_closes_by_itself_says_why() {
+    let server = Server::start();
+    for (text, why) in [
+        ("secret", "pick Go on"),
+        ("crash", "The box closed. The network guard is off."),
+    ] {
+        server.good(json!({ "do": "start", "id": "site", "text": text }));
+        server.until("quiet");
+        let last = server.chat().pop().unwrap();
+        assert_eq!(last["kind"], "trouble");
+        assert!(last["text"].as_str().unwrap().contains(why), "{last}");
+    }
+}
+
+#[test]
+fn a_chat_that_does_not_end_is_ended() {
+    let server = Server::start();
+    server.good(json!({ "do": "start", "id": "site", "text": "stay" }));
+    server.until("working");
+    server.good(json!({ "do": "end", "id": "site" }));
+    assert_eq!(server.site()["state"], "ending");
+    server.until("quiet");
+    assert!(server.read("calls").contains("stopped\n"));
+}
+
+#[test]
+fn a_new_chat_never_takes_the_place_of_one_that_is_still_closing() {
+    let server = Server::start();
+    server.good(json!({ "do": "start", "id": "site", "text": "stay" }));
+    server.until("working");
+    let error = server.bad(json!({ "do": "start", "id": "site", "over": true }));
+    assert_eq!(error, "The old chat is still closing.");
+    server.until("quiet");
+    server.good(json!({ "do": "start", "id": "site", "text": "hello" }));
+    server.until("open");
+}
+
+#[test]
+fn a_message_that_waited_is_a_turn_of_its_own() {
+    let server = Server::start();
+    server.good(json!({ "do": "start", "id": "site", "text": "twice" }));
+    wait_for("the second turn", || {
+        json!(server.chat()).to_string().contains("Two")
+    });
+    assert_eq!(server.site()["state"], "working");
+}
+
+#[test]
+fn a_box_that_does_not_read_holds_up_nobody() {
+    let server = Server::start();
+    server.good(json!({ "do": "start", "id": "site", "text": "stay" }));
+    server.until("working");
+    let start = Instant::now();
+    for _ in 0..2 {
+        server.good(json!({ "do": "say", "id": "site", "text": "a".repeat(150_000) }));
+    }
+    server.good(json!({ "do": "stop", "id": "site" }));
+    assert!(start.elapsed() < Duration::from_secs(3));
+}
+
+#[test]
+fn after_a_restart_the_last_chat_is_there() {
+    let server = Server::start();
+    server.good(json!({ "do": "start", "id": "site", "text": "site:a.example" }));
+    server.until("asks");
+    let later = Server {
+        tools: server.tools.clone(),
+        files: server.files.clone(),
+        boxes: Server::open(&server.tools, &server.files),
+    };
+    assert_eq!(later.site()["state"], "quiet");
+    assert_eq!(later.site()["goes_on"], true);
+    assert_eq!(later.chat()[1]["over"], true);
+}
+
+#[test]
+fn folders_are_added_once_and_only_good_ones() {
+    let server = Server::empty();
+    fs::write(server.tools.join("sites"), "a.example\n").unwrap();
+    let home = &server.files.home;
+    for folder in [".ssh", "one", "two/one", "odd"] {
+        fs::create_dir_all(home.join(folder)).unwrap();
+    }
+    fs::write(home.join("odd/refused"), "").unwrap();
+    let add = |path: &str| json!({ "do": "add", "path": path });
+    assert_eq!(server.good(add("one"))["id"], "one");
+    assert_eq!(
+        server.good(add(home.join("two/one").to_str().unwrap()))["id"],
+        "one-2"
+    );
+    assert_eq!(
+        server.read("sites"),
+        "a.example\n",
+        "what was open stays open"
+    );
+    assert!(server.read("calls").contains("program sites"));
+    for (path, why) in [
+        ("one", "on the list already"),
+        ("", "whole home folder"),
+        (".ssh", "holds keys"),
+        ("nope", "no such folder"),
+        ("odd", "a comma, a quote"),
+    ] {
+        assert!(server.bad(add(path)).contains(why), "{path}");
+    }
+    server.good(json!({ "do": "off", "id": "one" }));
+    assert!(server.has("forgotten"));
+    assert_eq!(server.read("sites"), "", "its sites are closed again");
+    fs::remove_dir(home.join("two/one")).unwrap();
+    let left = Server::open(&server.tools, &server.files).all();
+    assert_eq!(left["projects"].as_array().unwrap().len(), 1);
+    assert_eq!(left["projects"][0]["id"], "one-2");
+    let list = server.good(json!({ "get": "folders", "path": "" }));
+    assert_eq!(list["folders"][1]["name"], "odd");
+    // A folder that is gone does not keep its project on the list
+    server.good(json!({ "do": "off", "id": "one-2" }));
+    assert_eq!(server.all()["projects"], json!([]));
+}
+
+#[test]
+fn what_claude_can_see_and_reach() {
+    let server = Server::start();
+    let change = |open: Value, close: Value| {
+        server.good(json!({ "do": "sites", "id": "site", "open": open, "close": close }))
+    };
+    let reach = change(json!(["python", "a.example"]), json!([]));
+    assert_eq!(reach["reach"]["others"], json!(["a.example"]));
+    change(json!(["*"]), json!(["a.example"]));
+    assert_eq!(
+        server.read("sites"),
+        "*\nfiles.pythonhosted.org\npypi.org\n"
+    );
+    let look = server.good(json!({ "get": "look", "id": "site" }));
+    assert_eq!(look["reach"]["every"], true);
+    assert_eq!(
+        (&look["files"], &look["hidden"]),
+        (&json!(3), &json!([".env"]))
+    );
+    assert_eq!(look["elsewhere"], false);
+    fs::write(server.tools.join("open"), "").unwrap();
+    assert_eq!(
+        server.good(json!({ "get": "look", "id": "site" }))["elsewhere"],
+        true
+    );
+    assert!(
+        server
+            .bad(json!({ "do": "forget", "id": "site" }))
+            .contains("still running")
+    );
+    fs::remove_file(server.tools.join("open")).unwrap();
+
+    fs::write(server.tools.join("git"), ".git/hooks/x\n").unwrap();
+    server.good(json!({ "get": "look", "id": "site" }));
+    assert_eq!(server.site()["git"], json!([".git/hooks/x"]));
+    server.good(json!({ "do": "seen", "id": "site" }));
+    assert_eq!(server.site()["git"], json!([]));
+    assert!(!server.has("git"));
+}
+
+#[test]
+fn git_settings_that_changed_in_a_chat_are_shown_after_it() {
+    let server = Server::start();
+    server.good(json!({ "do": "start", "id": "site", "text": "hello" }));
+    server.until("open");
+    fs::write(server.tools.join("git"), ".git/config\n").unwrap();
+    server.good(json!({ "do": "end", "id": "site" }));
+    wait_for("git", || server.site()["git"] == json!([".git/config"]));
+}
+
+#[test]
+fn deleting_the_chats_clears_the_page_too() {
+    let server = Server::start();
+    server.good(json!({ "do": "start", "id": "site", "text": "hello" }));
+    server.until("open");
+    server.good(json!({ "do": "end", "id": "site" }));
+    server.until("quiet");
+    server.good(json!({ "do": "forget", "id": "site" }));
+    assert!(server.has("forgotten") && server.chat().is_empty());
+    assert_eq!(server.site()["goes_on"], false);
+}
+
+#[test]
+fn a_password_in_git_stops_the_start() {
+    let server = Server::start();
+    fs::write(server.files.home.join("site/password"), "").unwrap();
+    let refused = server
+        .ask(json!({ "do": "start", "id": "site" }))
+        .unwrap_err();
+    assert_eq!(refused.code.as_deref(), Some("password"));
+    assert_eq!(server.site()["state"], "quiet");
+}
+
+#[test]
+fn building_and_signing_in() {
+    let server = Server::empty();
+    server.good(json!({ "do": "check" }));
+    let work = || server.all()["server"].clone();
+    assert_eq!(
+        (&work()["ability"]["built"], &work()["installed"]),
+        (&json!(false), &json!(true))
+    );
+    assert!(server.bad(json!({ "do": "login" })).contains("not built"));
+    fs::write(server.tools.join("no-internet"), "").unwrap();
+    server.good(json!({ "do": "build" }));
+    wait_for("the second step", || work()["work"]["step"] == 2);
+    assert!(server.bad(json!({ "do": "build" })).contains("busy"));
+    fs::write(server.tools.join("go"), "").unwrap();
+    wait_for("the failure", || work()["failed"]["kind"] == "build");
+    let why = work()["failed"]["text"].as_str().unwrap().to_string();
+    assert!(why.contains("could not resolve"), "{why}");
+    fs::remove_file(server.tools.join("no-internet")).unwrap();
+    server.good(json!({ "do": "build" }));
+    wait_for("the box", || work()["ability"]["built"] == true);
+    assert_eq!(
+        (&work()["failed"], &work()["work"]["kind"]),
+        (&Value::Null, &json!(""))
+    );
+
+    assert!(
+        server
+            .bad(json!({ "do": "code", "code": "good#code" }))
+            .contains("Nobody waits")
+    );
+    let link = || work()["work"]["link"] == "https://claude.ai/oauth/authorize?a=b";
+    server.good(json!({ "do": "login" }));
+    wait_for("the address", link);
+    assert!(
+        server
+            .bad(json!({ "do": "code", "code": "a b" }))
+            .contains("not the code")
+    );
+    server.good(json!({ "do": "code", "code": "wrong#code" }));
+    wait_for("the refusal", || work()["failed"]["kind"] == "login");
+    server.good(json!({ "do": "login" }));
+    wait_for("the address", link);
+    server.good(json!({ "do": "cancel-login" }));
+    wait_for("the end", || work()["work"]["kind"] == "");
+    assert_eq!(work()["failed"], Value::Null, "giving up is no trouble");
+    server.good(json!({ "do": "login" }));
+    wait_for("the address", link);
+    server.good(json!({ "do": "code", "code": " good#code\n" }));
+    wait_for("the sign-in", || work()["ability"]["signed_in"] == true);
+    let state = server.all().to_string();
+    assert!(!state.contains("good#code"));
+}
+
+#[test]
+fn nothing_starts_before_everything_is_ready() {
+    let server = Server::empty();
+    let start = json!({ "do": "start", "id": "site" });
+    fs::create_dir(server.files.home.join("site")).unwrap();
+    server.good(json!({ "do": "add", "path": "site" }));
+    fs::write(
+        server.tools.join("problem"),
+        r#"{"program":1,"problems":[{"kind":"snap","text":"Docker is a snap."}]}"#,
+    )
+    .unwrap();
+    server.good(json!({ "do": "check" }));
+    assert_eq!(server.bad(start.clone()), "Docker is a snap.");
+    fs::remove_file(server.tools.join("problem")).unwrap();
+    server.good(json!({ "do": "check" }));
+    assert!(server.bad(start.clone()).contains("not built"));
+    fs::write(server.tools.join("built"), "").unwrap();
+    server.good(json!({ "do": "check" }));
+    assert!(server.bad(start).contains("not signed in"));
+
+    let kind = || server.all()["server"]["ability"]["problems"][0]["kind"].clone();
+    fs::write(server.tools.join("problem"), r#"{"program":2}"#).unwrap();
+    server.good(json!({ "do": "check" }));
+    assert_eq!(kind(), "version");
+    fs::remove_file(server.tools.join("ai-box")).unwrap();
+    server.good(json!({ "do": "check" }));
+    assert_eq!(kind(), "missing");
+}
+
+#[test]
+fn an_older_ai_box_is_named_as_the_reason() {
+    let server = Server::empty();
+    script(
+        &server.tools.join("ai-box"),
+        "echo 'ai-box: Unknown command: program' >&2; exit 1",
+    );
+    server.good(json!({ "do": "check" }));
+    let problem = server.all()["server"]["ability"]["problems"][0].clone();
+    assert!(
+        problem["text"].as_str().unwrap().contains("too old"),
+        "{problem}"
+    );
+}
+
+#[test]
+fn removing_ai_box_takes_the_list_along() {
+    let server = Server::start();
+    server.good(json!({ "do": "uninstall" }));
+    wait_for("the end", || server.all()["server"]["work"]["kind"] == "");
+    let all = server.all();
+    assert_eq!(
+        (&all["projects"], &all["server"]["ability"]["built"]),
+        (&json!([]), &json!(false))
+    );
+    assert!(server.files.home.join("site").exists());
+}
+
+#[test]
+fn a_look_inside() {
+    let server = Server::start();
+    server.good(json!({ "do": "shell", "id": "site", "text": "touch made" }));
+    wait_for("the file", || server.files.home.join("site/made").exists());
+    assert_eq!(server.site()["shell"], true);
+    assert!(
+        server
+            .bad(json!({ "do": "off", "id": "site" }))
+            .contains("still running")
+    );
+    server.good(json!({ "do": "close-shell", "id": "site" }));
+    wait_for("the end", || server.site()["shell"] == false);
+}
+
+#[test]
+fn agents_use_chats_and_nothing_else() {
+    let server = Server::start();
+    server.agent("start site hello\nand more").unwrap();
+    let state = server.agent("wait site").unwrap();
+    assert_eq!(state["state"], "open", "{state}");
+    let chat = server.agent("read site").unwrap();
+    assert_eq!(
+        chat["entries"][0],
+        json!({ "kind": "you", "text": "hello\nand more", "by": "helper" })
+    );
+    assert_eq!(
+        server.agent("start site").unwrap_err().code.as_deref(),
+        Some("running")
+    );
+    assert_eq!(server.agent("sites site").unwrap()["sites"], json!([]));
+    for command in [
+        "fly",
+        "look",
+        "help me",
+        "state site",
+        "add /etc",
+        "answer site",
+    ] {
+        assert!(server.agent(command).is_err(), "{command}");
+    }
+    let by = By {
+        kind: Kind::Agent,
+        name: "x".into(),
+    };
+    let agent = Caller {
+        by,
+        ..Caller::person("alex")
+    };
+    for action in [
+        "add",
+        "off",
+        "forget",
+        "seen",
+        "sites",
+        "answer",
+        "shell",
+        "close-shell",
+        "check",
+        "build",
+        "update",
+        "login",
+        "code",
+        "cancel-login",
+        "uninstall",
+    ] {
+        let request = json!({ "do": action, "id": "site", "over": true });
+        let refused = Api(server.boxes.clone())
+            .answer(&agent, request)
+            .unwrap_err();
+        assert_eq!(refused.code.as_deref(), Some("only_people"), "{action}");
+    }
+    let folders = Api(server.boxes.clone()).answer(&agent, json!({ "get": "folders" }));
+    assert!(folders.is_err());
+    server.agent("end site").unwrap();
+    server.until("quiet");
+}

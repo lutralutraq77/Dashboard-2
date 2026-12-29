@@ -22,6 +22,14 @@ one or on both.
 2. Done: agents and workflows on either server, from one page.
 3. Done: one agent or one workflow that works on both.
 
+## Pieces of "AI Box as a plugin"
+
+0 of 2 done, 2 waiting to be merged. Finished means that everything the AI Box mock-up can do works on a page of the
+dashboard, with real boxes.
+
+1. In progress, waiting to be merged: what the plugin needs from the program `ai-box`, in the repository claude-box.
+2. In progress, waiting to be merged after that: the plugin itself, `plugins/ai-box/`.
+
 ## Done
 
 **Milestone 1, sign-in.** Installer, web service without special rights, root helper with two
@@ -343,3 +351,7 @@ A comparison with the mock-up, page by page, and a list of what stays different.
 - **Certificates of services are not checked** when asking whether a page answers. Most home
   servers make their own, and nothing secret is sent.
 - **SQLite stores minute averages only.** The last hour of full readings lives in memory.
+
+**The AI Box plugin.** Claude Code in a closed box, one for each project folder. The page shows what Claude can see
+and which sites are open, asks you when Claude wants another site, lists what was blocked, and lets you look inside.
+The walls are in the program `ai-box`, which has to be installed. Its `AGENTS.md` explains it.
