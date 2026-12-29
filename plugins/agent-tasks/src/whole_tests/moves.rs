@@ -76,7 +76,7 @@ impl Place {
     }
 
     /// The whole move. Gives the agent's name there.
-    fn move_to(&self, id: &str, there: &Place) -> String {
+    pub fn move_to(&self, id: &str, there: &Place) -> String {
         let (journey, size) = self.pack_for(id, there);
         self.carry_to(id, there, &journey);
         let landed = there.land(&journey, size);

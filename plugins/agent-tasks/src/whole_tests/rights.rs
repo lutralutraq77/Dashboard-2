@@ -1,6 +1,9 @@
 //! What an agent may do without asking.
 
-use super::{moves::linked, *};
+use super::{
+    moves::{linked, two},
+    *,
+};
 
 impl Place {
     fn start_with(&self, more: Value) -> String {
@@ -178,4 +181,22 @@ fn every_try_of_a_task_gets_the_permission_that_was_chosen() {
     for id in &ids {
         assert_eq!(place.is(id, "done")["rights"], "read");
     }
+}
+
+#[test]
+fn less_than_usual_moves_along_and_more_does_not() {
+    let (main, nas) = two();
+    for (here, there) in [("read", "read"), ("ask", "ask"), ("edit", "ask")] {
+        let id = main.start("Hello", false);
+        main.is(&id, "done");
+        main.ok(json!({ "do": "rights", "id": id, "rights": here }));
+        let new = main.move_to(&id, &nas);
+        assert_eq!(nas.agent(&new)["rights"], there, "{here}");
+    }
+    // One with a branch of its own may do more, unless a person said less
+    let id = main.start("Hello", true);
+    main.is(&id, "done");
+    main.ok(json!({ "do": "rights", "id": id, "rights": "ask" }));
+    let new = main.move_to(&id, &nas);
+    assert_eq!(nas.agent(&new)["rights"], "ask");
 }
