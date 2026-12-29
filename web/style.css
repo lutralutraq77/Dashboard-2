@@ -773,6 +773,7 @@ div.terminal { position: relative; flex: 1; display: flex; flex-direction: colum
 .paper-term div div { min-height: 1.35em; }
 .paper-term.ready { display: flex; align-items: flex-start; gap: 8px; padding: 8px; border: 0; color: var(--muted); text-align: left; }
 .paper-term.ready:hover { color: var(--text); }
+div.paper-term:focus { outline: none; }
 .terminal.typing .paper-term { box-shadow: inset 0 0 0 2px var(--link); }
 .probe { position: absolute; visibility: hidden; }
 .keys-in { position: absolute; bottom: 0; left: 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; resize: none; font-size: 16px; }

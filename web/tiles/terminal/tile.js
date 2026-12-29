@@ -5,6 +5,7 @@ import { h, icon } from "../../dom.js";
 import { bytesOf, piecesOf, Screen } from "../../term.js";
 
 const SHOWN = 1000;
+const MODIFIERS = ["Shift", "Control", "Alt", "AltGraph", "Meta", "CapsLock"];
 
 /** The 256 colours that programs can name. The first 16 come from the style sheet. */
 function colourOf(value) {
@@ -47,10 +48,11 @@ class Terminal {
     this.keys = h("textarea", { class: "keys-in", "aria-label": "Terminal. Shift and Escape leaves it", autocapitalize: "off", autocomplete: "off", spellcheck: "false" });
     this.past = h("div", {});
     this.now = h("div", {});
-    this.paper = h("div", { class: "paper-term" }, this.past, this.now);
+    // It can have the focus, so that the keyboard stays here while its text is selected.
+    this.paper = h("div", { class: "paper-term", tabindex: "-1" }, this.past, this.now);
     this.probe = h("span", { class: "probe", "aria-hidden": "true" }, "0".repeat(50));
     this.note = h("p", { class: "note", role: "status" });
-    this.again = h("button", { class: "button small", hidden: true, onclick: () => this.open() }, "Start again");
+    this.again = h("button", { class: "button small", hidden: true, onclick: () => this.restart() }, "Start again");
     this.el = h("div", { class: "terminal" }, this.probe, this.paper, this.keys, this.note, this.again);
     this.shown = 0;
     this.waiting = false;
@@ -78,6 +80,12 @@ class Terminal {
     this.screen.resize(...size);
     if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(size.join(" "));
     this.later();
+  }
+
+  /** The button that asks for this hides itself, so the keyboard has to go somewhere. */
+  restart() {
+    this.open();
+    this.keys.focus({ preventScroll: true });
   }
 
   open() {
@@ -109,7 +117,7 @@ class Terminal {
       this.socket = null;
       this.note.textContent = opened ? "This terminal has ended." : "The terminal did not open. It may be switched off, too many may be open, or the server does not answer.";
       this.again.hidden = false;
-      if (document.activeElement === this.keys) this.again.focus();
+      if ([this.keys, this.paper].includes(document.activeElement)) this.again.focus();
       this.later();
     };
   }
@@ -140,12 +148,12 @@ class Terminal {
       }
       paper.scrollTop = paper.scrollHeight;
     };
-    keys.addEventListener("keydown", (event) => {
+    const pressed = (event) => {
       // The keys of the page do not count here.
       event.stopPropagation();
       if (event.isComposing) return;
       if (event.key === "Escape" && event.shiftKey) {
-        keys.blur();
+        event.currentTarget.blur();
         return;
       }
       const control = event.ctrlKey && !event.altKey;
@@ -155,6 +163,12 @@ class Terminal {
         navigator.clipboard?.writeText(getSelection().toString());
         event.preventDefault();
         return;
+      }
+      if (event.currentTarget === paper) {
+        // The browser copies with Command and C by itself, as long as the text stays selected.
+        if (MODIFIERS.includes(event.key) || (event.metaKey && letter === "c")) return;
+        // Now, so that a letter or a paste already lands in the field.
+        keys.focus({ preventScroll: true });
       }
       if (control && letter === "v") return;
       if (event.shiftKey && (event.key === "PageUp" || event.key === "PageDown")) {
@@ -166,7 +180,8 @@ class Terminal {
       if (text === null) return;
       event.preventDefault();
       typed(text);
-    });
+    };
+    for (const el of [keys, paper]) el.addEventListener("keydown", pressed);
     // Letters come this way, also those of a phone or from several keys.
     keys.addEventListener("input", (event) => {
       if (event.isComposing) return;
@@ -182,7 +197,9 @@ class Terminal {
       const text = event.clipboardData.getData("text").replaceAll("\r\n", "\r").replaceAll("\n", "\r").replaceAll("\x1b", "");
       typed(this.screen.brackets ? `\x1b[200~${text}\x1b[201~` : text);
     });
-    for (const kind of ["focus", "blur"]) keys.addEventListener(kind, () => this.el.classList.toggle("typing", kind === "focus"));
+    for (const el of [keys, paper]) {
+      for (const kind of ["focus", "blur"]) el.addEventListener(kind, () => this.el.classList.toggle("typing", kind === "focus"));
+    }
     paper.addEventListener("mouseup", () => getSelection().isCollapsed && keys.focus({ preventScroll: true }));
   }
 
