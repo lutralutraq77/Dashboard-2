@@ -1,7 +1,11 @@
 //! Agents that work with the person's Claude plan, and what the page hears about its limits.
 
 use super::*;
-use crate::{files::Account, plan::Plan};
+use crate::{
+    files::{Account, now},
+    plan::Plan,
+    settings::PLAN_IN_USE,
+};
 
 /// Stands in front of the other stand-in: it is signed in as `signed` says, tells the limits in
 /// `limits`, and begins a run with the account in `source`.
@@ -314,4 +318,59 @@ fn a_program_that_fails_is_not_asked_all_the_time() {
     assert_eq!(place.looked(), 1);
     let plan = Plan::read(&place.office.files);
     assert!(plan.unsure && !plan.signed_in);
+}
+
+#[test]
+fn the_plan_is_looked_after_without_being_asked() {
+    let place = Place::signed(IN);
+    place.office.look_after_plan();
+    let began = Instant::now();
+    while !Plan::read(&place.office.files).signed_in {
+        assert!(began.elapsed() < Duration::from_secs(10), "nobody looked");
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn the_plan_is_asked_about_more_often_while_an_agent_works() {
+    let place = Place::signed(IN);
+    place.office.read_plan();
+    // As if the last time was so long ago that it is due with an agent at work, but not at rest
+    let asked_a_while_ago = || {
+        let mut plan = Plan::read(&place.office.files);
+        plan.tried = now() - PLAN_IN_USE.as_millis() as u64 - 60_000;
+        let text = serde_json::to_string(&plan).unwrap();
+        fs::write(place.office.files.plan(), text).unwrap();
+    };
+    let looks_again = || {
+        let looked = place.looked();
+        asked_a_while_ago();
+        place.office.look_at_plan();
+        place.looked() > looked
+    };
+    assert!(!looks_again(), "nobody works");
+    let id = place.start("wait", false);
+    place.works(&id);
+    // Whatever its message changed has been asked for after this
+    place.office.look_at_plan();
+    assert!(looks_again(), "an agent works");
+    place.go();
+    place.is(&id, "done");
+}
+
+#[test]
+fn pages_read_everything_again_only_when_the_account_is_another() {
+    let place = Place::signed(IN);
+    let events = &place.office.events;
+    let told = || {
+        let last = events.wait(0, Duration::ZERO)[0].seq;
+        place.office.read_plan();
+        let new = events.wait(last, Duration::ZERO);
+        new.iter().map(|e| e.kind.to_string()).collect::<Vec<_>>()
+    };
+    assert_eq!(told(), ["again"], "signed in");
+    place.says("limits", &limits(57.0, 21.0));
+    assert_eq!(told(), ["account"], "only the limits are others");
+    place.says("signed", OUT);
+    assert_eq!(told(), ["again"], "signed out");
 }
