@@ -2,10 +2,13 @@
 
 use std::{
     env, fs,
-    os::unix::fs::PermissionsExt,
+    os::unix::fs::{PermissionsExt, symlink},
     path::{Path, PathBuf},
     process,
-    sync::atomic::{AtomicU32, Ordering},
+    sync::{
+        OnceLock,
+        atomic::{AtomicU32, Ordering},
+    },
     thread,
     time::Duration,
 };
@@ -18,6 +21,23 @@ pub fn temp_dir() -> PathBuf {
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     dir.canonicalize().unwrap()
+}
+
+/// Where programs are looked for: first in `first`, then this computer's own ones. Without those that
+/// ai-box can use, or a test would depend on what is installed here.
+pub fn path_with(first: &Path) -> String {
+    static OWN: OnceLock<PathBuf> = OnceLock::new();
+    let own = OWN.get_or_init(|| {
+        let own = temp_dir();
+        for file in fs::read_dir("/usr/bin").unwrap().flatten() {
+            let name = file.file_name();
+            if !["ai-box", "podman", "docker", "systemd-run"].contains(&&*name.to_string_lossy()) {
+                symlink(file.path(), own.join(name)).unwrap();
+            }
+        }
+        own
+    });
+    format!("{}:{}", first.display(), own.display())
 }
 
 /// A program of the shell. Another test may hold the new file open for a moment while it starts a

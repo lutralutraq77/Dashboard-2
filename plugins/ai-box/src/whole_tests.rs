@@ -16,7 +16,7 @@ use crate::{
     boxes::Boxes,
     files::Files,
     outside::Outside,
-    testing::{script, temp_dir},
+    testing::{path_with, script, temp_dir},
 };
 
 struct Server {
@@ -58,7 +58,7 @@ impl Server {
     }
 
     fn open(tools: &std::path::Path, files: &Files) -> Arc<Boxes> {
-        let path = format!("{}:/usr/bin:/bin", tools.display());
+        let path = path_with(tools);
         Boxes::open(files.clone(), Outside::new(path, None))
     }
 
@@ -689,4 +689,27 @@ fn agents_use_chats_and_nothing_else() {
     assert!(folders.is_err());
     server.agent("end site").unwrap();
     server.until("quiet");
+}
+
+#[test]
+fn the_newest_claude_is_fetched_on_request() {
+    let server = Server::start();
+    fs::write(server.tools.join("go"), "").unwrap();
+    server.good(json!({ "do": "update" }));
+    wait_for("the update", || {
+        server.read("calls").contains("ai-box update\n")
+    });
+    wait_for("its end", || server.all()["server"]["work"]["kind"] == "");
+    assert!(!server.read("calls").contains("program build"));
+}
+
+#[test]
+fn the_page_gets_the_events_and_the_help() {
+    let server = Server::start();
+    let api = Api(server.boxes.clone());
+    assert!(std::ptr::eq(api.events().unwrap(), &server.boxes.events));
+    assert_eq!(
+        server.good(json!({ "get": "help" })),
+        crate::commands::help()
+    );
 }

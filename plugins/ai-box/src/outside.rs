@@ -279,14 +279,14 @@ fn all_of(pipe: Option<impl Read>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::{script, temp_dir};
+    use crate::testing::{path_with, script, temp_dir};
 
     const SHORT: Duration = Duration::from_secs(10);
 
     fn with(name: &str, text: &str) -> (PathBuf, Outside) {
         let dir = temp_dir();
         script(&dir.join(name), text);
-        let outside = Outside::new(format!("{}:/usr/bin:/bin", dir.display()), None);
+        let outside = Outside::new(path_with(&dir), None);
         (dir, outside)
     }
 
@@ -331,7 +331,7 @@ mod tests {
         script(&dir.join("ai-box"), "");
         script(&dir.join("podman"), "");
         fs::create_dir_all(dir.join("run/systemd")).unwrap();
-        let path = format!("{}:/usr/bin:/bin", dir.display());
+        let path = path_with(&dir);
         let outside = Outside::new(path.clone(), Some(dir.join("run")));
         assert!(!outside.has_manager() && outside.needs_manager());
         fs::write(dir.join("run/systemd/private"), "").unwrap();

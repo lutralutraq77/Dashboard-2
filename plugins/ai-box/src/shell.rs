@@ -171,13 +171,13 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::{script, temp_dir};
+    use crate::testing::{path_with, script, temp_dir};
     use std::{path::PathBuf, sync::mpsc::Receiver, time::Duration};
 
     fn open(text: &str) -> (PathBuf, Shell, Receiver<Value>) {
         let dir = temp_dir();
         script(&dir.join("ai-box"), text);
-        let outside = Outside::new(format!("{}:/usr/bin:/bin", dir.display()), None);
+        let outside = Outside::new(path_with(&dir), None);
         let (send, news) = mpsc::channel();
         let shell = Shell::open(&outside, &dir, move |value| {
             let _ = send.send(value);
@@ -234,7 +234,8 @@ mod tests {
         // A half command does no harm to the next one
         shell.run("echo 'open").unwrap();
         assert_ne!(until_done(&news).1["done"], 0);
-        shell.run("sleep 60").unwrap();
+        // Without `exec`, the sleep could outlive this stand-in for a box and hold its pipe
+        shell.run("exec sleep 60").unwrap();
         assert_eq!(shell.run("echo no").unwrap_err().code.unwrap(), "busy");
         shell.close();
         assert_eq!(until_done(&news).1["closed"], true);
