@@ -25,6 +25,9 @@ internet. Use a VPN to reach it from elsewhere.
 | Your actions | You | Runs buttons, scripts and terminals |
 | Plugins | You, never root | The program of a plugin can do what you can do without sudo. Its page is in a sandbox that cannot reach the rest of the dashboard |
 
+In a [container](CONTAINER.md) the same parts have the same rights, but systemd does not lock them down any further, and
+the watcher can reach the network. The container as a whole can do everything on the server.
+
 If someone took over the web service, they could act as the people who are signed in at that moment, as far as sudo
 lets those people without a password.
 

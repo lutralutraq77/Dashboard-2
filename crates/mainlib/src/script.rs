@@ -12,7 +12,7 @@ use std::{
 use nix::unistd::{User, geteuid};
 use serde::{Deserialize, Serialize};
 
-use crate::{command, defaults, sessions::random_hex};
+use crate::{command, container, defaults, sessions::random_hex};
 
 /// What a script tile shows until someone writes their own.
 pub const USUAL: &str = r##"#!/bin/sh
@@ -51,6 +51,9 @@ fn short(text: String) -> String {
 }
 
 pub fn run(text: &str) -> Result<Ran, String> {
+    if container::inside() {
+        return Err(container::NO_SHELL.into());
+    }
     let file = std::env::temp_dir().join(format!("mainlib-script-{}", random_hex(16)));
     let ran = run_from(text, &file, defaults::SCRIPT_TIME);
     let _ = fs::remove_file(&file);

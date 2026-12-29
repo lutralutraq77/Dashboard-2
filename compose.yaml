@@ -1,0 +1,68 @@
+# The dashboard in a container. docs/CONTAINER.md explains it, and what does not work this way.
+#
+#   echo "MAINLIB_USER=$USER" > .env      your Linux name, once
+#   docker compose up -d --build          start or update it
+#   docker compose down                   stop it; add --volumes to forget settings and history
+#
+# Whoever takes over this container has the whole server, as with every program that may use
+# Docker or systemd. Take out the lines under "volumes" for what you do not need.
+name: dashboard
+services:
+  dashboard:
+    build:
+      context: .
+      dockerfile: install/container/Dockerfile
+    image: mainlib-dashboard
+    restart: unless-stopped
+    environment:
+      # Who may sign in at first, with their password on this server
+      MAINLIB_USER: ${MAINLIB_USER:-}
+      # Also open it on this network or VPN address, such as 192.0.2.10:8443. Only read the first time
+      MAINLIB_LISTEN: ${MAINLIB_LISTEN:-}
+    # To see the network, the processes and the containers of the server in place of its own
+    network_mode: host
+    pid: host
+    cgroup: host
+    cap_drop: [ALL]
+    cap_add:
+      # To check passwords, and to run things as the person who signed in
+      - DAC_READ_SEARCH
+      - SETUID
+      - SETGID
+      - SETPCAP
+      - AUDIT_WRITE
+      # To give files and sockets to them, and to end their programs
+      - CHOWN
+      - FOWNER
+      - KILL
+    security_opt:
+      # These rules of Ubuntu and Fedora keep a container away from systemd and Docker
+      - apparmor:unconfined
+      - label:disable
+    ulimits:
+      # Passwords pass through it, so a crash must not leave a copy of its memory behind
+      core: 0
+    volumes:
+      # Accounts, and how full the drives are. Always needed
+      - /:/host:ro,rslave
+      # Containers: see and control them. Take it out and they are left out
+      - /run/docker.sock:/run/docker.sock
+      # Services, timers, restarting the server: see and control them. Take both out, or none
+      - /run/systemd:/run/systemd:ro
+      - /run/dbus:/run/dbus:ro
+      # Logs of services that are only kept until the next start
+      - /run/log:/run/log:ro
+      # Everyone's own dashboards, in ~/.config/mainlib. Without it they are kept in "people"
+      - /home:/home
+      - settings:/etc/mainlib
+      - history:/var/lib/mainlib
+      - helper:/var/lib/mainlib-helper
+      - people:/var/lib/mainlib-people
+    tmpfs:
+      # Hides the sockets of the server that are not in the list above
+      - /host/run
+volumes:
+  settings:
+  history:
+  helper:
+  people:

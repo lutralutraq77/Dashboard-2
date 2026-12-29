@@ -61,6 +61,10 @@ Your browser warns about the certificate the first time, because the server made
 [Installing](docs/INSTALL.md) explains how to check it, open the dashboard on your network, let others sign in,
 update, and remove it.
 
+**With Docker Compose instead:** `docker compose up -d --build` runs it in a container, without Rust and without
+installing anything on the server. Plugins, terminals and a few other parts do not work that way.
+[In a container](docs/CONTAINER.md) has the steps, and says what does.
+
 ## First steps
 
 1. **Look around.** The tabs at the top are seven ready-made dashboards. Click a container or service to see its
@@ -87,6 +91,7 @@ in `dist/plugins`:
 | Read this | When you want to |
 | --- | --- |
 | [Installing](docs/INSTALL.md) | Install, open it on your network, update, remove, or solve a problem |
+| [In a container](docs/CONTAINER.md) | Run it with Docker Compose, and know what works that way |
 | [Using the dashboard](docs/GUIDE.md) | Know what each tile does, change your dashboards, or give an agent access |
 | [How it is kept safe](docs/SECURITY.md) | Know what runs as root and who can do what |
 | [Status](docs/STATUS.md) | Know what works, what was tested and what was not |

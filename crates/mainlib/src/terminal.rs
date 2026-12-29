@@ -32,7 +32,7 @@ use nix::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::{act::Rights, actions, command, defaults, logs::is_name};
+use crate::{act::Rights, actions, command, container, defaults, logs::is_name};
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -180,10 +180,12 @@ pub fn serve(
     mut to: &UnixStream,
     rights: Rights,
 ) {
-    let started = if wanted.is_good() {
-        start(wanted, &rights)
-    } else {
+    let started = if !wanted.is_good() {
         Err("this is not a name".into())
+    } else if container::inside() && wanted.container.is_none() {
+        Err(container::NO_SHELL.into())
+    } else {
+        start(wanted, &rights)
     };
     let (mut child, master, device) = match started {
         Ok(all) => all,

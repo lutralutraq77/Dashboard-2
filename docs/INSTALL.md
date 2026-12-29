@@ -1,6 +1,7 @@
 # Installing
 
 The four steps to install are in the [README](../README.md#install). This page has the rest.
+To run it with Docker Compose instead, see [In a container](CONTAINER.md).
 
 - [Open it on your network or VPN](#open-it-on-your-network-or-vpn)
 - [The warning about the certificate](#the-warning-about-the-certificate)

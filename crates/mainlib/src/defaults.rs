@@ -20,6 +20,17 @@ pub const HELPER_SOCKET: &str = "/run/mainlib-helper.sock";
 pub const SESSION_FOLDER: &str = "/run/mainlib-session";
 /// The Linux user the web service runs as, and the PAM service name.
 pub const SERVICE_NAME: &str = "mainlib";
+/// Its number in the container, if the server has no such user. Neither people nor systemd use
+/// this one.
+pub const SERVICE_ID: u32 = 60_900;
+/// Where the root helper asks for the processes of a person in the container.
+pub const PARTS_SOCKET: &str = "/run/mainlib-parts.sock";
+/// The container does what the units do elsewhere: how long the helper may run, and how long a
+/// part may take to end.
+pub const HELPER_TIME: Duration = Duration::from_secs(30);
+pub const PART_ENDS_TIME: Duration = Duration::from_secs(3);
+/// How often the container looks at the accounts of the server.
+pub const ACCOUNTS_EVERY: Duration = Duration::from_secs(5);
 
 pub const SESSION_MINUTES: u64 = 15;
 pub const SESSION_MINUTES_CHOICES: [u64; 4] = [5, 15, 30, 60];

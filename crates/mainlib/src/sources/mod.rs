@@ -165,7 +165,7 @@ mod tests {
         let (root, none) = (Path::new("/"), Path::new("/nonexistent"));
         let mut names: Vec<_> = all(root)
             .iter()
-            .chain(&crate::runs::all(root, none, none, || false))
+            .chain(&crate::runs::all(root, None, none, none, || false))
             .flat_map(|s| s.metrics().to_vec())
             .collect();
         let mut expected = METRICS.to_vec();
