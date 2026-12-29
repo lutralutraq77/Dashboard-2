@@ -1,6 +1,6 @@
 # The image of the dashboard. compose.yaml builds it: docker compose up -d --build
 FROM ubuntu:24.04 AS build
-RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends gcc libc6-dev libpam0g-dev make
+RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends ca-certificates gcc libc6-dev libpam0g-dev make
 COPY --from=rust:1-slim /usr/local/cargo /usr/local/cargo
 COPY --from=rust:1-slim /usr/local/rustup /usr/local/rustup
 ENV PATH=/usr/local/cargo/bin:$PATH RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/usr/local/cargo
