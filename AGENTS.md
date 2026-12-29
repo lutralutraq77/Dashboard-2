@@ -79,7 +79,7 @@ web files and no web libraries.
 | `web/theme.js` | Light and dark, and themes |
 | `crates/mainlib/tests/` | The program run as systemd and the installer run it |
 | `install/` | Installer, systemd units, example settings, and `test/` to try it on other Linuxes |
-| `compose.yaml`, `install/container/` | The image and how it starts. `try.sh` tries it on a throwaway server |
+| `compose.yaml`, `install/container/` | The image and how it starts. `try.sh` tries it on a throwaway server, and GitHub runs it for every pull request |
 | `docs/` | `PLAN.md` says what is planned, `STATUS.md` what is done, `PLUGINS.md` how plugins work |
 
 ## Run and check

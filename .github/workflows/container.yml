@@ -1,0 +1,13 @@
+name: container
+# Starts the dashboard with docker compose and tries it, on a server that is thrown away afterwards.
+on: [push, pull_request]
+jobs:
+  try:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker compose build
+        env:
+          MAINLIB_USER: pat
+      - run: sudo bash install/container/try.sh --on-a-throwaway-server
