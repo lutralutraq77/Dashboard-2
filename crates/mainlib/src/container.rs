@@ -315,20 +315,24 @@ fn ended(child: &mut Child) -> bool {
 }
 
 /// Every program that `from` started, and what those started, with the moment they began.
+/// Looked up by parent, without comparing: one wrong sign there would end the whole server.
 fn started_by(from: u32) -> Vec<(u32, u64)> {
+    let mut children: HashMap<u32, Vec<(u32, u64)>> = HashMap::new();
     let numbers = fs::read_dir("/proc").into_iter().flatten().flatten();
-    let numbers = numbers.filter_map(|one| one.file_name().to_str()?.parse::<u32>().ok());
-    let all: Vec<_> = numbers
-        .filter_map(|number| Some((number, processes::stat(&folder_of(number))?)))
-        .collect();
-    let mut found = vec![(from, 0)];
-    let mut at = 0;
-    while let Some(&(parent, _)) = found.get(at) {
-        let children = all.iter().filter(|(_, stat)| stat.parent == parent);
-        found.extend(children.map(|(number, stat)| (*number, stat.started)));
-        at += 1;
+    for number in numbers.filter_map(|one| one.file_name().to_str()?.parse::<u32>().ok()) {
+        if let Some(stat) = processes::stat(&folder_of(number)) {
+            let known = children.entry(stat.parent).or_default();
+            known.push((number, stat.started));
+        }
     }
-    found.split_off(1)
+    let mut found = Vec::new();
+    let mut next = vec![from];
+    while let Some(parent) = next.pop() {
+        let own = children.remove(&parent).unwrap_or_default();
+        next.extend(own.iter().map(|one| one.0));
+        found.extend(own);
+    }
+    found
 }
 
 fn folder_of(number: u32) -> PathBuf {
@@ -1064,7 +1068,8 @@ mod tests {
                 .iter()
                 .all(|number| own.iter().any(|one| one.0 == *number))
         );
-        assert!(own.iter().all(|one| one.0 != child.id()));
+        let others = [child.id(), std::process::id(), 1];
+        assert!(own.iter().all(|one| !others.contains(&one.0)));
         end(&mut child, Duration::from_millis(300));
         wait_for(|| !numbers.iter().any(runs));
     }
