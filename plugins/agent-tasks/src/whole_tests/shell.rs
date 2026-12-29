@@ -224,3 +224,16 @@ fn only_the_end_of_a_long_output_is_kept_and_that_is_said() {
     place.run(&id, "echo short");
     assert_eq!(place.ended(&id)["cut"], false);
 }
+
+#[test]
+fn what_a_command_prints_just_before_it_ends_is_not_lost() {
+    let place = Place::new();
+    let id = place.start("Hello", false);
+    place.is(&id, "done");
+    // It ends long before all of this has been read
+    place.run(&id, "seq 1 8000");
+    let run = place.ended(&id);
+    let lines: Vec<_> = run["output"].as_str().unwrap().lines().collect();
+    assert_eq!((lines.len(), lines.last()), (8000, Some(&"8000")));
+    assert_eq!(run["cut"], false);
+}
