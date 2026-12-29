@@ -18,9 +18,14 @@ impl Place {
             thread::sleep(Duration::from_millis(10));
         }
     }
-}
 
-const ENDED: fn(&Value) -> bool = |run| run["state"] != "running" && run["took"] != 0;
+    /// The run when all of it is over. It may have taken less than a millisecond.
+    fn ended(&self, id: &str) -> Value {
+        let over = || self.office.last_command(id).is_some_and(|s| s.over);
+        self.output(id, |_| over());
+        self.output(id, |_| true)
+    }
+}
 
 #[test]
 fn a_command_runs_in_the_folder_of_the_agent() {
@@ -37,7 +42,7 @@ fn a_command_runs_in_the_folder_of_the_agent() {
         (&run["state"], &run["command"]),
         (&json!("running"), &json!(text))
     );
-    let run = place.output(&id, ENDED);
+    let run = place.ended(&id);
     let tree = place.agent(&id)["branch"]["tree"].clone();
     assert_eq!(run["folder"], tree);
     let home = place.office.files.home.display().to_string();
@@ -62,7 +67,7 @@ fn a_command_is_stopped_with_all_that_it_started() {
     let refused = place.refused(json!({ "do": "run", "id": id, "text": "ls" }));
     assert!(refused.contains("still runs"));
     place.ok(json!({ "do": "run-stop", "id": id }));
-    let run = place.output(&id, ENDED);
+    let run = place.ended(&id);
     assert_eq!(
         (&run["state"], &run["output"]),
         (&json!("stopped"), &json!("begun\n"))
@@ -71,7 +76,7 @@ fn a_command_is_stopped_with_all_that_it_started() {
 
     // What it leaves in the background ends too, and holds nothing up
     place.run(&id, "sleep 60 & echo $!");
-    let run = place.output(&id, ENDED);
+    let run = place.ended(&id);
     assert_eq!(run["state"], "ended");
     let pid = run["output"].as_str().unwrap().trim();
     let until = Instant::now() + Duration::from_secs(5);
@@ -107,7 +112,7 @@ fn only_a_person_who_may_allow_commands_runs_one() {
     );
     assert!(place.ok(json!({ "get": "run", "id": id }))["run"].is_null());
     place.office.answer_request(&linked(true), run).unwrap();
-    assert_eq!(place.output(&id, ENDED)["output"], "hi\n");
+    assert_eq!(place.ended(&id)["output"], "hi\n");
     place.refused(json!({ "do": "run", "id": id, "text": "ls \u{202e}x" }));
 }
 
@@ -120,11 +125,11 @@ fn a_command_does_not_undo_a_merge() {
     let refused = place.refused(json!({ "do": "merge", "id": id }));
     assert!(refused.contains("still runs"), "{refused}");
     place.ok(json!({ "do": "run-stop", "id": id }));
-    place.output(&id, ENDED);
+    place.ended(&id);
     place.ok(json!({ "do": "merge", "id": id }));
     let before = place.agent(&id)["branch"].clone();
     place.run(&id, "cat new.txt");
-    let run = place.output(&id, ENDED);
+    let run = place.ended(&id);
     assert_eq!(run["output"], "hello\n");
     assert_eq!(run["folder"], place.project.display().to_string());
     assert_eq!(place.agent(&id)["branch"], before);
@@ -152,7 +157,7 @@ fn what_gets_away_does_not_keep_a_command_open() {
     // It prints for ever, in a group of its own
     let loud = "setsid bash -c 'while echo x; do sleep 0.05; done' &\nsleep 0.2";
     place.run(&id, loud);
-    assert_eq!(place.output(&id, ENDED)["state"], "ended");
+    assert_eq!(place.ended(&id)["state"], "ended");
     // The end of a command that was stopped does not count for the next one
     place.run(&id, "sleep 60");
     place.ok(json!({ "do": "run-stop", "id": id }));
@@ -161,5 +166,5 @@ fn what_gets_away_does_not_keep_a_command_open() {
     while place.ask(next.clone())["ok"] == false {
         assert!(Instant::now() < until);
     }
-    assert_eq!(place.output(&id, ENDED)["output"], "next\n");
+    assert_eq!(place.ended(&id)["output"], "next\n");
 }
