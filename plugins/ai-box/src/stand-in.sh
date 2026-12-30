@@ -25,7 +25,7 @@ case "$1 $2" in
 "program build" | "update ")
   echo "#5 [2/8] RUN apt-get update" >&2; echo "STEP 6/12: RUN npm install -g x"
   until [ -e "$here/go" ]; do sleep 0.02; done
-  [ -e "$here/no-internet" ] && { echo "could not resolve deb.debian.org" >&2; fail "Building the box failed."; }
+  [ -e "$here/no-internet" ] && { seq -f "line %g" 20 >&2; echo "could not resolve deb.debian.org" >&2; fail "Building the box failed."; }
   touch "$here/built" ;;
 "program login")
   say '{"link":"https://evil.example/oauth"}'; say '{"link":"https://claude.ai/oauth/authorize?a=b"}'
@@ -50,6 +50,10 @@ case "$1 $2" in
       *secret*) exit 96 ;;
       *crash*) fail "The network guard is off." ;;
       *stay*) trap '' INT; sleep 60 & wait $! ;;
+      *bye*) exit 0 ;;
+      *both*)
+        for n in 1 2; do say '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t'$n'","name":"Bash","input":{"command":"ls '$n'"}}]}}'; done
+        say '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"first"}]}}'; result success ;;
       *twice*) words "One"; block_end; result success
         say '{"type":"system","subtype":"init","session_id":"11111111-2222-3333-4444-555555555555"}'; words "Two" ;;
       *wrong*) result error ;;

@@ -333,6 +333,7 @@ fn a_chat_that_does_not_end_is_ended() {
     assert_eq!(server.site()["state"], "ending");
     server.until("quiet");
     assert!(server.read("calls").contains("stopped\n"));
+    assert_eq!(server.chat().len(), 1, "an end is no trouble");
 }
 
 #[test]
@@ -351,9 +352,13 @@ fn a_new_chat_never_takes_the_place_of_one_that_is_still_closing() {
 fn a_message_that_waited_is_a_turn_of_its_own() {
     let server = Server::start();
     server.good(json!({ "do": "start", "id": "site", "text": "twice" }));
-    wait_for("the second turn", || {
-        json!(server.chat()).to_string().contains("Two")
-    });
+    wait_for("the second turn", || server.chat().len() == 3);
+    let texts: Vec<_> = server
+        .chat()
+        .iter()
+        .map(|entry| entry["text"].clone())
+        .collect();
+    assert_eq!(texts, ["twice", "One", "Two"]);
     assert_eq!(server.site()["state"], "working");
 }
 
@@ -520,6 +525,7 @@ fn building_and_signing_in() {
     wait_for("the failure", || work()["failed"]["kind"] == "build");
     let why = work()["failed"]["text"].as_str().unwrap().to_string();
     assert!(why.contains("could not resolve"), "{why}");
+    assert_eq!(why.lines().count(), 12, "only the end is kept: {why}");
     fs::remove_file(server.tools.join("no-internet")).unwrap();
     server.good(json!({ "do": "build" }));
     wait_for("the box", || work()["ability"]["built"] == true);
@@ -712,4 +718,110 @@ fn the_page_gets_the_events_and_the_help() {
         server.good(json!({ "get": "help" })),
         crate::commands::help()
     );
+}
+
+/// What a page shows that only heard the events since `seq`.
+fn heard(server: &Server, seq: u64) -> (Vec<Value>, Value, usize) {
+    let (mut first, mut entries) = (None, Vec::new());
+    let (mut state, mut works) = (Value::Null, 0);
+    for event in server.boxes.events.wait(seq, Duration::ZERO) {
+        let data = event.data;
+        match event.kind.as_str() {
+            "cleared" => (first, entries) = (None, Vec::new()),
+            "entry" => {
+                let n = data["n"].as_u64().unwrap();
+                let at = (n - *first.get_or_insert(n)) as usize;
+                assert!(at <= entries.len(), "an entry is missing before {data}");
+                match entries.get_mut(at) {
+                    Some(old) => *old = data["entry"].clone(),
+                    None => entries.push(data["entry"].clone()),
+                }
+            }
+            "more" => {
+                let at = (data["n"].as_u64().unwrap() - first.unwrap()) as usize;
+                let text = entries[at]["text"].as_str().unwrap();
+                entries[at]["text"] = json!(format!("{text}{}", data["more"].as_str().unwrap()));
+            }
+            "project" => state = data["state"].clone(),
+            "server" => works += 1,
+            other => panic!("{other}"),
+        }
+    }
+    (entries, state, works)
+}
+
+#[test]
+fn the_page_hears_all_that_happens() {
+    let server = Server::start();
+    let start = server.boxes.events.wait(0, Duration::ZERO)[0].seq;
+    for _ in 0..3 {
+        server.good(json!({ "do": "start", "id": "site", "text": "hello", "over": true }));
+        server.until("open");
+        server.say("hello");
+        server.until("open");
+        assert_eq!(heard(&server, start), (server.chat(), json!("open"), 0));
+        assert_eq!(server.chat().len(), 6);
+        // A question that nobody answers is over when the chat is
+        server.say("site:a.example");
+        server.until("asks");
+        assert_eq!(heard(&server, start), (server.chat(), json!("asks"), 0));
+    }
+    server.good(json!({ "do": "end", "id": "site" }));
+    server.until("quiet");
+    server.good(json!({ "do": "forget", "id": "site" }));
+    assert_eq!(heard(&server, start), (vec![], json!("quiet"), 0));
+    server.good(json!({ "do": "start", "id": "site", "text": "hello" }));
+    server.until("open");
+    assert_eq!(heard(&server, start).0, server.chat());
+    server.good(json!({ "do": "check" }));
+    assert!(heard(&server, start).2 > 0);
+}
+
+#[test]
+fn a_box_that_ends_in_peace_is_no_trouble() {
+    let server = Server::start();
+    server.good(json!({ "do": "start", "id": "site", "text": "bye" }));
+    server.until("quiet");
+    assert_eq!(server.chat().len(), 1);
+}
+
+#[test]
+fn results_belong_to_their_own_action() {
+    let server = Server::start();
+    server.good(json!({ "do": "start", "id": "site", "text": "both" }));
+    server.until("open");
+    let chat = server.chat();
+    let of = |n: usize| (chat[n]["done"] == true, chat[n]["out"].as_str().unwrap());
+    assert_eq!((of(1), of(2)), ((true, "first"), (true, "")));
+}
+
+#[test]
+fn a_question_for_many_sites_at_once_never_reaches_the_person() {
+    let server = Server::start();
+    server.good(json!({ "do": "start", "id": "site", "text": "site:*.example.com" }));
+    server.until("open");
+    assert!(server.chat().iter().all(|entry| entry["kind"] != "ask"));
+}
+
+#[test]
+fn waiting_ends_with_an_answer_or_a_question() {
+    let server = Server::start();
+    server.good(json!({ "do": "start", "id": "site", "text": "hello" }));
+    let wait = json!({ "get": "wait", "id": "site" });
+    assert_eq!(server.good(wait.clone())["state"], "open");
+    server.say("site:a.example");
+    server.until("asks");
+    let start = Instant::now();
+    assert_eq!(server.good(wait)["state"], "asks");
+    assert!(start.elapsed() < Duration::from_secs(5));
+}
+
+#[test]
+fn the_longest_message_still_goes() {
+    let server = Server::start();
+    server.good(json!({ "do": "start", "id": "site" }));
+    server.say(&"a".repeat(crate::settings::MESSAGE));
+    let more = "a".repeat(crate::settings::MESSAGE + 1);
+    let error = server.bad(json!({ "do": "say", "id": "site", "text": more }));
+    assert_eq!(error, "The message is too long.");
 }
