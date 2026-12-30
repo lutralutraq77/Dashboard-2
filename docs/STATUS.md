@@ -24,11 +24,12 @@ one or on both.
 
 ## Pieces of "AI Box as a plugin"
 
-0 of 2 done, 2 waiting to be merged. Finished means that everything the AI Box mock-up can do works on a page of the
+0 of 3 done, 3 waiting to be merged. Finished means that everything the AI Box mock-up can do works on a page of the
 dashboard, with real boxes.
 
 1. In progress, waiting to be merged: what the plugin needs from the program `ai-box`, in the repository claude-box.
 2. In progress, waiting to be merged after that: the plugin itself, `plugins/ai-box/`.
+3. In progress, waiting to be merged with it: the options of Claude's own chat bar, except voice.
 
 ## Done
 

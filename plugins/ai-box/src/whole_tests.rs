@@ -840,7 +840,9 @@ fn offers(server: &Server) {
     let model = |id: &str, name: &str| json!({ "value": id, "resolvedModel": id, "description": name, "supportedEffortLevels": ["low", "high"] });
     let mut usual = model("claude-a-1", "A 1 · Good");
     usual["value"] = "default".into();
-    let response = json!({ "models": [usual, model("claude-b-2", "B 2")],
+    let mut small = model("claude-c-3", "C 3");
+    small["supportedEffortLevels"] = json!([]);
+    let response = json!({ "models": [usual, model("claude-b-2", "B 2"), small],
         "commands": [{ "name": "tidy", "description": "Tidy up" }] });
     let answer = json!({ "type": "control_response",
         "response": { "request_id": "begin", "subtype": "success", "response": response } });
@@ -928,6 +930,36 @@ fn a_model_that_claude_refuses_is_not_shown_as_chosen() {
         last["text"],
         "Claude could not change to claude-fable-5-2. Not in your plan"
     );
+}
+
+#[test]
+fn an_effort_comes_back_when_the_model_without_it_is_refused() {
+    let server = Server::start();
+    offers(&server);
+    server.good(json!({ "do": "start", "id": "site", "text": "hello" }));
+    server.until("open");
+    server.good(json!({ "do": "choose", "id": "site", "effort": "high" }));
+    fs::write(server.tools.join("no-model"), "").unwrap();
+    let choose = |model: &str| server.good(json!({ "do": "choose", "id": "site", "model": model }));
+    let settings = || told(&server, "apply_flag_settings");
+    wait_for("the first effort", || {
+        settings()
+            .last()
+            .is_some_and(|line| line.to_string().contains("high"))
+    });
+    let before = settings().len();
+    choose("claude-c-3");
+    wait_for("the old one", || server.site()["with"]["model"] == "");
+    assert_eq!(server.site()["with"]["effort"], "high");
+    wait_for("the effort", || settings().len() == before + 2);
+    let last = settings().pop().unwrap();
+    assert!(last.to_string().contains("high"), "{last}");
+    // A model that is taken keeps it away
+    fs::remove_file(server.tools.join("no-model")).unwrap();
+    choose("claude-c-3");
+    server.say("hello");
+    server.until("open");
+    assert_eq!(server.site()["with"]["effort"], "");
 }
 
 #[test]

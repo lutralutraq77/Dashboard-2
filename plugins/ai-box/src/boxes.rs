@@ -48,7 +48,24 @@ struct Chat {
     /// Helpers that work on after Claude's turn.
     behind: Vec<String>,
     /// The models that were asked for and not answered yet, after the one that is in use.
-    models: Vec<String>,
+    models: Vec<Wanted>,
+}
+
+/// A model that a running Claude was asked to use.
+#[derive(Default)]
+struct Wanted {
+    model: String,
+    /// The effort that was chosen before, when this model does not know it.
+    lost: String,
+}
+
+impl Wanted {
+    fn new(model: &str) -> Self {
+        Self {
+            model: model.into(),
+            lost: String::new(),
+        }
+    }
 }
 
 impl Chat {
@@ -570,7 +587,7 @@ impl Boxes {
             writing: None,
             asks: HashMap::new(),
             behind: Vec::new(),
-            models: vec![String::new()],
+            models: vec![Wanted::default()],
         };
         chat.send(&chat::begin());
 
@@ -580,7 +597,7 @@ impl Boxes {
             chat.send(&line);
         }
         if !project.with.model.is_empty() {
-            chat.models.push(project.with.model.clone());
+            chat.models.push(Wanted::new(&project.with.model));
             chat.send(&project.with.model_line(""));
         }
         if !goes_on {
@@ -829,16 +846,30 @@ impl Boxes {
             chat.models.remove(0);
             return;
         };
-        let wanted = chat.models.remove(1);
-        let before = chat.models[0].clone();
+        let Wanted { model, lost } = chat.models.remove(1);
+        let before = chat.models[0].model.clone();
         let last = chat.models.len() == 1;
+        if let Some(next) = chat.models.get_mut(1)
+            && next.lost.is_empty()
+        {
+            next.lost.clone_from(&lost);
+        }
         let Ok(project) = state.project(id) else {
             return;
         };
-        if last && project.with.model == wanted {
+        if last && project.with.model == model {
             project.with.model = before;
+            if !lost.is_empty() {
+                project.with.effort = lost;
+                let lines = project.with.lines();
+                if let Some(chat) = state.chats.get_mut(id) {
+                    for line in lines {
+                        chat.send(&line);
+                    }
+                }
+            }
         }
-        let text = format!("Claude could not change to {wanted}. {why}");
+        let text = format!("Claude could not change to {model}. {why}");
         self.add(state, id, Entry::Trouble { text });
         self.tell(state, id);
     }
@@ -860,8 +891,16 @@ impl Boxes {
         project.with = with.clone();
         self.save(project);
         if let Some(chat) = state.chats.get_mut(id) {
+            let chosen = !request["effort"].is_null();
+            if chosen {
+                chat.models.iter_mut().for_each(|one| one.lost.clear());
+            }
             if with.model != old.model {
-                chat.models.push(with.model.clone());
+                let mut wanted = Wanted::new(&with.model);
+                if !chosen && with.effort != old.effort {
+                    wanted.lost = old.effort;
+                }
+                chat.models.push(wanted);
                 chat.send(&with.model_line(&models.usual));
             }
             for line in with.lines() {

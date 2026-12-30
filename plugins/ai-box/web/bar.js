@@ -24,6 +24,8 @@ export function makeBar() {
   let open = "";
   /** The skill that Enter takes while someone types a / and a name. */
   let at = 0;
+  /** Files that are being made smaller. A message waits for them. */
+  let adding = 0;
   let shownFiles = null;
   /** For each picture, its address in the page. */
   const pictures = new Map();
@@ -54,7 +56,10 @@ export function makeBar() {
   async function add(more) {
     if (!more.length || sending || isShell()) return;
     const its = place;
+    adding++;
+    update();
     const light = await Promise.all(more.map(lighter));
+    adding--;
     const before = its === place ? files : (drafts.get(its)?.files ?? []);
     const { list, says } = join(before, light);
     if (says) toast(says);
@@ -225,19 +230,20 @@ export function makeBar() {
   }
 
   async function sendMessage(id, text) {
-    // The files first. The person may go to another project meanwhile
+    // The files first. The person may go to another project meanwhile, which has its own `research`
+    const looks = research;
     const names = await uploadAll(dashboard.ask, files).catch((error) => void toast(inWords(error)));
     if (!names) return null;
     const project = state.projects.find((one) => one.id === id);
     const what = !project || !isQuiet(project) ? "say" : project.goes_on ? "goon" : "start";
-    const sent = await tell({ do: what, id, text, files: names, research });
+    const sent = await tell({ do: what, id, text, files: names, research: looks });
     if (!sent) dropAll(dashboard.ask, names);
     return sent;
   }
 
   async function send() {
     const text = box.value.trim();
-    if (sending || (!text && (isShell() || !files.length))) return;
+    if (sending || adding || (!text && (isShell() || !files.length))) return;
     const its = place;
     sending = true;
     open = "";
@@ -289,7 +295,7 @@ export function makeBar() {
     go.classList.toggle("stop", stops);
     if (stops) go.dataset.stops = "yes";
     else delete go.dataset.stops;
-    go.disabled = busy || (!stops && !something);
+    go.disabled = busy || adding > 0 || (!stops && !something);
     go.setAttribute("aria-label", stops ? "Stop" : shell ? "Run" : "Send");
     showFiles();
     if (shell) attached.hidden = true;
@@ -335,9 +341,15 @@ async function lighter(file) {
     const size = smaller(picture, file.size);
     if (!size) return file;
     const canvas = h("canvas", size);
-    canvas.getContext("2d").drawImage(picture, 0, 0, size.width, size.height);
-    picture.close();
     const type = file.type === "image/png" && file.size < 5_000_000 ? "image/png" : "image/jpeg";
+    const pen = canvas.getContext("2d");
+    if (type === "image/jpeg") {
+      // A jpeg can't be see-through, and would show those parts in black
+      pen.fillStyle = "white";
+      pen.fillRect(0, 0, size.width, size.height);
+    }
+    pen.drawImage(picture, 0, 0, size.width, size.height);
+    picture.close();
     const blob = await new Promise((done) => canvas.toBlob(done, type, 0.9));
     return blob && blob.size < file.size ? new File([blob], file.name, { type }) : file;
   } catch {
