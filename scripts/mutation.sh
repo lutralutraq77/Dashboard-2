@@ -35,7 +35,15 @@ if [ "$SCOPE" = diff ]; then
   { git diff "$MB"; git ls-files --others --exclude-standard | while IFS= read -r f; do git diff --no-index /dev/null "$f" || true; done; } > "$PATCH"
   ARGS=(--in-diff "$PATCH")
 fi
-cargo mutants "${ARGS[@]}" || true # exit code says "some missed"; the score below decides
+CODE=0
+cargo mutants "${ARGS[@]}" || CODE=$?
+case "$CODE" in
+  0 | 2 | 3) ;; # all caught, some missed, or some took too long: the score below decides
+  *)
+    echo "MUTATION CHECK FAILED: cargo-mutants stopped with exit code $CODE, so nothing was measured"
+    exit 1
+    ;;
+esac
 if [ -f mutants.out/outcomes.json ]; then
   read -r KILLED SURVIVED < <(python3 -c "import json; d = json.load(open('mutants.out/outcomes.json')); print(d['caught'] + d['timeout'], d['missed'])")
 fi
