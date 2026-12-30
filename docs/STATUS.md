@@ -354,4 +354,5 @@ A comparison with the mock-up, page by page, and a list of what stays different.
 
 **The AI Box plugin.** Claude Code in a closed box, one for each project folder. The page shows what Claude can see
 and which sites are open, asks you when Claude wants another site, lists what was blocked, and lets you look inside.
-The walls are in the program `ai-box`, which has to be installed. Its `AGENTS.md` explains it.
+The bar under the chat has what Claude's own chat has: the model, its effort and its thinking, files and photos,
+skills, web search, research and memory. The walls are in the program `ai-box`, which has to be installed. Its `AGENTS.md` explains it.

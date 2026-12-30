@@ -4,7 +4,10 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::settings::{CHAT, ENTRIES, TEXT};
+use crate::{
+    options::{Skill, With},
+    settings::{CHAT, ENTRIES, TEXT},
+};
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -24,8 +27,17 @@ pub enum Entry {
         text: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         by: Option<String>,
+        /// The names of the files that went with it.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        files: Vec<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        research: bool,
     },
     Claude {
+        text: String,
+    },
+    /// What Claude thought before it went on, in short.
+    Thought {
         text: String,
     },
     Tool {
@@ -70,6 +82,11 @@ pub struct Project {
     /// git settings that changed during a chat, and that nobody has looked at.
     #[serde(default)]
     pub git: Vec<String>,
+    #[serde(default)]
+    pub with: With,
+    /// What Claude knew how to do in the last chat.
+    #[serde(default)]
+    pub skills: Vec<Skill>,
 }
 
 /// Cuts a text, but not in the middle of a letter.
@@ -90,7 +107,9 @@ impl Project {
 
     /// Adds an entry and says its number.
     pub fn add(&mut self, mut entry: Entry) -> usize {
-        if let Entry::You { text, .. } | Entry::Claude { text } = &mut entry {
+        if let Entry::You { text, .. } | Entry::Claude { text } | Entry::Thought { text } =
+            &mut entry
+        {
             cut(text, TEXT);
         }
         self.chat.push(entry);
@@ -163,6 +182,8 @@ mod tests {
             chat: Vec::new(),
             first: 0,
             git: Vec::new(),
+            with: With::default(),
+            skills: Vec::new(),
         }
     }
 

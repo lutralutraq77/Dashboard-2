@@ -3,9 +3,11 @@
 //   store.js    what the page knows, and requests to the program
 //   side.js     the left side: projects, files, sites, what was blocked, More
 //   chat.js     the conversation, Claude's questions, the shell in a box
+//   bar.js      the bar under the chat: typing, files, skills, the model and its effort
 //   setup.js    what is missing on this server, building, signing in
 //   windows.js  choosing a folder
-//   words.js    states and sites in words; read.js the text of answers (both tested)
+//   words.js    states and sites in words; read.js the text of answers; files.js sending
+//               files (all tested)
 //   patch.js    draws again without disturbing what is on the page
 //
 // A button has `data-do`, the name of one of the ACTIONS below, and its other data-… values.
@@ -13,6 +15,7 @@
 
 import { ask, h, stateMark } from "/dom.js";
 import { dashboard } from "/kit.js";
+import { makeBar } from "./bar.js";
 import { chat, inside, top, waiting } from "./chat.js";
 import { patch } from "./patch.js";
 import { redrawSignIn, setup, signInAgain } from "./setup.js";
@@ -23,8 +26,6 @@ import { headline, isQuiet, markOf, needsLook } from "./words.js";
 
 /** How near the end the chat has to be to follow new text. */
 const NEAR = 80;
-/** How high the box to type in may grow. */
-const HIGHEST = 180;
 
 const parts = {
   head: h("div", { class: "head" }),
@@ -36,19 +37,10 @@ const parts = {
   waiting: h("div", { class: "waiting" }),
 };
 
-// The box to type in: a message to Claude, or a command for the shell
-const box = h("textarea", { id: "say", rows: "1", autocomplete: "off", oninput: () => (grow(), update()), onkeydown: keys });
-const label = h("label", { for: "say", class: "unseen" });
-const fresh = h("button", { type: "button", class: "button small", "data-do": "start" }, "New chat");
-const go = h("button", { type: "button", class: "go", onclick: () => (go.dataset.stops ? act("stop") : send()) });
-const bar = h("form", { class: "bar", onsubmit: (event) => event.preventDefault() }, label, box, h("div", { class: "row" }, fresh, h("span", { class: "gap" }), go));
-/** What was typed for each project and view, until it is sent. */
-const drafts = new Map();
-let typing = "";
-let sending = false;
+const bar = makeBar();
 
 const split = h("div", { class: "between", role: "separator", "aria-orientation": "vertical", "aria-label": "Resize the two sides", tabindex: "0" });
-const page = h("div", { class: "agents-page" }, h("section", { class: "left", "aria-label": "Projects" }, parts.head, parts.projects, parts.plan, parts.foot), split, h("main", { class: "right", "aria-label": "Talk to Claude" }, parts.top, parts.view, parts.waiting, bar));
+const page = h("div", { class: "agents-page" }, h("section", { class: "left", "aria-label": "Projects" }, parts.head, parts.projects, parts.plan, parts.foot), split, h("main", { class: "right", "aria-label": "Talk to Claude" }, parts.top, parts.view, parts.waiting, bar.el));
 
 let drawn = "";
 function paint() {
@@ -73,10 +65,10 @@ function paint() {
   if (follow && !missing) view.scrollTop = view.scrollHeight;
   drawn = place;
   state.toEnd = false;
-  bar.hidden = Boolean(missing) || !project || (kind === "chat" && needsLook(project));
-  if (!bar.hidden) {
-    keepDraft(`${kind} ${project.id}`);
-    update();
+  bar.el.hidden = Boolean(missing) || !project || (kind === "chat" && needsLook(project));
+  if (!bar.el.hidden) {
+    bar.keep(`${kind} ${project.id}`);
+    bar.update();
   }
   redrawSignIn();
 }
@@ -84,71 +76,6 @@ function paint() {
 const over = (project) => [h("span", { class: `state ${markOf(project)}` }, stateMark(markOf(project))), h("b", { "aria-live": "polite" }, state.view === "inside" ? `Inside a box of ${project.name}` : headline(project)), h("span", { class: "gap" }), top(project)];
 
 const welcome = () => h("div", { class: "setup" }, h("h2", {}, "Everything is ready"), h("p", {}, "Add the folder of a project. Claude sees one project at a time, and nothing else."), h("div", { class: "row" }, side.button("Add a folder", "add", { class: "button main" })));
-
-function grow() {
-  box.style.setProperty("height", "0");
-  box.style.setProperty("height", `${Math.min(HIGHEST, box.scrollHeight)}px`);
-}
-
-/** What was typed stays with its project, so it never lands in another one. */
-function keepDraft(place) {
-  if (typing === place) return;
-  drafts.set(typing, box.value);
-  box.value = drafts.get(place) ?? "";
-  typing = place;
-  grow();
-}
-
-function update() {
-  const project = chosen();
-  if (!project) return;
-  const isShell = state.view === "inside";
-  const shell = state.shells.get(project.id);
-  const busy = isShell ? shell?.at(-1)?.code === null : project.state === "starting" || project.state === "ending" || sending;
-  const text = Boolean(box.value.trim());
-  const stops = !isShell && ["working", "asks"].includes(project.state) && !text;
-  label.textContent = isShell ? "Command" : "Message to Claude";
-  box.placeholder = isShell ? "Type a command" : isQuiet(project) && project.goes_on ? "Write to Claude to go on with the last chat" : "Ask or tell Claude something";
-  fresh.hidden = isShell;
-  fresh.disabled = project.state === "starting";
-  go.classList.toggle("stop", stops);
-  if (stops) go.dataset.stops = "yes";
-  else delete go.dataset.stops;
-  go.disabled = busy || (!stops && !text);
-  go.setAttribute("aria-label", stops ? "Stop" : isShell ? "Run" : "Send");
-}
-
-function keys(event) {
-  if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
-  event.preventDefault();
-  if (!go.disabled && !go.dataset.stops) send();
-}
-
-async function send() {
-  const text = box.value.trim();
-  const project = chosen();
-  if (!text || sending) return;
-  const place = typing;
-  sending = true;
-  update();
-  let sent;
-  if (state.view === "inside") {
-    const all = state.shells.get(project.id) ?? [];
-    const one = { command: text, text: "", code: null };
-    state.shells.set(project.id, [...all, one]);
-    sent = await act("shell", { text });
-    if (!sent) state.shells.set(project.id, all);
-  } else if (isQuiet(project)) sent = await act(project.goes_on ? "goon" : "start", { text });
-  else sent = await act("say", { text });
-  sending = false;
-  state.toEnd = true;
-  if (sent) {
-    if (typing === place) box.value = "";
-    else drafts.delete(place);
-    grow();
-  }
-  draw();
-}
 
 async function copy(text, button) {
   const words = button.textContent;
@@ -182,19 +109,20 @@ const sure = (title, text, yes, kind = "danger") => ask(title, text, [["No", nul
 
 /** What the buttons do. Each gets the button's data and the button. */
 const ACTIONS = {
+  ...bar.actions,
   pick: ({ id }) => select(id),
   add: addFolder,
   open: ({ part }) => ((state.open = state.open === part ? "" : part), draw()),
   menu: () => ((state.menu = !state.menu), draw()),
-  view: ({ view }) => ((state.view = view), draw(), setTimeout(() => box.focus(), 30)),
+  view: ({ view }) => ((state.view = view), draw(), setTimeout(() => bar.focus(), 30)),
   copy: (_, button) => copy(button.closest(".code").querySelector("pre").textContent, button),
 
   start: async () => {
     const project = chosen();
     if (!isQuiet(project) && !(await sure("Start a new chat", `Claude is still running in ${project.name}. A new chat ends that one.`, "New chat", "main"))) return;
-    if (await act("start", { over: true })) box.focus();
+    if (await act("start", { over: true })) bar.focus();
   },
-  goon: async () => (await act("goon")) && box.focus(),
+  goon: async () => (await act("goon")) && bar.focus(),
   end: () => act("end"),
   answer: ({ n, choice }) => act("answer", { n: Number(n), choice }),
   seen: () => act("seen"),

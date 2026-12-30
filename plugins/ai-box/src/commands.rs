@@ -12,7 +12,7 @@ use crate::{
 };
 
 /// Each command: how to write it, and what it does.
-const COMMANDS: [(&str, &str); 11] = [
+const COMMANDS: [(&str, &str); 12] = [
     ("help", "List every command"),
     ("state", "The projects, and whether AI Box works"),
     (
@@ -35,6 +35,10 @@ const COMMANDS: [(&str, &str); 11] = [
     (
         "wait PROJECT",
         "Wait up to 15 seconds until Claude has answered or asks something",
+    ),
+    (
+        "choose PROJECT NAME VALUE",
+        "Set model, effort or thinking (on or off) for the next messages. state lists the models",
     ),
     ("stop PROJECT", "Stop what Claude is doing now"),
     ("end PROJECT", "End the chat and close its box"),
@@ -75,7 +79,7 @@ pub fn run(boxes: &Arc<Boxes>, caller: &Caller, text: &str) -> Answer {
         .find(|usage| first(usage).0 == word)
         .ok_or_else(unknown)?;
     let wants = usage.contains("PROJECT");
-    let takes_text = usage.contains("TEXT");
+    let takes_text = usage.contains("TEXT") || usage.contains("VALUE");
     if wants == id.is_empty() || !takes_text && !rest.is_empty() {
         return Err(Refusal::new("The command was not understood.").hint(format!("Write: {usage}")));
     }
@@ -84,6 +88,19 @@ pub fn run(boxes: &Arc<Boxes>, caller: &Caller, text: &str) -> Answer {
         "state" => get("all"),
         "look" | "wait" => get(word),
         "read" => get("chat"),
+        "choose" => {
+            let (name, value) = first(rest);
+            let value = match (name, value.trim()) {
+                ("model" | "effort", value) => json!(value),
+                ("thinking", "on") => json!(true),
+                ("thinking", "off") => json!(false),
+                _ => {
+                    return Err(Refusal::new("The command was not understood.")
+                        .hint(format!("Write: {usage}")));
+                }
+            };
+            act(boxes, caller, word, &json!({ "id": id, name: value }))
+        }
         "sites" => Ok(json!({ "sites": get("look")?["sites"] })),
         _ => act(boxes, caller, word, &json!({ "id": id, "text": rest })),
     }

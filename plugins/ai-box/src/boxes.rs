@@ -19,11 +19,13 @@ use crate::{
     chat::{self, Heard, Question},
     files::{Files, load, now, save},
     folders,
+    options::{Models, With},
     outside::{Outside, Running, Stopper, reason, writer},
     record::{Choice, Entry, Project, cut, new_id},
-    settings::{LINE, LONG, MESSAGE, PROGRAM, SHORT, TO_CLOSE, TO_END, TOOL_TEXT},
+    settings::{LINE, LONG, MESSAGE, PROGRAM, RESEARCH, SHORT, TO_CLOSE, TO_END, TOOL_TEXT},
     shell::Shell,
     sites,
+    uploads::{self, Uploads},
 };
 
 pub type Done = Result<Value, Refusal>;
@@ -43,6 +45,10 @@ struct Chat {
     writing: Option<usize>,
     /// Questions that wait, by the number of their entry.
     asks: HashMap<usize, Question>,
+    /// Helpers that work on after Claude's turn.
+    behind: Vec<String>,
+    /// The models that were asked for and not answered yet, after the one that is in use.
+    models: Vec<String>,
 }
 
 impl Chat {
@@ -79,6 +85,8 @@ struct State {
     work: Work,
     /// What went wrong with the last work, until the next one.
     failed: Option<(&'static str, String)>,
+    /// What Claude Code said it knows.
+    models: Models,
 }
 
 impl State {
@@ -100,6 +108,7 @@ pub struct Boxes {
     state: Mutex<State>,
     /// Two changes of one list would undo each other.
     sites: Mutex<()>,
+    uploads: Mutex<Uploads>,
 }
 
 fn not_running() -> Refusal {
@@ -134,6 +143,7 @@ impl Boxes {
         }
         let state = State {
             projects,
+            models: load(&files.models()).unwrap_or_default(),
             ..State::default()
         };
         Arc::new(Self {
@@ -142,12 +152,20 @@ impl Boxes {
             outside,
             state: Mutex::new(state),
             sites: Mutex::new(()),
+            uploads: Mutex::default(),
         })
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
         // A request that crashed must not take the others along
         self.state
+            .lock()
+            .unwrap_or_else(|broken| broken.into_inner())
+    }
+
+    /// The files that wait for their message.
+    pub fn uploads(&self) -> MutexGuard<'_, Uploads> {
+        self.uploads
             .lock()
             .unwrap_or_else(|broken| broken.into_inner())
     }
@@ -169,6 +187,7 @@ impl Boxes {
             "work": { "kind": state.work.kind, "step": state.work.step, "link": state.work.link },
             "failed": failed.map(|(kind, text)| json!({ "kind": kind, "text": text })),
             "home": self.files.home,
+            "models": state.models,
         })
     }
 
@@ -176,7 +195,7 @@ impl Boxes {
         let mut state = self.state();
         let project = state.project(id)?;
         let (from, entries) = project.newest();
-        Ok(json!({ "from": from, "entries": entries }))
+        Ok(json!({ "from": from, "entries": entries, "skills": project.skills }))
     }
 
     fn tell_server(&self) {
@@ -351,6 +370,8 @@ impl Boxes {
             chat: Vec::new(),
             first: 0,
             git: listed(&look["git_changed"]).into_iter().collect(),
+            with: With::default(),
+            skills: Vec::new(),
         };
         save(&self.files.project(&id), &project)
             .map_err(|e| Refusal::new(format!("The project could not be saved: {e}.")))?;
@@ -548,11 +569,20 @@ impl Boxes {
             stopped: false,
             writing: None,
             asks: HashMap::new(),
+            behind: Vec::new(),
+            models: vec![String::new()],
         };
         chat.send(&chat::begin());
 
         let mut state = self.state();
         let project = state.project(id)?;
+        for line in project.with.lines() {
+            chat.send(&line);
+        }
+        if !project.with.model.is_empty() {
+            chat.models.push(project.with.model.clone());
+            chat.send(&project.with.model_line(""));
+        }
         if !goes_on {
             project.first += project.chat.len();
             project.chat.clear();
@@ -653,22 +683,35 @@ impl Boxes {
                     self.tell(&state, id);
                 }
             }
-            Heard::Text(more) => {
-                let writing = state.chats.get(id).and_then(|chat| chat.writing);
-                let Some(n) = writing else {
-                    let n = self.add(&mut state, id, Entry::Claude { text: more });
-                    if let Some(chat) = state.chats.get_mut(id) {
-                        chat.writing = Some(n);
+            Heard::Text(more) => self.write(&mut state, id, more, |text| Entry::Claude { text }),
+            Heard::Thought(more) => {
+                let shown = state.project(id).is_ok_and(|project| project.with.thinking);
+                if shown && !more.is_empty() {
+                    self.write(&mut state, id, more, |text| Entry::Thought { text });
+                }
+            }
+            Heard::Offers(models, skills) => {
+                if let Some(models) = models.filter(|models| *models != state.models) {
+                    if let Err(error) = save(&self.files.models(), &models) {
+                        eprintln!("The list of models could not be kept: {error}");
                     }
-                    return;
-                };
-                let entry = state.project(id).ok().and_then(|project| project.entry(n));
-                if let Some(Entry::Claude { text }) = entry
-                    && text.len() < crate::settings::TEXT
+                    state.models = models;
+                    self.events.push("server", self.server(&state));
+                }
+                if let Ok(project) = state.project(id)
+                    && project.skills != skills
                 {
-                    text.push_str(&more);
-                    let news = json!({ "id": id, "n": n, "more": more });
-                    self.events.push("more", news);
+                    let news = json!({ "id": id, "skills": skills });
+                    project.skills = skills;
+                    self.save(project);
+                    self.events.push("skills", news);
+                }
+            }
+            Heard::Model(answer) => self.hear_model(&mut state, id, answer),
+            Heard::Behind(helpers) => {
+                if let Some(chat) = state.chats.get_mut(id) {
+                    chat.behind = helpers;
+                    self.tell(&state, id);
                 }
             }
             Heard::BlockEnd => self.finish_writing(&mut state, id),
@@ -753,6 +796,82 @@ impl Boxes {
         }
     }
 
+    /// More words of the entry that is being written, or the first ones of a new entry.
+    fn write(&self, state: &mut State, id: &str, more: String, new: fn(String) -> Entry) {
+        let writing = state.chats.get(id).and_then(|chat| chat.writing);
+        let Some(n) = writing else {
+            let n = self.add(state, id, new(more));
+            if let Some(chat) = state.chats.get_mut(id) {
+                chat.writing = Some(n);
+            }
+            return;
+        };
+        let entry = state.project(id).ok().and_then(|project| project.entry(n));
+        if let Some(Entry::Claude { text } | Entry::Thought { text }) = entry
+            && text.len() < crate::settings::TEXT
+        {
+            text.push_str(&more);
+            let news = json!({ "id": id, "n": n, "more": more });
+            self.events.push("more", news);
+        }
+    }
+
+    /// The answer to a change of the model. After a no, Claude goes on with the one before.
+    fn hear_model(&self, state: &mut State, id: &str, answer: Result<(), String>) {
+        let Some(chat) = state.chats.get_mut(id) else {
+            return;
+        };
+        // Answers come in the order of the questions
+        if chat.models.len() < 2 {
+            return;
+        }
+        let Err(why) = answer else {
+            chat.models.remove(0);
+            return;
+        };
+        let wanted = chat.models.remove(1);
+        let before = chat.models[0].clone();
+        let last = chat.models.len() == 1;
+        let Ok(project) = state.project(id) else {
+            return;
+        };
+        if last && project.with.model == wanted {
+            project.with.model = before;
+        }
+        let text = format!("Claude could not change to {wanted}. {why}");
+        self.add(state, id, Entry::Trouble { text });
+        self.tell(state, id);
+    }
+
+    /// Changes the model, the effort and the other choices for the next messages, also in a chat
+    /// that runs.
+    pub fn choose(&self, id: &str, request: &Value) -> Done {
+        let mut state = self.state();
+        let models = state.models.clone();
+        let project = state.project(id)?;
+        let old = project.with.clone();
+        let mut with = old.clone();
+        with.change(request, &models).map_err(|field| {
+            Refusal::new(format!("That {field} can't be chosen here.")).field(field)
+        })?;
+        if with == old {
+            return Ok(json!({}));
+        }
+        project.with = with.clone();
+        self.save(project);
+        if let Some(chat) = state.chats.get_mut(id) {
+            if with.model != old.model {
+                chat.models.push(with.model.clone());
+                chat.send(&with.model_line(&models.usual));
+            }
+            for line in with.lines() {
+                chat.send(&line);
+            }
+        }
+        self.tell(&state, id);
+        Ok(json!({}))
+    }
+
     fn finish_writing(&self, state: &mut State, id: &str) {
         let written = state.chats.get_mut(id).and_then(|chat| chat.writing.take());
         if written.is_some()
@@ -796,7 +915,21 @@ impl Boxes {
         self.tell(state, id);
     }
 
-    pub fn say(&self, caller: &Caller, id: &str, text: &str) -> Done {
+    /// Sends a message to Claude. `files` are the ids of its files. With `research`, helpers of
+    /// Claude look for sources first and write a report.
+    pub fn say(
+        &self,
+        caller: &Caller,
+        id: &str,
+        text: &str,
+        files: &[String],
+        research: bool,
+    ) -> Done {
+        let text = match (text.trim().is_empty(), files.len()) {
+            (true, 1) if !research => "Look at the attached file.",
+            (true, 2..) if !research => "Look at the attached files.",
+            _ => text,
+        };
         if text.trim().is_empty() {
             return Err(Refusal::new("The message is empty.").field("text"));
         }
@@ -809,7 +942,12 @@ impl Boxes {
         state.project(id)?;
         let chat = state.chats.get_mut(id).filter(|chat| !chat.ending);
         let chat = chat.ok_or_else(not_running)?;
-        if !chat.send(&chat::message(text)) {
+        let files = self.uploads().take(files)?;
+        let said = match research {
+            true => format!("{RESEARCH} {text}"),
+            false => text.into(),
+        };
+        if !chat.send(&chat::message(&said, uploads::blocks(&files))) {
             return Err(not_running());
         }
         chat.working = true;
@@ -819,6 +957,8 @@ impl Boxes {
         let entry = Entry::You {
             text: text.into(),
             by,
+            files: uploads::names(&files),
+            research,
         };
         let n = self.add(&mut state, id, entry);
         self.tell(&state, id);
@@ -832,6 +972,9 @@ impl Boxes {
         let chat = state.chats.get_mut(id).ok_or_else(not_running)?;
         if chat.working && !std::mem::replace(&mut chat.stopped, true) {
             chat.send(&chat::interrupt());
+        }
+        for helper in chat.behind.clone() {
+            chat.send(&chat::stop_helper(&helper));
         }
         Ok(json!({}))
     }
@@ -870,7 +1013,7 @@ impl Boxes {
             let busy = state
                 .chats
                 .get(id)
-                .is_some_and(|c| c.working && c.asks.is_empty());
+                .is_some_and(|c| (c.working || !c.behind.is_empty()) && c.asks.is_empty());
             if !busy && !state.starting.contains(id) {
                 break;
             }
@@ -1177,6 +1320,7 @@ fn summary(state: &State, project: &Project) -> Value {
         Some(chat) if chat.ending => "ending",
         Some(chat) if !chat.asks.is_empty() => "asks",
         Some(chat) if chat.working => "working",
+        Some(chat) if !chat.behind.is_empty() => "behind",
         Some(_) => "open",
     };
     json!({
@@ -1188,6 +1332,7 @@ fn summary(state: &State, project: &Project) -> Value {
         "used": project.used,
         "goes_on": project.session.is_some(),
         "git": project.git,
+        "with": project.with,
         "shell": state.shells.contains_key(&project.id),
         "shell_busy": state.shells.get(&project.id).is_some_and(Shell::is_busy),
     })

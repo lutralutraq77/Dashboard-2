@@ -74,6 +74,10 @@ impl Files {
         self.projects().join(format!("{id}.json"))
     }
 
+    pub fn models(&self) -> PathBuf {
+        self.state.join("models.json")
+    }
+
     pub fn socket(&self) -> PathBuf {
         self.state.join("agents.sock")
     }

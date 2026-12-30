@@ -21,6 +21,8 @@ export const state = {
   looks: new Map(),
   /** Why that could not be found out. */
   blind: new Map(),
+  /** What Claude knows how to do in each project: { name, about, own }. */
+  skills: new Map(),
   /** For each project the commands of its shell: { command, text, code }. */
   shells: new Map(),
   /** The part on the left that is open: files, sites, blocked, or "". */
@@ -50,7 +52,7 @@ export const isReady = () => {
   return Boolean(ability && !ability.problems?.length && ability.built && ability.signed_in);
 };
 
-const inWords = (error) => [error.message, error.hint].filter(Boolean).join(" ");
+export const inWords = (error) => [error.message, error.hint].filter(Boolean).join(" ");
 
 /** Sends a request. Says what went wrong in the corner, or with `say`, and then gives null. */
 export async function tell(request, say = toast) {
@@ -99,6 +101,7 @@ async function loadChat(id) {
   const chat = await tell({ get: "chat", id });
   if (!chat) return;
   state.chats.set(id, chat);
+  state.skills.set(id, chat.skills);
   state.toEnd ||= id === state.selected;
   draw();
 }
@@ -148,11 +151,12 @@ const EVENTS = {
   },
   gone({ id }) {
     state.projects = state.projects.filter((project) => project.id !== id);
-    for (const all of [state.chats, state.looks, state.blind, state.shells]) all.delete(id);
+    for (const all of [state.chats, state.skills, state.looks, state.blind, state.shells]) all.delete(id);
     if (state.selected !== id) return;
     state.selected = "";
     if (state.projects.length) select(state.projects[0].id);
   },
+  skills: ({ id, skills }) => state.skills.set(id, skills),
   cleared({ id }) {
     // The numbers go on, and the first new entry says where
     if (state.chats.has(id)) state.chats.set(id, { from: null, entries: [] });

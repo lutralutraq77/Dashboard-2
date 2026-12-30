@@ -25,6 +25,8 @@ Claude's own memory of a project belong to `ai-box`.
 | `src/api.rs` | All requests, and which ones only a person may send |
 | `src/boxes.rs` | The projects, their chats, building, signing in, removing |
 | `src/chat.rs` | Claude Code's JSON lines, and tools in plain words |
+| `src/options.rs` | What a person chooses in the bar: model, effort, thinking, web search, memory. Also skills |
+| `src/uploads.rs` | Files that wait for their message |
 | `src/outside.rs` | Starting `ai-box`, through the person's service manager where there is one |
 | `src/shell.rs` | Looking inside: a shell in a box of its own |
 | `src/sites.rs` | Names of sites, and the groups such as npm |
@@ -32,6 +34,7 @@ Claude's own memory of a project belong to `ai-box`.
 | `src/record.rs`, `src/files.rs` | What is known about a project, and saving it |
 | `src/commands.rs` | The same requests as text commands |
 | `src/whole_tests.rs`, `src/stand-in.sh` | Whole chats with a stand-in for `ai-box` and Claude |
+| `web/bar.js` | The bar under the chat, made like the one of Claude's own chat |
 | `web/app.js` | The page. Its first lines list the other files. It is built like the page of Agents |
 
 ## Rules
@@ -43,4 +46,8 @@ Claude's own memory of a project belong to `ai-box`.
 - A chat lives as long as this program. When the program starts again, the page offers to go on with the last chat.
 - The page may not open other pages, so Claude's sign-in address is text with a Copy button.
 - **Nobody waits for a box while holding the state.** What is said to one goes through `outside::writer`.
+- **What goes into the bar has to work inside the box.** Not there on purpose: voice (the person did not want it),
+  connectors (they need more than the sign-in of a box, and act outside it), and adding a second folder.
+- Claude Code itself says which models, levels and skills there are, in its answer to `initialize`. The list in
+  `settings.rs` only counts until the first chat. A change goes to a running chat as a `control_request`.
 - When something new is needed from `ai-box`, add it to `ai-box program` there first, and raise its version.

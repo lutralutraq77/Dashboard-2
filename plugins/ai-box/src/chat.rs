@@ -3,7 +3,10 @@
 
 use serde_json::{Value, json};
 
-use crate::settings::{ABOUT, WHY};
+use crate::{
+    options::{Models, Skill, offered},
+    settings::{ABOUT, WHY},
+};
 
 /// The tool that Claude uses to ask for a site. It lives in this program, outside the box.
 const ASK: &str = "ask_for_site";
@@ -15,6 +18,14 @@ pub enum Heard {
     Session(String),
     /// More of the answer, as it is written.
     Text(String),
+    /// More of what it thinks.
+    Thought(String),
+    /// What there is to choose from, when a chat starts.
+    Offers(Option<Models>, Vec<Skill>),
+    /// It switched to another model, or says why not.
+    Model(Result<(), String>),
+    /// The helpers that work on while Claude's own turn is over, such as those of a research.
+    Behind(Vec<String>),
     /// A block of the answer is complete.
     BlockEnd,
     Tool {
@@ -83,8 +94,23 @@ pub fn begin() -> String {
     json!({ "type": "control_request", "request_id": "begin", "request": request }).to_string()
 }
 
-pub fn message(text: &str) -> String {
-    json!({ "type": "user", "message": { "role": "user", "content": text } }).to_string()
+/// A message of the person. `files` are the parts that hold its files.
+pub fn message(text: &str, mut files: Vec<Value>) -> String {
+    let content = match files.is_empty() {
+        true => json!(text),
+        false => {
+            files.push(json!({ "type": "text", "text": text }));
+            json!(files)
+        }
+    };
+    json!({ "type": "user", "message": { "role": "user", "content": content } }).to_string()
+}
+
+/// Ends the work of one helper.
+pub fn stop_helper(id: &str) -> String {
+    let request = json!({ "subtype": "stop_task", "task_id": id });
+    json!({ "type": "control_request", "request_id": "stop-helper", "request": request })
+        .to_string()
 }
 
 /// Ends Claude's turn. The chat goes on.
@@ -118,6 +144,10 @@ pub fn hear(text: &str) -> Vec<Heard> {
             .as_str()
             .filter(|id| is_session(id))
             .map(|id| Heard::Session(id.into()))),
+        Some("system") if value["subtype"] == "background_tasks_changed" => {
+            vec![Heard::Behind(helpers(&value["tasks"]))]
+        }
+        Some("control_response") => one(answered(&value["response"])),
         Some("stream_event") if own => one(partial(&value["event"])),
         Some("assistant") if own => blocks(&value, "tool_use").filter_map(tool).collect(),
         Some("user") if own => blocks(&value, "tool_result")
@@ -130,6 +160,31 @@ pub fn hear(text: &str) -> Vec<Heard> {
         Some("control_request") => one(asked(&value)),
         Some("result") => vec![Heard::End(problem(&value))],
         _ => Vec::new(),
+    }
+}
+
+/// The names of helpers, but not of programs that run on, such as a server that Claude started.
+fn helpers(tasks: &Value) -> Vec<String> {
+    let all = tasks.as_array().into_iter().flatten();
+    let kinds = ["local_workflow", "local_agent"];
+    let helpers = all.filter(|task| kinds.iter().any(|kind| task["task_type"] == *kind));
+    helpers.map(|task| string(&task["task_id"])).collect()
+}
+
+/// The answer to something that this program asked.
+fn answered(response: &Value) -> Option<Heard> {
+    let good = response["subtype"] == "success";
+    match response["request_id"].as_str()? {
+        "begin" if good => {
+            let (models, skills) = offered(&response["response"]);
+            Some(Heard::Offers(models, skills))
+        }
+        "model" if good => Some(Heard::Model(Ok(()))),
+        "model" => {
+            let why = response["error"].as_str().unwrap_or_default();
+            Some(Heard::Model(Err(line(why, 300))))
+        }
+        _ => None,
     }
 }
 
@@ -152,6 +207,9 @@ fn partial(event: &Value) -> Option<Heard> {
     match event["type"].as_str()? {
         "content_block_delta" if event["delta"]["type"] == "text_delta" => {
             Some(Heard::Text(string(&event["delta"]["text"])))
+        }
+        "content_block_delta" if event["delta"]["type"] == "thinking_delta" => {
+            Some(Heard::Thought(string(&event["delta"]["thinking"])))
         }
         "content_block_stop" => Some(Heard::BlockEnd),
         _ => None,
@@ -207,6 +265,8 @@ fn tool(block: &Value) -> Option<Heard> {
             field("description"),
         ),
         "TodoWrite" | "TaskCreate" | "TaskUpdate" => ("Updating its plan", "Updated its plan", ""),
+        "Skill" => ("Using the skill", "Used the skill", field("skill")),
+        "Workflow" => ("Sending helpers for", "Sent helpers for", field("name")),
         _ => ("Using", "Used", name),
     };
     Some(Heard::Tool {
@@ -464,9 +524,57 @@ mod tests {
     }
 
     #[test]
+    fn claude_answers_what_it_was_asked() {
+        let answer = |id: &str, rest: Value| {
+            let mut response = json!({ "request_id": id, "subtype": "success" });
+            let more = rest.as_object().unwrap().clone();
+            response.as_object_mut().unwrap().extend(more);
+            json!({ "type": "control_response", "response": response })
+        };
+        let skill = json!({ "commands": [{ "name": "tidy", "description": "Tidy" }] });
+        let Heard::Offers(None, skills) = one(answer("begin", json!({ "response": skill }))) else {
+            panic!()
+        };
+        assert_eq!(skills[0].name, "tidy");
+        assert_eq!(one(answer("model", json!({}))), Heard::Model(Ok(())));
+        let no = json!({ "subtype": "error", "error": "Not\nyours" });
+        assert_eq!(
+            one(answer("model", no.clone())),
+            Heard::Model(Err("Not yours".into()))
+        );
+        for silent in [answer("begin", no), answer("settings", json!({}))] {
+            assert!(hear(&silent.to_string()).is_empty());
+        }
+    }
+
+    #[test]
+    fn helpers_are_not_the_programs_that_claude_left_running() {
+        let tasks = json!([{ "task_id": "a", "task_type": "local_bash" },
+            { "task_id": "b", "task_type": "local_agent" }, { "task_id": "c", "task_type": "local_workflow" }]);
+        let line =
+            json!({ "type": "system", "subtype": "background_tasks_changed", "tasks": tasks });
+        assert_eq!(one(line), Heard::Behind(vec!["b".into(), "c".into()]));
+        let stop: Value = serde_json::from_str(&stop_helper("b")).unwrap();
+        assert_eq!(
+            stop["request"],
+            json!({ "subtype": "stop_task", "task_id": "b" })
+        );
+    }
+
+    #[test]
+    fn files_go_before_the_words() {
+        let said: Value =
+            serde_json::from_str(&message("Look", vec![json!({ "type": "image" })])).unwrap();
+        assert_eq!(
+            said["message"]["content"],
+            json!([{ "type": "image" }, { "type": "text", "text": "Look" }])
+        );
+    }
+
+    #[test]
     fn what_is_sent_is_one_line_each() {
-        assert_eq!(message("a\nb").lines().count(), 1);
-        let text: Value = serde_json::from_str(&message("a\nb")).unwrap();
+        assert_eq!(message("a\nb", vec![]).lines().count(), 1);
+        let text: Value = serde_json::from_str(&message("a\nb", vec![])).unwrap();
         assert_eq!(text["message"]["content"], "a\nb");
         let first: Value = serde_json::from_str(&begin()).unwrap();
         assert_eq!(first["request"]["sdkMcpServers"], json!(["box"]));

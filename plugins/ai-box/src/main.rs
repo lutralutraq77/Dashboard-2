@@ -7,6 +7,7 @@ mod chat;
 mod commands;
 mod files;
 mod folders;
+mod options;
 mod outside;
 mod record;
 mod settings;
@@ -14,6 +15,7 @@ mod shell;
 mod sites;
 #[cfg(test)]
 mod testing;
+mod uploads;
 #[cfg(test)]
 mod whole_tests;
 

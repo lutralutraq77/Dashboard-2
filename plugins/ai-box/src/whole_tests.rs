@@ -825,3 +825,215 @@ fn the_longest_message_still_goes() {
     let error = server.bad(json!({ "do": "say", "id": "site", "text": more }));
     assert_eq!(error, "The message is too long.");
 }
+
+/// What was said to Claude Code, of one kind.
+fn told(server: &Server, kind: &str) -> Vec<Value> {
+    let lines = server.read("told");
+    let lines = lines
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap());
+    let of = |line: &Value| line["request"]["subtype"] == kind || line["type"] == kind;
+    lines.filter(of).collect()
+}
+
+fn offers(server: &Server) {
+    let model = |id: &str, name: &str| json!({ "value": id, "resolvedModel": id, "description": name, "supportedEffortLevels": ["low", "high"] });
+    let mut usual = model("claude-a-1", "A 1 · Good");
+    usual["value"] = "default".into();
+    let response = json!({ "models": [usual, model("claude-b-2", "B 2")],
+        "commands": [{ "name": "tidy", "description": "Tidy up" }] });
+    let answer = json!({ "type": "control_response",
+        "response": { "request_id": "begin", "subtype": "success", "response": response } });
+    fs::write(server.tools.join("offers"), format!("{answer}\n")).unwrap();
+}
+
+#[test]
+fn the_choices_reach_a_chat_at_its_start_and_while_it_runs() {
+    let server = Server::start();
+    offers(&server);
+    let usual =
+        json!({ "model": "", "effort": "", "thinking": true, "search": true, "memory": true });
+    assert_eq!(server.site()["with"], usual);
+    assert!(
+        server
+            .bad(json!({ "do": "choose", "id": "site", "model": "claude-b-2" }))
+            .contains("model")
+    );
+    server.good(json!({ "do": "choose", "id": "site", "effort": "low", "search": false }));
+    assert!(!server.has("told"));
+    server.good(json!({ "do": "start", "id": "site", "text": "hello" }));
+    server.until("open");
+    // The usual model is not asked for
+    assert!(told(&server, "set_model").is_empty());
+    let settings = told(&server, "apply_flag_settings");
+    assert_eq!(settings.len(), 1);
+    assert_eq!(settings[0]["request"]["settings"]["effortLevel"], "low");
+    assert_eq!(
+        settings[0]["request"]["settings"]["permissions"]["deny"],
+        json!(["WebSearch"])
+    );
+
+    // Claude said what there is, and the next start of this program knows it too
+    let models = server.all()["server"]["models"].clone();
+    assert_eq!(models["usual"], "claude-a-1");
+    assert_eq!(models["list"][1]["name"], "B 2");
+    let skills = server.good(json!({ "get": "chat", "id": "site" }))["skills"].clone();
+    assert_eq!(
+        skills,
+        json!([{ "name": "tidy", "about": "Tidy up", "own": true }])
+    );
+    let again = Server::open(&server.tools, &server.files);
+    assert_eq!(again.all()["server"]["models"], models);
+    assert_eq!(again.all()["projects"][0]["with"]["effort"], "low");
+
+    server.good(json!({ "do": "choose", "id": "site", "model": "claude-b-2" }));
+    wait_for("the model", || told(&server, "set_model").len() == 1);
+    assert_eq!(
+        told(&server, "set_model")[0]["request"]["model"],
+        "claude-b-2"
+    );
+    wait_for("the settings", || {
+        told(&server, "apply_flag_settings").len() == 2
+    });
+    // The same again is no change
+    server.good(json!({ "do": "choose", "id": "site", "model": "claude-b-2" }));
+    server.good(json!({ "do": "choose", "id": "site", "effort": "high" }));
+    wait_for("the settings", || {
+        told(&server, "apply_flag_settings").len() == 3
+    });
+    assert_eq!(told(&server, "set_model").len(), 1);
+
+    server.good(json!({ "do": "start", "id": "site", "over": true, "text": "hello" }));
+    server.until("open");
+    assert_eq!(told(&server, "set_model").len(), 2);
+}
+
+#[test]
+fn a_model_that_claude_refuses_is_not_shown_as_chosen() {
+    let server = Server::start();
+    server.good(json!({ "do": "start", "id": "site", "text": "hello" }));
+    server.until("open");
+    let choose = |model: &str| server.good(json!({ "do": "choose", "id": "site", "model": model }));
+    choose("claude-haiku-5-5");
+    wait_for("the model", || told(&server, "set_model").len() == 1);
+    server.say("hello");
+    server.until("open");
+    fs::write(server.tools.join("no-model"), "").unwrap();
+    choose("claude-fable-5-2");
+    wait_for("the old one", || {
+        server.site()["with"]["model"] == "claude-haiku-5-5"
+    });
+    let last = server.chat().pop().unwrap();
+    assert_eq!(
+        last["text"],
+        "Claude could not change to claude-fable-5-2. Not in your plan"
+    );
+}
+
+#[test]
+fn thinking_is_shown_when_it_is_on() {
+    let server = Server::start();
+    server.good(json!({ "do": "start", "id": "site", "text": "think" }));
+    server.until("open");
+    let chat = server.chat();
+    assert_eq!(chat[1], json!({ "kind": "thought", "text": "Hmm" }));
+    assert_eq!(chat[2]["text"], "Done");
+    server.good(json!({ "do": "choose", "id": "site", "thinking": false }));
+    server.say("think");
+    server.until("open");
+    let kinds: Vec<_> = server
+        .chat()
+        .iter()
+        .map(|entry| entry["kind"].clone())
+        .collect();
+    assert_eq!(kinds, ["you", "thought", "claude", "you", "claude"]);
+}
+
+#[test]
+fn files_go_with_a_message_once() {
+    let server = Server::start();
+    let attach = |name: &str| {
+        let file = server.good(json!({ "do": "attach", "name": name, "data": "6162" }));
+        file["file"].clone()
+    };
+    let (one, two) = (attach("a.txt"), attach("b.txt"));
+    server.good(json!({ "do": "attach", "item": one, "at": 2, "data": "63" }));
+    server.good(json!({ "do": "start", "id": "site", "files": [one] }));
+    server.until("open");
+    assert_eq!(
+        server.chat()[0],
+        json!({ "kind": "you", "text": "Look at the attached file.", "files": ["a.txt"] })
+    );
+    let content = told(&server, "user")[0]["message"]["content"].clone();
+    assert_eq!(content[0]["source"]["data"], "abc");
+    assert_eq!(content[1]["text"], "Look at the attached file.");
+    let gone = server.bad(json!({ "do": "say", "id": "site", "text": "x", "files": [one] }));
+    assert_eq!(gone, "That file is not here any more.");
+    server.good(json!({ "do": "detach", "item": two }));
+    server.bad(json!({ "do": "say", "id": "site", "text": "x", "files": [two] }));
+    let (one, two) = (attach("a.txt"), attach("b.txt"));
+    server.good(json!({ "do": "say", "id": "site", "files": [one, two] }));
+    server.until("open");
+    assert_eq!(told(&server, "user").len(), 2);
+    assert_eq!(
+        told(&server, "user")[1]["message"]["content"][2]["text"],
+        "Look at the attached files."
+    );
+}
+
+#[test]
+fn research_goes_on_after_the_first_words_and_can_be_stopped() {
+    let server = Server::start();
+    let empty = json!({ "do": "say", "id": "site", "text": " ", "research": true });
+    server.good(json!({ "do": "start", "id": "site", "text": "cats", "research": true }));
+    server.until("behind");
+    assert_eq!(server.bad(empty), "The message is empty.");
+    assert_eq!(
+        server.chat()[0],
+        json!({ "kind": "you", "text": "cats", "research": true })
+    );
+    assert_eq!(
+        told(&server, "user")[0]["message"]["content"],
+        "/deep-research cats"
+    );
+    server.good(json!({ "do": "stop", "id": "site" }));
+    server.until("open");
+    // Only the helper, not the program that Claude left running
+    let stopped = told(&server, "stop_task");
+    assert_eq!(stopped.len(), 1);
+    assert_eq!(stopped[0]["request"]["task_id"], "w1");
+    assert!(told(&server, "interrupt").is_empty());
+}
+
+#[test]
+fn agents_choose_how_claude_works_but_not_what_it_keeps() {
+    let server = Server::start();
+    for command in [
+        "choose site effort high",
+        "choose site thinking off",
+        "choose site model claude-haiku-5-5",
+    ] {
+        server.agent(command).unwrap();
+    }
+    assert_eq!(
+        server.site()["with"],
+        json!({ "model": "claude-haiku-5-5", "effort": "high", "thinking": false, "search": true, "memory": true })
+    );
+    for command in [
+        "choose site",
+        "choose site thinking maybe",
+        "choose site memory off",
+        "choose site effort huge",
+        "choose other effort high",
+    ] {
+        assert!(server.agent(command).is_err(), "{command}");
+    }
+    let caller = Caller::person("alex");
+    for what in ["search", "memory"] {
+        let request = json!({ "do": "choose", "id": "site", what: false });
+        let refused = ForAgents(server.boxes.clone())
+            .answer(&caller, request)
+            .unwrap_err();
+        assert_eq!(refused.code.as_deref(), Some("only_people"));
+    }
+}

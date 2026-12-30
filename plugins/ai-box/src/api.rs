@@ -91,12 +91,33 @@ pub fn act(boxes: &Arc<Boxes>, caller: &Caller, action: &str, request: &Value) -
             let over = caller.is_person() && request["over"] == true;
             boxes.start(id, action == "goon", over)?;
             let first = text(request, "text");
-            return match first.trim().is_empty() {
+            let files = words(&request["files"]);
+            return match first.trim().is_empty() && files.is_empty() {
                 true => Ok(json!({})),
-                false => boxes.say(caller, id, first),
+                false => boxes.say(caller, id, first, &files, request["research"] == true),
             };
         }
-        "say" => return boxes.say(caller, id, text(request, "text")),
+        "say" => {
+            let files = words(&request["files"]);
+            let research = request["research"] == true;
+            return boxes.say(caller, id, text(request, "text"), &files, research);
+        }
+        "choose" => {
+            // These two are about what Claude learns and keeps, so they are the person's
+            if !request["search"].is_null() || !request["memory"].is_null() {
+                only_people(caller, "change that")?;
+            }
+            return boxes.choose(id, request);
+        }
+        "attach" => {
+            let at = request["at"].as_u64().unwrap_or_default();
+            let [item, name, data] = ["item", "name", "data"].map(|field| text(request, field));
+            return boxes.uploads().add(item, name, at, data);
+        }
+        "detach" => {
+            boxes.uploads().forget(text(request, "item"));
+            return Ok(json!({}));
+        }
         "stop" => return boxes.stop(id),
         "end" => return boxes.end(id),
         "command" => return commands::run(boxes, caller, text(request, "text")),

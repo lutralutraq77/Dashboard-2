@@ -38,7 +38,13 @@ case "$1 $2" in
 "-p "*)
   trap 'echo stopped >>"$here/calls"; kill $!; exit 143' TERM
   while read -r line; do
+    printf '%s\n' "$line" >>"$here/told"
     case "$line" in
+    *'"subtype":"initialize"'*) [ -e "$here/offers" ] && cat "$here/offers" ;;
+    *'"subtype":"set_model"'*)
+      answer='"subtype":"success"'; [ -e "$here/no-model" ] && answer='"subtype":"error","error":"Not in your plan"'
+      say '{"type":"control_response","response":{"request_id":"model",'"$answer"'}}' ;;
+    *'"subtype":"stop_task"'*) say '{"type":"system","subtype":"background_tasks_changed","tasks":[]}' ;;
     *'"subtype":"interrupt"'*) result error_during_execution ;;
     *control_response*) words "It is open: $(grep -o 'The user [^"]*' <<<"$line")"; block_end; result success ;;
     *'"type":"user"'*)
@@ -46,6 +52,12 @@ case "$1 $2" in
       case "$line" in
       *site:*) site="$(sed 's/.*site:\([^" ]*\).*/\1/' <<<"$line")"
         say '{"type":"control_request","request_id":"q1","request":{"subtype":"mcp_message","message":{"id":7,"method":"tools/call","params":{"name":"ask_for_site","arguments":{"site":"'"$site"'","why":"to download it"}}}}}' ;;
+      *deep-research*)
+        say '{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"b1","task_type":"local_bash"},{"task_id":"w1","task_type":"local_workflow"}]}'
+        words "On it"; block_end; result success ;;
+      *think*)
+        for n in "" "Hm" "m"; do say '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"'$n'"}}}'; done
+        block_end; words "Done"; block_end; result success ;;
       *slow*) words "Wait" ;;
       *secret*) exit 96 ;;
       *crash*) fail "The network guard is off." ;;

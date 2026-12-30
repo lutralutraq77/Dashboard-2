@@ -6,6 +6,7 @@ const STATES = {
   starting: ["Starting", "running"],
   working: ["Working", "running"],
   asks: ["Asks you", "blocked"],
+  behind: ["Working", "running"],
   open: ["Running", "done"],
   ending: ["Ending", "queued"],
   quiet: ["Quiet", "cancelled"],
@@ -24,7 +25,7 @@ export const count = (n, one) => `${n.toLocaleString("en")} ${one}${n === 1 ? ""
 export function headline(project) {
   const { name, state } = project;
   if (needsLook(project)) return `Something changed in ${name}`;
-  return { starting: `Opening the box of ${name}`, working: `Claude works in ${name}`, asks: `Claude asks you something in ${name}`, open: `Claude waits for you in ${name}`, ending: `Closing the box of ${name}` }[state] ?? name;
+  return { starting: `Opening the box of ${name}`, working: `Claude works in ${name}`, behind: `Claude's helpers work in ${name}`, asks: `Claude asks you something in ${name}`, open: `Claude waits for you in ${name}`, ending: `Closing the box of ${name}` }[state] ?? name;
 }
 
 /** The last folder of a path, and the way to it with ~ for the home folder. */
@@ -93,6 +94,29 @@ export function trouble({ kind, text }, user) {
       return { title: "AI Box can't start a box", text };
   }
 }
+
+const LEVELS = { low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max" };
+export const levelOf = (effort) => LEVELS[effort] ?? "Default";
+
+/** The model that a project uses, as far as it is known. */
+export const modelOf = (models, chosen) => models.list.find((model) => model.id === (chosen || models.usual));
+
+/** What the button for the model says, before the word "effort". */
+export function withSays(models, { model, effort }) {
+  const name = modelOf(models, model)?.name ?? (model || "Default model");
+  return `${name}, ${levelOf(effort).toLowerCase()}`;
+}
+
+/** The skills whose name has what was typed. Those that start with it come first. */
+export function skillsLike(skills, typed) {
+  const wanted = typed.toLowerCase();
+  const at = ({ name }) => name.toLowerCase().indexOf(wanted);
+  const found = skills.filter((skill) => at(skill) >= 0);
+  return [...found.filter((skill) => at(skill) === 0), ...found.filter((skill) => at(skill) > 0)];
+}
+
+/** What stands behind a / while someone picks a skill, or null when the text is something else. */
+export const slashed = (text) => /^\/([\w:.-]*)$/.exec(text)?.[1] ?? null;
 
 /** The entries of a chat in blocks: actions that follow each other become one. */
 export function blocks(entries, from = 0) {

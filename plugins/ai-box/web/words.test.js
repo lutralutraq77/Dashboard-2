@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { blocks, count, headline, isOpen, markOf, reachSays, tried, trouble, where, wordOf } from "./words.js";
+import { blocks, count, headline, isOpen, markOf, modelOf, reachSays, skillsLike, slashed, tried, trouble, where, withSays, wordOf } from "./words.js";
 
 const project = (state, git = []) => ({ name: "webshop", state, git });
 
@@ -94,4 +94,32 @@ test("actions that follow each other are one block", () => {
       [14, 1],
     ],
   );
+});
+
+test("the button names the model and the effort, as far as they are known", () => {
+  const list = [{ id: "a", name: "Opus 5.6" }, { id: "b", name: "Haiku 5.5" }];
+  const says = (usual, model, effort = "") => withSays({ list, usual }, { model, effort });
+  assert.equal(says("", ""), "Default model, default");
+  assert.equal(says("b", ""), "Haiku 5.5, default");
+  assert.equal(says("b", "a", "xhigh"), "Opus 5.6, extra high");
+  assert.equal(says("b", "gone"), "gone, default");
+  assert.equal(modelOf({ list, usual: "b" }, "a").name, "Opus 5.6");
+});
+
+test("a / and letters look for a skill", () => {
+  assert.deepEqual(["/", "/ti", "/a:b", "/tidy up", "x /", ""].map(slashed), ["", "ti", "a:b", null, null, null]);
+  const skills = ["simplify", "tidy", "Verify"].map((name) => ({ name }));
+  const like = (typed) => skillsLike(skills, typed).map((one) => one.name);
+  assert.deepEqual(like("ti"), ["tidy"]);
+  assert.deepEqual(like("v"), ["Verify"]);
+  assert.deepEqual(like("i"), ["simplify", "tidy", "Verify"]);
+  assert.deepEqual(like("S"), ["simplify"]);
+  assert.deepEqual(like("t"), ["tidy"]);
+  assert.deepEqual(like("zz"), []);
+  assert.deepEqual(skillsLike([{ name: "my-run" }, { name: "run" }], "run")[0], { name: "run" });
+});
+
+test("helpers that go on count as work", () => {
+  assert.deepEqual([wordOf(project("behind")), markOf(project("behind"))], ["Working", "running"]);
+  assert.match(headline(project("behind")), /helpers work in webshop/);
 });

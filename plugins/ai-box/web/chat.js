@@ -1,6 +1,6 @@
 // The conversation, Claude's question that waits for the person, and the shell in a box.
 
-import { h } from "/dom.js";
+import { h, icon } from "/dom.js";
 import { button } from "./side.js";
 import { chosen, state } from "./store.js";
 import { format } from "./text.js";
@@ -21,8 +21,9 @@ function draw(entry, key) {
 
 function make(entry, key) {
   const own = { "data-key": key };
-  if (entry.kind === "you") return h("div", { class: "mine", ...own }, h("p", {}, entry.text), entry.by && h("small", { class: "muted" }, `From ${entry.by}`));
+  if (entry.kind === "you") return h("div", { class: "mine", ...own }, h("p", {}, entry.text), entry.files && h("small", { class: "files muted" }, entry.files.map((name) => h("span", {}, icon("file"), name))), entry.research && h("small", { class: "muted" }, "Research"), entry.by && h("small", { class: "muted" }, `From ${entry.by}`));
   if (entry.kind === "claude") return h("div", { class: "theirs", ...own }, format(entry.text));
+  if (entry.kind === "thought") return h("details", { class: "work", ...own }, h("summary", {}, "Thinking"), h("p", {}, entry.text));
   if (entry.kind === "trouble") return h("p", { class: "message", ...own }, entry.text);
   if (entry.kind !== "ask") return null;
   const [before, after] = ANSWERS[entry.answer] ?? ["Claude asked for", entry.over ? ". The chat went on without an answer." : ". It waits for your answer."];
@@ -48,6 +49,7 @@ export function chat() {
     !all.length && h("p", { class: "muted", "data-key": "none" }, `What shall Claude do in ${project.name}? It sees this folder and nothing else.`),
     all.map((block) => (block.tools ? work(block, working && block === last) : draw(block.entry, `entry-${block.n}`))),
     working && !(last?.tools && !last.tools.at(-1).done) && h("p", { class: "muted", "data-key": "busy" }, "Claude is working"),
+    project.state === "behind" && h("p", { class: "muted", "data-key": "busy" }, "Claude's helpers are still working. Their answer comes here."),
     look?.elsewhere && h("p", { class: "muted", "data-key": "elsewhere" }, "ai-box also runs in this folder in a terminal."),
   ];
 }
