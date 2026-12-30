@@ -1,0 +1,154 @@
+//! What the page and agents can ask. Every request comes through here, with who is asking.
+//!
+//! Agents may look, and use a chat. Only people decide about the walls: which folders, which sites,
+//! the answers to Claude, and AI Box itself.
+
+use std::sync::Arc;
+
+use plugin_kit::{Answer, By, Caller, Events, Kind, Program, Refusal};
+use serde_json::{Value, json};
+
+use crate::{
+    boxes::{Boxes, only_people},
+    commands, folders,
+    record::Choice,
+};
+
+pub struct Api(pub Arc<Boxes>);
+
+/// The same for agents on this server. They reach it through a socket that only programs of the
+/// person can open, and they are never taken for the person.
+pub struct ForAgents(pub Arc<Boxes>);
+
+impl Program for Api {
+    fn answer(&self, caller: &Caller, request: Value) -> Answer {
+        answer(&self.0, caller, &request)
+    }
+
+    fn events(&self) -> Option<&Events> {
+        Some(&self.0.events)
+    }
+}
+
+impl Program for ForAgents {
+    fn answer(&self, caller: &Caller, request: Value) -> Answer {
+        let name = crate::chat::line(&caller.by.name, 40);
+        let by = By {
+            kind: Kind::Agent,
+            name: if name.is_empty() {
+                "An agent".into()
+            } else {
+                name
+            },
+        };
+        let caller = Caller {
+            by,
+            ..caller.clone()
+        };
+        answer(&self.0, &caller, &request)
+    }
+}
+
+pub fn text<'a>(request: &'a Value, field: &str) -> &'a str {
+    request[field].as_str().unwrap_or_default()
+}
+
+pub fn answer(boxes: &Arc<Boxes>, caller: &Caller, request: &Value) -> Answer {
+    match (request["get"].as_str(), request["do"].as_str()) {
+        (Some(what), _) => get(boxes, caller, what, request),
+        (_, Some(action)) => act(boxes, caller, action, request),
+        _ => Err(Refusal::new("Say what to get or to do.")),
+    }
+}
+
+fn get(boxes: &Boxes, caller: &Caller, what: &str, request: &Value) -> Answer {
+    let id = text(request, "id");
+    match what {
+        "all" => Ok(boxes.all()),
+        "chat" => boxes.chat(id),
+        "look" => boxes.look(id),
+        "wait" => boxes.wait(id),
+        "folders" => {
+            only_people(caller, "choose a folder")?;
+            folders::list(&boxes.files.home, text(request, "path"))
+        }
+        "help" => Ok(commands::help()),
+        _ => Err(Refusal::new(format!("There is no {what:?} to get."))),
+    }
+}
+
+fn words(value: &Value) -> Vec<String> {
+    let all = value.as_array().into_iter().flatten();
+    all.filter_map(|one| one.as_str().map(String::from))
+        .collect()
+}
+
+pub fn act(boxes: &Arc<Boxes>, caller: &Caller, action: &str, request: &Value) -> Answer {
+    let id = text(request, "id");
+    // The ones that agents may do too
+    match action {
+        "start" | "goon" => {
+            let over = caller.is_person() && request["over"] == true;
+            boxes.start(id, action == "goon", over)?;
+            let first = text(request, "text");
+            let files = words(&request["files"]);
+            return match first.trim().is_empty() && files.is_empty() {
+                true => Ok(json!({})),
+                false => boxes.say(caller, id, first, &files, request["research"] == true),
+            };
+        }
+        "say" => {
+            let files = words(&request["files"]);
+            let research = request["research"] == true;
+            return boxes.say(caller, id, text(request, "text"), &files, research);
+        }
+        "choose" => {
+            // These two are about what Claude learns and keeps, so they are the person's
+            if !request["search"].is_null() || !request["memory"].is_null() {
+                only_people(caller, "change that")?;
+            }
+            return boxes.choose(id, request);
+        }
+        "attach" => {
+            let at = request["at"].as_u64().unwrap_or_default();
+            let [item, name, data] = ["item", "name", "data"].map(|field| text(request, field));
+            return boxes.uploads().add(item, name, at, data);
+        }
+        "detach" => {
+            boxes.uploads().forget(text(request, "item"));
+            return Ok(json!({}));
+        }
+        "stop" => return boxes.stop(id),
+        "end" => return boxes.end(id),
+        "command" => return commands::run(boxes, caller, text(request, "text")),
+        _ => {}
+    }
+    only_people(caller, "do that")?;
+    match action {
+        "add" => boxes.add_project(text(request, "path")),
+        "off" => boxes.take_off(id),
+        "forget" => boxes.forget(id),
+        "seen" => boxes.seen(id),
+        "sites" => boxes.change_sites(id, &words(&request["open"]), &words(&request["close"])),
+        "answer" => {
+            let choice = serde_json::from_value::<Choice>(request["choice"].clone())
+                .map_err(|_| Refusal::new("Say no, once or always.").field("choice"))?;
+            let n = request["n"].as_u64().and_then(|n| usize::try_from(n).ok());
+            let n = n.ok_or_else(|| Refusal::new("Say which question.").field("n"))?;
+            boxes.answer(id, n, choice)
+        }
+        "shell" => boxes.shell(id, text(request, "text")),
+        "close-shell" => boxes.close_shell(id),
+        "check" => {
+            boxes.check();
+            Ok(json!({}))
+        }
+        "build" => boxes.build(false),
+        "update" => boxes.build(true),
+        "login" => boxes.login(),
+        "code" => boxes.code(text(request, "code")),
+        "cancel-login" => boxes.cancel_login(),
+        "uninstall" => boxes.uninstall(),
+        _ => Err(Refusal::new(format!("There is no {action:?} to do."))),
+    }
+}

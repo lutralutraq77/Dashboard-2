@@ -7,3 +7,4 @@ Each line: what went wrong, what worked, and where.
 - The Agents page shares the dashboard's `web/style.css`, so a class such as `.meter` or `.sum` gets its rules too. Search that file before you name a class in `plugins/agent-tasks/web/page.css`.
 - `cargo mutants --in-diff` stops at once when the diff doesn't match the files. Commit first, then make the diff.
 - Claude Code answers `get_usage` without any limits when `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` is set, or when its input is closed before the answer. Try such requests with exactly the environment of `claude::clean()` (`plan::ask_limits`).
+- The rule `main { flex: 1 }` in `web/style.css` also counts on a plugin's page, and stretched the chat past the end of a phone's screen although it had a `height`. Give such a part `flex: none` (`plugins/ai-box/web/page.css`), and look at the page at 390 by 844.

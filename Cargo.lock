@@ -737,6 +737,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "mainlib-ai-box"
+version = "0.1.0"
+dependencies = [
+ "mainlib",
+ "nix",
+ "plugin-kit",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "mainlib-blender"
 version = "0.1.0"
 dependencies = [

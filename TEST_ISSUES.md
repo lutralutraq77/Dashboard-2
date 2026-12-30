@@ -78,3 +78,19 @@ a computer with a name for Git, which is why nobody noticed.
 
 **Proposal.** Give a made-up name in that one command, as `whole_tests/features.rs` already does. What the test checks
 stays the same. Tried in a separate copy without a name for Git: it fails before, and passes after.
+
+## A test of the port check fails now and then
+
+Found and corrected on 30 December 2026, after a person agreed to the proposal below.
+
+- `runs::probe::tests::silence_and_closed_ports_are_errors` in `crates/mainlib/src/runs/probe.rs`
+
+**What happens.** The test closes a server of its own and expects "connection refused" right after. Once, in a run of all
+tests on a fresh copy, it got "connection reset" instead. Run alone it passed 8 of 8 times, and so did the next run of all
+tests.
+
+**Likely cause.** The same as for the two tests of the Agents plugin above: a program that another test is just starting
+holds a copy of the closed server for a moment. The code that is tested does nothing wrong.
+
+**Proposal.** After closing the server, wait until nothing answers, for at most five seconds, and fail if something still
+does. What the test checks stays the same. Not tried yet.
