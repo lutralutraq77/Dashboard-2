@@ -325,6 +325,20 @@ mod tests {
     }
 
     #[test]
+    fn what_helpers_do_is_not_shown() {
+        let call = json!({ "type": "tool_use", "id": "t1", "name": "Bash", "input": {} });
+        let done = json!({ "type": "tool_result", "tool_use_id": "t1", "content": "x" });
+        for (kind, block) in [("assistant", call), ("user", done)] {
+            let mut line = json!({ "type": kind, "message": { "content": [block] } });
+            assert_eq!(hear(&line.to_string()).len(), 1, "{kind}");
+            line["parent_tool_use_id"] = json!("t0");
+            assert!(hear(&line.to_string()).is_empty(), "{kind}");
+        }
+        let other = json!({ "type": "system", "subtype": "status", "session_id": "0b0c5a7e-1111" });
+        assert!(hear(&other.to_string()).is_empty());
+    }
+
+    #[test]
     fn words_and_tools_are_heard_but_not_those_of_helpers() {
         let delta = json!({ "type": "content_block_delta", "delta": { "type": "text_delta", "text": "Hel" } });
         let mut event =
