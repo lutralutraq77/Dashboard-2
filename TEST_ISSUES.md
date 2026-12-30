@@ -81,7 +81,7 @@ stays the same. Tried in a separate copy without a name for Git: it fails before
 
 ## A test of the port check fails now and then
 
-Found on 30 December 2026. Not corrected: it waits for a person's yes.
+Found and corrected on 30 December 2026, after a person agreed to the proposal below.
 
 - `runs::probe::tests::silence_and_closed_ports_are_errors` in `crates/mainlib/src/runs/probe.rs`
 

@@ -258,6 +258,12 @@ pub mod tests {
         let short = Duration::from_millis(200);
         assert!(probe("127.0.0.1", port, "/", Some(false), short).is_err());
         drop(silent);
+        // A program that another test is just starting holds a copy of it for a moment
+        let until = Instant::now() + Duration::from_secs(5);
+        while TcpStream::connect(("127.0.0.1", port)).is_ok() {
+            assert!(Instant::now() < until, "something still answers");
+            thread::sleep(Duration::from_millis(10));
+        }
         let error = probe("127.0.0.1", port, "/", None, short).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::ConnectionRefused);
     }
