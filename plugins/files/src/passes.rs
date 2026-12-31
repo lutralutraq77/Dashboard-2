@@ -85,6 +85,20 @@ fn get<T: serde::de::DeserializeOwned>(request: &Value, field: &str) -> Result<T
         .map_err(|_| Refusal::new("The request could not be read.").field(field))
 }
 
+/// As much of a list from `from` on as fits in one answer, at least one entry, and whether that is the end.
+fn part_of(list: &[Entry], from: usize, letters: usize) -> (&[Entry], bool) {
+    let rest = list.get(from..).unwrap_or_default();
+    let mut room = letters;
+    let fits = |entry: &&Entry| {
+        let long = entry.below.len() + 150;
+        let fits = long <= room;
+        room = room.saturating_sub(long);
+        fits
+    };
+    let many = rest.iter().take_while(fits).count().max(1).min(rest.len());
+    (&rest[..many], many == rest.len())
+}
+
 impl Passes {
     pub fn open(store: &Store) -> Self {
         Self {
@@ -233,14 +247,7 @@ impl Keeper {
                         list
                     }
                 };
-                let mut letters = 0;
-                let fits = |entry: &&Entry| {
-                    letters += entry.below.len() + 150;
-                    letters < LIST
-                };
-                let rest = list.entries.iter().skip(from);
-                let part: Vec<_> = rest.take_while(fits).collect();
-                let end = from + part.len() >= list.entries.len();
+                let (part, end) = part_of(&list.entries, from, LIST);
                 Ok(json!({ "entries": part, "end": end, "left_out": list.left_out }))
             }
             "piece" => {
@@ -342,5 +349,40 @@ impl Keeper {
             }
             self.passes.end(&pass.id);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tree::What;
+
+    #[test]
+    fn a_long_list_goes_in_parts() {
+        let entry = |below: &str| Entry {
+            of: 0,
+            below: below.into(),
+            what: What::File,
+            size: 0,
+            changed: 0,
+            mode: 0,
+        };
+        let long = "x".repeat(400);
+        let list = [entry("1234567890"), entry("abcde"), entry(&long), entry("")];
+        let many = |from, letters| {
+            let (part, end) = part_of(&list, from, letters);
+            (part.len(), end)
+        };
+        // The first two take 160 and 155
+        assert_eq!(many(0, 314), (1, false));
+        assert_eq!(many(0, 315), (2, false));
+        assert_eq!(many(1, 315), (1, false));
+        // One that is too long goes alone, or it would never end
+        assert_eq!(many(2, 315), (1, false));
+        assert_eq!(many(3, 150), (1, true));
+        assert_eq!(many(2, 700), (2, true));
+        assert_eq!(many(4, 700), (0, true));
+        assert_eq!(many(5, 700), (0, true));
+        assert_eq!(part_of(&list, 1, 155).0[0].below, "abcde");
     }
 }
