@@ -12,7 +12,7 @@ use crate::{
 };
 
 /// Each command: how to write it, and what it does.
-const COMMANDS: [(&str, &str); 12] = [
+const COMMANDS: [(&str, &str); 14] = [
     ("help", "List every command"),
     ("state", "The projects, and whether AI Box works"),
     (
@@ -22,6 +22,11 @@ const COMMANDS: [(&str, &str); 12] = [
     (
         "read PROJECT",
         "The chat, with Claude's questions about sites",
+    ),
+    ("chats PROJECT", "The earlier chats, with their numbers"),
+    (
+        "old PROJECT NUMBER",
+        "Read an earlier chat. Only a person can go on with one",
     ),
     (
         "start PROJECT [TEXT]",
@@ -79,7 +84,7 @@ pub fn run(boxes: &Arc<Boxes>, caller: &Caller, text: &str) -> Answer {
         .find(|usage| first(usage).0 == word)
         .ok_or_else(unknown)?;
     let wants = usage.contains("PROJECT");
-    let takes_text = usage.contains("TEXT") || usage.contains("VALUE");
+    let takes_text = usage.contains("TEXT") || usage.contains("VALUE") || usage.contains("NUMBER");
     if wants == id.is_empty() || !takes_text && !rest.is_empty() {
         return Err(Refusal::new("The command was not understood.").hint(format!("Write: {usage}")));
     }
@@ -88,6 +93,12 @@ pub fn run(boxes: &Arc<Boxes>, caller: &Caller, text: &str) -> Answer {
         "state" => get("all"),
         "look" | "wait" => get(word),
         "read" => get("chat"),
+        "chats" => Ok(json!({ "chats": get("chat")?["past"] })),
+        "old" => {
+            let n = rest.parse::<u64>().ok();
+            let request = json!({ "get": "past", "id": id, "chat": n });
+            answer(boxes, caller, &request)
+        }
         "choose" => {
             let (name, value) = first(rest);
             let value = match (name, value.trim()) {

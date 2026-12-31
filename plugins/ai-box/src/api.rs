@@ -66,6 +66,7 @@ fn get(boxes: &Boxes, caller: &Caller, what: &str, request: &Value) -> Answer {
     match what {
         "all" => Ok(boxes.all()),
         "chat" => boxes.chat(id),
+        "past" => boxes.past(id, number(request, "chat")?),
         "look" => boxes.look(id),
         "wait" => boxes.wait(id),
         "folders" => {
@@ -75,6 +76,11 @@ fn get(boxes: &Boxes, caller: &Caller, what: &str, request: &Value) -> Answer {
         "help" => Ok(commands::help()),
         _ => Err(Refusal::new(format!("There is no {what:?} to get."))),
     }
+}
+
+fn number(request: &Value, field: &str) -> Result<u64, Refusal> {
+    let missing = || Refusal::new(format!("Say which {field}, with its number.")).field(field);
+    request[field].as_u64().ok_or_else(missing)
 }
 
 fn words(value: &Value) -> Vec<String> {
@@ -89,7 +95,14 @@ pub fn act(boxes: &Arc<Boxes>, caller: &Caller, action: &str, request: &Value) -
     match action {
         "start" | "goon" => {
             let over = caller.is_person() && request["over"] == true;
-            boxes.start(id, action == "goon", over)?;
+            let chat = match request["chat"].is_null() || action == "start" {
+                true => None,
+                false => {
+                    only_people(caller, "go on with an earlier chat")?;
+                    Some(number(request, "chat")?)
+                }
+            };
+            boxes.start(id, action == "goon", chat, over)?;
             let first = text(request, "text");
             let files = words(&request["files"]);
             return match first.trim().is_empty() && files.is_empty() {

@@ -21,6 +21,7 @@ use crate::{
     folders,
     options::{Models, With},
     outside::{Outside, Running, Stopper, reason, writer},
+    past,
     record::{Choice, Entry, Project, cut, new_id},
     settings::{LINE, LONG, MESSAGE, PROGRAM, RESEARCH, SHORT, TO_CLOSE, TO_END, TOOL_TEXT},
     shell::Shell,
@@ -91,7 +92,7 @@ struct Work {
 }
 
 #[derive(Default)]
-struct State {
+pub(crate) struct State {
     projects: Vec<Project>,
     chats: HashMap<String, Chat>,
     /// Chats that are on their way.
@@ -107,7 +108,7 @@ struct State {
 }
 
 impl State {
-    fn project(&mut self, id: &str) -> Result<&mut Project, Refusal> {
+    pub(crate) fn project(&mut self, id: &str) -> Result<&mut Project, Refusal> {
         let found = self.projects.iter_mut().find(|project| project.id == id);
         found.ok_or_else(|| Refusal::new("There is no such project.").field("id"))
     }
@@ -173,7 +174,7 @@ impl Boxes {
         })
     }
 
-    fn state(&self) -> MutexGuard<'_, State> {
+    pub(crate) fn state(&self) -> MutexGuard<'_, State> {
         // A request that crashed must not take the others along
         self.state
             .lock()
@@ -212,7 +213,10 @@ impl Boxes {
         let mut state = self.state();
         let project = state.project(id)?;
         let (from, entries) = project.newest();
-        Ok(json!({ "from": from, "entries": entries, "skills": project.skills }))
+        Ok(
+            json!({ "from": from, "entries": entries, "skills": project.skills,
+            "past": project.past }),
+        )
     }
 
     fn tell_server(&self) {
@@ -220,13 +224,13 @@ impl Boxes {
         self.events.push("server", server);
     }
 
-    fn tell(&self, state: &State, id: &str) {
+    pub(crate) fn tell(&self, state: &State, id: &str) {
         if let Some(project) = state.projects.iter().find(|project| project.id == id) {
             self.events.push("project", summary(state, project));
         }
     }
 
-    fn save(&self, project: &Project) {
+    pub(crate) fn save(&self, project: &Project) {
         if let Err(error) = save(&self.files.project(&project.id), project) {
             eprintln!("{}: {error}", project.id);
         }
@@ -386,6 +390,9 @@ impl Boxes {
             session: None,
             chat: Vec::new(),
             first: 0,
+            title: String::new(),
+            past: Vec::new(),
+            next: 0,
             git: listed(&look["git_changed"]).into_iter().collect(),
             with: With::default(),
             skills: Vec::new(),
@@ -410,6 +417,7 @@ impl Boxes {
         if state.is_open(id) {
             return Err(must_be_quiet());
         }
+        self.drop_past(state.project(id)?);
         fs::remove_file(self.files.project(id))
             .map_err(|e| Refusal::new(format!("The project could not be taken off: {e}.")))?;
         state.projects.retain(|project| project.id != id);
@@ -426,11 +434,10 @@ impl Boxes {
         self.ask(&path, &["forget", "--yes"], "")?;
         let mut state = self.state();
         let project = state.project(id)?;
-        project.first += project.chat.len();
-        project.chat.clear();
-        project.session = None;
+        project.clear();
+        self.drop_past(project);
         self.save(project);
-        self.events.push("cleared", json!({ "id": id }));
+        self.tell_cleared(project, false);
         self.tell(&state, id);
         Ok(json!({}))
     }
@@ -527,11 +534,15 @@ impl Boxes {
         }
     }
 
-    /// Opens a box with a new chat, or with the last one. `over` ends a chat that runs.
-    pub fn start(self: &Arc<Self>, id: &str, goes_on: bool, over: bool) -> Done {
+    /// Opens a box with a new chat, with the last one, or with the earlier one that has the number
+    /// `chat`. `over` ends a chat that runs.
+    pub fn start(self: &Arc<Self>, id: &str, goes_on: bool, chat: Option<u64>, over: bool) -> Done {
         let old = {
             let mut state = self.state();
-            state.project(id)?;
+            let project = state.project(id)?;
+            if chat.is_some_and(|n| project.past.iter().all(|past| past.n != n)) {
+                return Err(past::no_such());
+            }
             self.is_ready(&state)?;
             if state.starting.contains(id) {
                 return Err(Refusal::new("The chat is starting already."));
@@ -545,14 +556,20 @@ impl Boxes {
             self.tell(&state, id);
             state.chats.contains_key(id)
         };
-        let started = self.open_box(id, goes_on, old);
+        let started = self.open_box(id, goes_on, chat, old);
         let mut state = self.state();
         state.starting.remove(id);
         self.tell(&state, id);
         started.map(|()| json!({}))
     }
 
-    fn open_box(self: &Arc<Self>, id: &str, goes_on: bool, old: bool) -> Result<(), Refusal> {
+    fn open_box(
+        self: &Arc<Self>,
+        id: &str,
+        goes_on: bool,
+        earlier: Option<u64>,
+        old: bool,
+    ) -> Result<(), Refusal> {
         if old {
             self.end(id)?;
             if !self.is_over(id) {
@@ -560,6 +577,9 @@ impl Boxes {
                     .hint("Try again in a moment.")
                     .code("running"));
             }
+        }
+        if let Some(n) = earlier {
+            self.bring_back(id, n)?;
         }
         let (path, session) = {
             let mut state = self.state();
@@ -601,10 +621,11 @@ impl Boxes {
             chat.send(&project.with.model_line(""));
         }
         if !goes_on {
-            project.first += project.chat.len();
-            project.chat.clear();
-            project.session = None;
-            self.events.push("cleared", json!({ "id": id }));
+            if let Err(refusal) = self.put_away(project) {
+                chat.stopper.stop();
+                return Err(refusal);
+            }
+            self.tell_cleared(project, false);
         }
         project.used = now();
         self.save(project);
@@ -1315,8 +1336,9 @@ impl Boxes {
             });
             if result.is_ok() {
                 let mut state = this.state();
-                for project in std::mem::take(&mut state.projects) {
+                for mut project in std::mem::take(&mut state.projects) {
                     let _ = fs::remove_file(this.files.project(&project.id));
+                    this.drop_past(&mut project);
                     this.events.push("gone", json!({ "id": project.id }));
                 }
             }

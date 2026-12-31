@@ -9,6 +9,7 @@ mod files;
 mod folders;
 mod options;
 mod outside;
+mod past;
 mod record;
 mod settings;
 mod shell;

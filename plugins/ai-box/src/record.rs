@@ -63,6 +63,22 @@ pub enum Entry {
     },
 }
 
+/// An earlier chat of a project. What was said in it is in a file of its own.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct Past {
+    /// Its number, which no other chat of the project ever gets.
+    pub n: u64,
+    pub title: String,
+    pub used: u64,
+}
+
+/// What is kept of an earlier chat, so that it can be read and gone on with.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct Kept {
+    pub session: Option<String>,
+    pub chat: Vec<Entry>,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Project {
     /// Short, readable, and different for every project.
@@ -79,6 +95,15 @@ pub struct Project {
     /// The number of the first entry that is still kept.
     #[serde(default)]
     pub first: usize,
+    /// The first words of the chat. They stay when its oldest entries go.
+    #[serde(default)]
+    pub title: String,
+    /// The earlier chats, the oldest first.
+    #[serde(default)]
+    pub past: Vec<Past>,
+    /// The number that the next earlier chat gets.
+    #[serde(default)]
+    pub next: u64,
     /// git settings that changed during a chat, and that nobody has looked at.
     #[serde(default)]
     pub git: Vec<String>,
@@ -112,6 +137,11 @@ impl Project {
         {
             cut(text, TEXT);
         }
+        if let Entry::You { text, .. } = &entry
+            && self.title.is_empty()
+        {
+            self.title = crate::chat::line(text, 80);
+        }
         self.chat.push(entry);
         if self.chat.len() > ENTRIES {
             self.chat.remove(0);
@@ -126,13 +156,30 @@ impl Project {
 
     /// The newest entries, as many as fit into one answer, and the number of the first of them.
     pub fn newest(&self) -> (usize, &[Entry]) {
-        let mut size = 0;
-        let fits = self.chat.iter().rev().take_while(|entry| {
-            size += serde_json::to_string(entry).map_or(0, |text| text.len());
-            size <= CHAT
-        });
-        let start = self.chat.len() - fits.count();
-        (self.first + start, &self.chat[start..])
+        let (start, entries) = newest(&self.chat);
+        (self.first + start, entries)
+    }
+
+    /// Empties the chat. The numbers of its entries are not used again.
+    pub fn clear(&mut self) {
+        self.first += self.chat.len();
+        self.chat.clear();
+        self.title.clear();
+        self.session = None;
+    }
+
+    /// The name of the chat, also of one from before chats had names.
+    pub fn title(&self) -> String {
+        let first = || {
+            self.chat.iter().find_map(|entry| match entry {
+                Entry::You { text, .. } => Some(crate::chat::line(text, 80)),
+                _ => None,
+            })
+        };
+        match self.title.is_empty() {
+            true => first().unwrap_or_default(),
+            false => self.title.clone(),
+        }
     }
 
     /// The last words of the chat, for the list.
@@ -145,6 +192,17 @@ impl Project {
         });
         crate::chat::line(last.unwrap_or_default(), 120)
     }
+}
+
+/// The newest entries that fit into one answer, and where they start.
+pub fn newest(chat: &[Entry]) -> (usize, &[Entry]) {
+    let mut size = 0;
+    let fits = chat.iter().rev().take_while(|entry| {
+        size += serde_json::to_string(entry).map_or(0, |text| text.len());
+        size <= CHAT
+    });
+    let start = chat.len() - fits.count();
+    (start, &chat[start..])
 }
 
 /// An id for a new project: its folder's name in plain letters, and a number if that is taken.
@@ -181,6 +239,9 @@ mod tests {
             session: None,
             chat: Vec::new(),
             first: 0,
+            title: String::new(),
+            past: Vec::new(),
+            next: 0,
             git: Vec::new(),
             with: With::default(),
             skills: Vec::new(),

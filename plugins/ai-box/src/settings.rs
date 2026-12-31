@@ -23,6 +23,8 @@ pub const TEXT: usize = 100_000;
 pub const TOOL_TEXT: usize = 4_000;
 /// Most entries that are kept of a chat. The oldest go first.
 pub const ENTRIES: usize = 1_000;
+/// Most earlier chats that a project keeps. The one that was used longest ago goes first.
+pub const CHATS: usize = 500;
 /// Most bytes of a chat that are sent to the page at once.
 pub const CHAT: usize = 4_000_000;
 /// Longest message to Claude, in bytes.
