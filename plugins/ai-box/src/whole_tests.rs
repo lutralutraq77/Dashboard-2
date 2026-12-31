@@ -4,6 +4,7 @@ mod desk;
 mod github;
 mod past;
 mod planning;
+mod tools;
 
 use std::{
     fs,

@@ -12,7 +12,7 @@ use crate::{
 };
 
 /// Each command: how to write it, and what it does.
-const COMMANDS: [(&str, &str); 18] = [
+const COMMANDS: [(&str, &str); 19] = [
     ("help", "List every command"),
     ("state", "The projects, and whether AI Box works"),
     (
@@ -52,6 +52,10 @@ const COMMANDS: [(&str, &str); 18] = [
         "What is in the project, or in one of its folders.",
     ),
     ("file PROJECT PATH", "One file"),
+    (
+        "tools",
+        "The extra tools a box can have. Only a person can add some",
+    ),
     (
         "changes PROJECT",
         "The files that changed since the last commit, and the last commits",
@@ -104,7 +108,7 @@ pub fn run(boxes: &Arc<Boxes>, caller: &Caller, text: &str) -> Answer {
     match word {
         "help" => Ok(help()),
         "state" => get("all"),
-        "look" | "wait" => get(word),
+        "look" | "wait" | "tools" => get(word),
         "read" => get("chat"),
         "chats" => Ok(json!({ "chats": get("chat")?["past"] })),
         "old" => {

@@ -68,6 +68,7 @@ fn get(boxes: &Arc<Boxes>, caller: &Caller, what: &str, request: &Value) -> Answ
         "chat" => boxes.chat(id),
         "past" => boxes.past(id, number(request, "chat")?),
         "look" => boxes.look(id),
+        "tools" => boxes.tools(),
         "wait" => boxes.wait(id),
         "files" | "file" | "piece" | "changes" | "diff" => boxes.read_desk(id, what, request),
         "folders" => {
@@ -190,6 +191,7 @@ pub fn act(boxes: &Arc<Boxes>, caller: &Caller, action: &str, request: &Value) -
         }
         "build" => boxes.build(false),
         "update" => boxes.build(true),
+        "tools" => boxes.set_tools(&words(&request["tools"])),
         "login" => boxes.login(),
         "code" => boxes.code(text(request, "code")),
         "cancel-login" => boxes.cancel_login(),

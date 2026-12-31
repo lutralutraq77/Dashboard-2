@@ -89,7 +89,7 @@ impl Chat {
 /// What this program is doing apart from the chats. One thing at a time.
 #[derive(Default)]
 struct Work {
-    /// `build`, `update`, `login` or `uninstall`. Empty: nothing.
+    /// `build`, `update`, `tools`, `copy`, `login` or `uninstall`. Empty: nothing.
     kind: &'static str,
     step: u8,
     /// Where to sign in.
@@ -1258,6 +1258,49 @@ impl Boxes {
                 &["program", "build"]
             };
             let result = this.build_now(args);
+            this.end_work(result);
+        });
+        Ok(json!({}))
+    }
+
+    /// The extra tools that a box can have, and the ones that were picked.
+    pub fn tools(&self) -> Done {
+        let said = self.ask(&self.files.home, &["program", "tools"], "")?;
+        // An older one prints its help for a word it does not know
+        serde_json::from_str(&said).map_err(|_| {
+            Refusal::new("This ai-box is too old for extra tools.")
+                .hint("Install the newest one.")
+                .code("outdated")
+        })
+    }
+
+    /// Builds the box again with exactly these tools. Chats that run keep the old one.
+    pub fn set_tools(self: &Arc<Self>, words: &[String]) -> Done {
+        let good = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || "+.-".contains(c);
+        let bad = |word: &&String| {
+            word.is_empty() || word.len() > 80 || word.starts_with('-') || !word.chars().all(good)
+        };
+        if let Some(word) = words.iter().find(bad) {
+            let word = chat::line(word, 60);
+            return Err(
+                Refusal::new(format!("{word:?} can't be the name of a package."))
+                    .field("tools")
+                    .hint(
+                        "Names are in small letters, such as imagemagick. See packages.debian.org.",
+                    ),
+            );
+        }
+        // It would show the list instead of building
+        self.tools()?;
+        self.begin_work("tools")?;
+        let (this, words) = (self.clone(), words.to_vec());
+        thread::spawn(move || {
+            let mut args = vec!["tools"];
+            args.extend(words.iter().map(String::as_str));
+            if words.is_empty() {
+                args.push("none");
+            }
+            let result = this.build_now(&args);
             this.end_work(result);
         });
         Ok(json!({}))
