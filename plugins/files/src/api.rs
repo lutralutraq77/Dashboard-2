@@ -241,3 +241,17 @@ fn carry(keeper: &Arc<Keeper>, request: &Value) -> Answer {
 pub fn ask(keeper: &Arc<Keeper>, request: Value) -> Answer {
     answer(keeper, &Caller::person(&keeper.user), &request)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::temp_dir;
+
+    #[test]
+    fn agents_and_the_other_server_may_ask() {
+        let home = temp_dir();
+        let api = Api(Keeper::open_with(&home, "alex", &home.join("space")).unwrap());
+        assert!(api.is_open_to_programs() && api.is_open_to_other_servers());
+        assert!(api.events().is_some() && api.link().is_some());
+    }
+}

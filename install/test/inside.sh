@@ -117,12 +117,6 @@ has "$(files '{"do":"undo"}')" '"ok":true' "and takes that back"
 ok "$(cat /home/pat/a.txt)" mine "with everything in it"
 has "$(files '{"do":"make","folder":"/etc","name":"x","kind":"file"}')" 'belongs to the system' "the system can only be looked at"
 has "$(files '{"do":"make","folder":"/tmp","name":"x","kind":"file"}')" 'cannot reach' "nothing gets lost in a /tmp of its own"
-KEY="$(mainlib agent add helper --user pat | sed -n 's/^ *\(mainlib_[0-9a-f]*\)$/\1/p')"
-has "$(MAINLIB_KEY="$KEY" mainlib run files list '~' 2>&1)" 'not open to agents' "an agent sees no folder at first"
-has "$(files '{"do":"access","path":"~","may":"look"}')" '"ok":true' "until the person opens it"
-has "$(MAINLIB_KEY="$KEY" mainlib run files read '~/a.txt' 2>&1)" 'mine' "and then reads a file"
-has "$(MAINLIB_KEY="$KEY" mainlib run files trash '~/a.txt' 2>&1)" 'may only look' "but changes nothing"
-mainlib agent remove helper >/dev/null
 
 echo "- Blender, locked away"
 mkdir -p /opt/blender
@@ -235,6 +229,15 @@ sleep 1; ok "$(ps -u pat -o tty= | grep -c pts)" 0 "its shell ends when the page
 settings 's/^terminal: true/terminal: false/'
 has "$(shell_of)" 'switched off' "and it can be switched off"
 settings 's/^terminal: false/terminal: true/; /^  - root$/d'
+
+echo "- Files, for agents"
+# So late because a key that was used keeps the processes of its person running for a while
+KEY="$(mainlib agent add helper --user pat | sed -n 's/^ *\(mainlib_[0-9a-f]*\)$/\1/p')"
+has "$(MAINLIB_KEY="$KEY" mainlib run files list '~' 2>&1)" 'not open to agents' "an agent sees no folder at first"
+has "$(files '{"do":"access","path":"~","may":"look"}')" '"ok":true' "until the person opens it"
+has "$(MAINLIB_KEY="$KEY" mainlib run files read '~/a.txt' 2>&1)" 'mine' "and then reads a file"
+has "$(MAINLIB_KEY="$KEY" mainlib run files trash '~/a.txt' 2>&1)" 'may only look' "but changes nothing"
+mainlib agent remove helper >/dev/null
 
 echo "- Failures stay where they happen"
 sign_in pat right-pat >/dev/null

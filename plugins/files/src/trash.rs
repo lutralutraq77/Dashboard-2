@@ -137,10 +137,7 @@ impl Trash {
         let top = top_of(&folder.path);
         let open = || -> nix::Result<Folder> {
             let top = Folder::open(&top)?;
-            // One that the administrator made for everyone has the sticky bit
-            let shared = top.inside(OsStr::new(".Trash"));
-            if let Ok(shared) = shared
-                && shared.own()?.mode & 0o1000 != 0
+            if let Some(shared) = for_everyone(&top)
                 && let Ok(mine) = open_or_make(&shared, &self.user.to_string())
             {
                 return Ok(mine);
@@ -358,6 +355,14 @@ impl Trash {
     }
 }
 
+/// The Trash that the administrator made for everyone on a disk. It needs the sticky bit, or anyone could
+/// take things out of it.
+fn for_everyone(top: &Folder) -> Option<Folder> {
+    let shared = top.inside(OsStr::new(".Trash")).ok()?;
+    let mode = shared.own().ok()?.mode;
+    (mode & 0o1000 != 0).then_some(shared)
+}
+
 /// Folders without the right to write keep what is in them, also from their owner.
 pub fn open_up(folder: &Folder, name: &OsStr) {
     let Ok(data) = folder.look(name) else { return };
@@ -543,5 +548,36 @@ mod tests {
         fs::write(home.join(&long), "").unwrap();
         let at = trash.put(&here, OsStr::new(&long)).unwrap();
         assert_eq!(trash.restore(&at).unwrap(), home.join(long));
+    }
+
+    #[test]
+    fn closed_folders_are_opened_up_all_the_way_down() {
+        let (home, _, docs) = start();
+        let closed = |path: &str, mode| {
+            fs::set_permissions(home.join(path), fs::Permissions::from_mode(mode)).unwrap();
+        };
+        fs::create_dir_all(home.join("docs/a/b")).unwrap();
+        fs::write(home.join("docs/a/b/c"), "").unwrap();
+        closed("docs/a/b/c", 0o400);
+        closed("docs/a/b", 0o055);
+        closed("docs/a", 0o500);
+        open_up(&docs, OsStr::new("a"));
+        let mode = |path: &str| home.join(path).metadata().unwrap().permissions().mode() & 0o777;
+        assert_eq!(
+            (mode("docs/a"), mode("docs/a/b"), mode("docs/a/b/c")),
+            (0o700, 0o755, 0o400)
+        );
+    }
+
+    #[test]
+    fn a_trash_for_everyone_is_only_used_if_it_is_safe() {
+        let top = temp_dir();
+        let folder = Folder::open(&top).unwrap();
+        assert!(for_everyone(&folder).is_none());
+        fs::create_dir(top.join(".Trash")).unwrap();
+        for (bits, good) in [(0o777, false), (0o1777, true)] {
+            fs::set_permissions(top.join(".Trash"), fs::Permissions::from_mode(bits)).unwrap();
+            assert_eq!(for_everyone(&folder).is_some(), good);
+        }
     }
 }

@@ -101,6 +101,22 @@ pub struct Folder {
     pub path: PathBuf,
 }
 
+/// Only the thing itself, not what a link leads to, and without waiting for a pipe.
+const ITSELF: OFlag = OFlag::O_NOFOLLOW
+    .union(OFlag::O_NONBLOCK)
+    .union(OFlag::O_CLOEXEC);
+
+const FOLDER: OFlag = OFlag::O_RDONLY
+    .union(OFlag::O_DIRECTORY)
+    .union(OFlag::O_CLOEXEC);
+
+/// A new file, and never one that is there.
+const NEW: OFlag = OFlag::O_RDWR
+    .union(OFlag::O_CREAT)
+    .union(OFlag::O_EXCL)
+    .union(OFlag::O_NOFOLLOW)
+    .union(OFlag::O_CLOEXEC);
+
 const THROUGH: OFlag = OFlag::O_PATH
     .union(OFlag::O_DIRECTORY)
     .union(OFlag::O_NOFOLLOW)
@@ -184,7 +200,7 @@ impl Folder {
     }
 
     pub fn names(&self) -> Result<Vec<OsString>> {
-        let flags = OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_CLOEXEC;
+        let flags = FOLDER;
         let mut dir = Dir::openat(&self.fd, ".", flags, Mode::empty())?;
         let mut names = Vec::new();
         for entry in dir.iter() {
@@ -202,12 +218,13 @@ impl Folder {
     }
 
     pub fn may_list(&self) -> bool {
-        self.allows(AccessFlags::R_OK | AccessFlags::X_OK).is_ok()
+        self.allows(AccessFlags::R_OK.union(AccessFlags::X_OK))
+            .is_ok()
     }
 
     /// Whether things can be put in here and taken out, in the words of Linux if not.
     pub fn may_change(&self) -> Result<()> {
-        self.allows(AccessFlags::W_OK | AccessFlags::X_OK)
+        self.allows(AccessFlags::W_OK.union(AccessFlags::X_OK))
     }
 
     pub fn may_read(&self, name: &OsStr) -> bool {
@@ -225,7 +242,7 @@ impl Folder {
     /// Opens a plain file for reading. Anything else is refused, because a pipe would wait for ever.
     pub fn read(&self, name: &OsStr) -> Result<(File, Data)> {
         plain(name)?;
-        let flags = OFlag::O_RDONLY | OFlag::O_NOFOLLOW | OFlag::O_NONBLOCK | OFlag::O_CLOEXEC;
+        let flags = OFlag::O_RDONLY.union(ITSELF);
         let fd = fcntl::openat(&self.fd, name, flags, Mode::empty())?;
         let data = Data::new(&stat::fstat(&fd)?);
         match data.kind {
@@ -238,20 +255,13 @@ impl Folder {
     /// A new file. What has this name stays, and then this fails.
     pub fn create(&self, name: &OsStr, bits: u32) -> Result<File> {
         plain(name)?;
-        let flags =
-            OFlag::O_RDWR | OFlag::O_CREAT | OFlag::O_EXCL | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC;
-        Ok(File::from(fcntl::openat(
-            &self.fd,
-            name,
-            flags,
-            mode(bits),
-        )?))
+        Ok(File::from(fcntl::openat(&self.fd, name, NEW, mode(bits))?))
     }
 
     /// Goes on with a file of our own that `create` made before.
     pub fn append(&self, name: &OsStr) -> Result<File> {
         plain(name)?;
-        let flags = OFlag::O_RDWR | OFlag::O_NOFOLLOW | OFlag::O_NONBLOCK | OFlag::O_CLOEXEC;
+        let flags = OFlag::O_RDWR.union(ITSELF);
         let fd = fcntl::openat(&self.fd, name, flags, Mode::empty())?;
         match Data::new(&stat::fstat(&fd)?).kind {
             Kind::File => Ok(File::from(fd)),
@@ -323,7 +333,7 @@ impl Folder {
     pub fn set_mode(&self, name: &OsStr, bits: u32) -> Result<()> {
         // Through an open handle, because Linux would follow a link here
         plain(name)?;
-        let flags = OFlag::O_RDONLY | OFlag::O_NOFOLLOW | OFlag::O_NONBLOCK | OFlag::O_CLOEXEC;
+        let flags = OFlag::O_RDONLY.union(ITSELF);
         match fcntl::openat(&self.fd, name, flags, Mode::empty()) {
             Ok(fd) => stat::fchmod(&fd, mode(bits)),
             // Its owner may have closed it for themselves
@@ -384,7 +394,7 @@ impl Folder {
 
     /// Writes to the disk that names in here changed.
     pub fn sync(&self) {
-        let flags = OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_CLOEXEC;
+        let flags = FOLDER;
         if let Ok(fd) = fcntl::openat(&self.fd, ".", flags, Mode::empty()) {
             let _ = unistd::fsync(&fd);
         }
@@ -629,5 +639,16 @@ mod tests {
         }
         let io = std::io::Error::from_raw_os_error(Errno::ENOENT as i32);
         assert_eq!(words_io(&io, os("a")), words(Errno::ENOENT, os("a")));
+    }
+
+    #[test]
+    fn a_group_is_only_given_to_what_is_there() {
+        let top = temp_dir();
+        fs::write(top.join("a"), "").unwrap();
+        let here = Folder::open(&top).unwrap();
+        let own = here.look(os("a")).unwrap().group;
+        assert!(here.give_to(os("a"), own).is_ok());
+        assert_eq!(here.give_to(os("b"), own).err(), Some(Errno::ENOENT));
+        assert_eq!(here.give_to(os("../b"), own).err(), Some(Errno::EINVAL));
     }
 }

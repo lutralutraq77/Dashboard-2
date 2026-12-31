@@ -258,4 +258,17 @@ mod tests {
         let line = item("b", 1).line(0, BIG + 5);
         assert!(line.windows(8).any(|w| w == (BIG + 5).to_le_bytes()));
     }
+
+    #[test]
+    fn it_says_how_it_was_made() {
+        let one = item("ü.txt", 5);
+        let head = one.head();
+        assert_eq!(&head[..4], b"PK\x03\x04");
+        // Bit 3 and bit 11
+        assert_eq!(head[6..8], [0x08, 0x08]);
+        let end = end(&[one], &[7]);
+        assert_eq!(&end[..4], b"PK\x01\x02");
+        assert_eq!(end[4..6], [45, 3]);
+        assert_eq!(end[8..10], [0x08, 0x08]);
+    }
 }

@@ -887,3 +887,6 @@ fn some(names: &[String]) -> String {
         _ => first,
     }
 }
+
+#[cfg(test)]
+mod tests;

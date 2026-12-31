@@ -254,3 +254,56 @@ pub fn names_of(paths: &[String]) -> Vec<OsString> {
     };
     paths.iter().map(name).collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_long_list_comes_in_parts() {
+        let file = |n: usize| json!({ "of": n, "below": "", "what": What::File, "size": 1, "changed": 1, "mode": 420 });
+        // The last part says so, or it is empty
+        for says_so in [true, false] {
+            let there = There {
+                ask: Box::new(move |request| {
+                    let from = request["from"].as_u64().unwrap() as usize;
+                    let part: Vec<_> = (from..5).take(2).map(file).collect();
+                    let end = says_so && from + part.len() == 5;
+                    Ok(json!({ "entries": part, "end": end, "left_out": ["socket"] }))
+                }),
+                clean: false,
+            };
+            let list = there.list(&|| true).unwrap();
+            let all: Vec<_> = list.entries.iter().map(|entry| entry.of).collect();
+            assert_eq!(all, [0, 1, 2, 3, 4]);
+            assert_eq!(list.left_out, ["socket"]);
+            assert!(there.list(&|| false).is_err());
+        }
+    }
+
+    #[test]
+    fn a_long_piece_goes_in_parts() {
+        let got = std::cell::RefCell::new(Vec::new());
+        let there = There {
+            ask: Box::new(|request| {
+                let data = base64::decode(request["data"].as_str().unwrap()).unwrap();
+                let at = request["at"].as_u64().unwrap() as usize;
+                got.borrow_mut().push((at, data.len()));
+                Ok(json!({}))
+            }),
+            clean: false,
+        };
+        let entry = serde_json::from_value(json!({ "of": 0, "below": "", "what": What::File,
+            "size": 1, "changed": 1, "mode": 420 }));
+        there
+            .write(&entry.unwrap(), 10, &vec![0; 2 * FAR_PIECE + 5])
+            .unwrap();
+        drop(there);
+        let parts = [
+            (10, FAR_PIECE),
+            (10 + FAR_PIECE, FAR_PIECE),
+            (10 + 2 * FAR_PIECE, 5),
+        ];
+        assert_eq!(got.into_inner(), parts);
+    }
+}

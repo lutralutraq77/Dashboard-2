@@ -128,6 +128,9 @@ fn a_file_that_changes_ends_the_download() {
             .refused(json!({ "do": "download", "paths": [] }))
             .contains("Say what")
     );
+    std::os::unix::net::UnixListener::bind(place.path("socket")).unwrap();
+    let nothing = json!({ "do": "download", "paths": ["~/socket"] });
+    assert_eq!(place.refused(nothing), "This cannot be downloaded.");
 }
 
 #[test]
@@ -182,5 +185,21 @@ fn an_upload_gets_its_name_when_it_is_complete() {
     place
         .keeper
         .end_old_uploads(crate::store::now() + 25 * 3600 * 1000);
+    assert_eq!(place.half(), Vec::<PathBuf>::new());
+}
+
+#[test]
+fn an_upload_that_nobody_goes_on_with_ends_after_a_day() {
+    const HOUR: u64 = 3600 * 1000;
+    let place = Place::new();
+    let up = place.ask(json!({ "do": "upload", "to": "~", "name": "a.txt", "size": 2 }));
+    let piece =
+        json!({ "do": "move-part", "id": up["upload"], "at": 0, "data": base64::encode(b"a") });
+    place.ask(piece.clone());
+    let now = crate::store::now();
+    place.keeper.end_old_uploads(now + 23 * HOUR);
+    place.ask(piece.clone());
+    place.keeper.end_old_uploads(now + 25 * HOUR);
+    assert!(place.refused(piece).contains("ended"));
     assert_eq!(place.half(), Vec::<PathBuf>::new());
 }

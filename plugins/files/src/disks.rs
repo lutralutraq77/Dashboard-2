@@ -208,4 +208,9 @@ broken line";
         assert!(deep.starts_with(top_among(&deep, &[])) && top_among(&deep, &[]) != deep);
         assert_eq!(top_of(Path::new("/proc/self/task")), Path::new("/proc"));
     }
+
+    #[test]
+    fn the_disks_of_this_computer_are_known() {
+        assert!(mounts().iter().any(|mount| mount.at == Path::new("/")));
+    }
 }

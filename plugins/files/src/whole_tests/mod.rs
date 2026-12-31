@@ -322,3 +322,73 @@ fn tiles_show_what_is_there() {
     assert_eq!(tasks[0]["open"], place.text("Downloads/5.txt"));
     assert_eq!(tile("copies", "")["text"], "Nothing is being copied.");
 }
+
+#[test]
+fn a_file_says_what_it_is() {
+    let place = Place::new();
+    let one = |path: &str| place.ask(json!({ "get": "one", "path": path }));
+    place.put("cat.png", &"x".repeat(5000));
+    place.put("long.txt", &"0123456789".repeat(50_000));
+    place.put("site/app.js", "x");
+    place.put("site/.env", "x");
+    assert_eq!(one("~/cat.png")["show"], "picture");
+    let long = one("~/long.txt");
+    assert_eq!(long["text"].as_str().unwrap().len(), 64 * 1024);
+    let hidden = |name: &str| one(&place.text(name))["box"]["hidden"].clone();
+    assert_eq!(hidden("site/app.js"), false);
+    assert_eq!(hidden("site/.env"), true);
+    assert_eq!(hidden("site"), false);
+}
+
+#[test]
+fn each_disk_is_there_once() {
+    let place = Place::new();
+    let start = place.ask(json!({ "get": "start" }));
+    let disks = start["disks"].as_array().unwrap().iter();
+    let mut paths: Vec<_> = disks.map(|disk| disk["path"].as_str().unwrap()).collect();
+    assert_eq!(paths[0], "/");
+    let all = paths.len();
+    paths.sort();
+    paths.dedup();
+    assert_eq!(paths.len(), all);
+}
+
+#[test]
+fn a_short_search_is_answered_at_once() {
+    let place = Place::new();
+    place.put("report.txt", "");
+    let all = place.ask(json!({ "get": "find", "path": "~", "words": "report",
+        "deep": true, "inside": false }));
+    let hits = all["hits"].as_array().unwrap().len();
+    assert_eq!((&all["done"], hits), (&json!(true), 1));
+}
+
+#[test]
+fn a_picture_comes_in_pieces() {
+    let place = Place::new();
+    let picture = "0123456789".repeat(400_000);
+    place.put("cat.png", &picture);
+    let mut got: Vec<u8> = Vec::new();
+    loop {
+        let piece = place.ask(json!({ "get": "picture", "path": "~/cat.png", "from": got.len() }));
+        let bytes = plugin_kit::base64::decode(piece["data"].as_str().unwrap()).unwrap();
+        got.extend(&bytes);
+        assert_eq!(
+            (&piece["next"], &piece["size"]),
+            (&json!(got.len()), &json!(4_000_000))
+        );
+        if bytes.is_empty() || got.len() == picture.len() {
+            break;
+        }
+    }
+    assert!(got == picture.as_bytes());
+}
+
+#[test]
+fn owners_have_names() {
+    let place = Place::new();
+    assert_eq!(place.keeper.person(0), "root");
+    assert_eq!(place.keeper.group(0), "root");
+    // One that has none, and it is remembered apart from a group with that number
+    assert_eq!(place.keeper.person(4_000_111), "4000111");
+}

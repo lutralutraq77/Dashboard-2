@@ -149,3 +149,21 @@ impl Keeper {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::temp_dir;
+
+    #[test]
+    fn only_what_can_be_started_is_a_program() {
+        let file = temp_dir().join("ai-box");
+        assert!(!is_program(&file));
+        fs::write(&file, "").unwrap();
+        for (mode, is) in [(0o644, false), (0o755, true), (0o700, true)] {
+            fs::set_permissions(&file, fs::Permissions::from_mode(mode)).unwrap();
+            assert_eq!(is_program(&file), is);
+        }
+        assert!(!is_program(&file.parent().unwrap().into()));
+    }
+}

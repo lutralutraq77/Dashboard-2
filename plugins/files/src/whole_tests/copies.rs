@@ -360,3 +360,28 @@ fn a_closed_folder_is_copied_moved_and_taken_back() {
     assert_eq!(fs::read_dir(&other.0).unwrap().count(), 0);
     close(0o755);
 }
+
+#[test]
+fn the_tile_says_how_far_a_copy_is() {
+    let mut place = Place::new();
+    let order = Order::new(
+        Who::Person,
+        &[place.path("a.txt")],
+        &place.path("to"),
+        true,
+        Same::Both,
+    );
+    for (stage, status) in [
+        ("queued", "queued"),
+        ("paused", "blocked"),
+        ("placing", "running"),
+    ] {
+        interrupted(&place, &order, stage, json!({}));
+        place.again();
+        let tile = place.ask(json!({ "tile": "copies", "settings": {} }));
+        assert_eq!(
+            tile,
+            json!({ "title": "Moving a.txt", "status": status, "progress": 0, "text": "" })
+        );
+    }
+}
