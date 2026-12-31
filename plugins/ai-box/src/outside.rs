@@ -375,9 +375,15 @@ mod tests {
         assert!(said.unwrap_err().contains("too long"));
         assert!(start.elapsed() < Duration::from_secs(10));
         let child = fs::read_to_string(dir.join("child")).unwrap();
-        // Gone, or only waiting to be counted out
-        let state = fs::read_to_string(format!("/proc/{}/stat", child.trim()));
-        assert!(state.is_err() || state.unwrap().contains(") Z "));
+        // Gone, or only waiting to be counted out. The kernel can need a moment for that.
+        let gone = || {
+            let state = fs::read_to_string(format!("/proc/{}/stat", child.trim()));
+            state.map_or(true, |state| state.contains(") Z "))
+        };
+        while !gone() {
+            assert!(start.elapsed() < Duration::from_secs(10), "it still runs");
+            thread::sleep(Duration::from_millis(5));
+        }
     }
 
     #[test]

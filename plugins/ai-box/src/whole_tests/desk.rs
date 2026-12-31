@@ -37,13 +37,18 @@ impl Server {
             .unwrap_or_default()
     }
 
-    pub(super) fn git(&self, args: &[&str]) -> String {
+    /// Under a name of its own, because not every computer has one set up for git.
+    fn run_git(&self, args: &[&str]) -> std::process::Output {
         let mut git = std::process::Command::new("git");
         for who in ["AUTHOR", "COMMITTER"] {
             git.env(format!("GIT_{who}_NAME"), "Claude")
                 .env(format!("GIT_{who}_EMAIL"), "c@localhost");
         }
-        let output = git.args(args).current_dir(self.folder()).output().unwrap();
+        git.args(args).current_dir(self.folder()).output().unwrap()
+    }
+
+    pub(super) fn git(&self, args: &[&str]) -> String {
+        let output = self.run_git(args);
         assert!(
             output.status.success(),
             "{args:?}: {}",
@@ -479,11 +484,10 @@ fn with_a_clash() -> Server {
     server.git(&["checkout", "--quiet", "main"]);
     server.write("a", "mine\n");
     server.git(&["commit", "--quiet", "-am", "mine"]);
-    let merge = std::process::Command::new("git")
-        .args(["merge", "--quiet", "theirs"])
-        .current_dir(server.folder())
-        .output();
-    assert!(!merge.unwrap().status.success());
+    let merge = server.run_git(&["merge", "--quiet", "theirs"]);
+    assert!(!merge.status.success());
+    // It stopped at the clash, and not before it began
+    server.git(&["rev-parse", "--verify", "MERGE_HEAD"]);
     server
 }
 
