@@ -85,9 +85,7 @@ impl Boxes {
         if save(&self.files.project(id), project).is_ok() {
             let _ = fs::remove_file(self.files.chat(id, n));
         }
-        self.tell_past(project);
-        self.events
-            .push("cleared", json!({ "id": id, "again": true }));
+        self.tell_cleared(project, true);
         self.tell(&state, id);
         Ok(())
     }
