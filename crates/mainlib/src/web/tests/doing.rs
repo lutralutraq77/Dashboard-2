@@ -477,21 +477,33 @@ async fn agents_send_commands_of_plugins() {
     let (_, help) = doing.says("help").await;
     let commands = help["commands"].as_array().unwrap();
     let last = commands.last().unwrap();
-    assert_eq!((&last["use"], &last["changes"]), (&json!("notes add TEXT [why=\"…\"]"), &json!("Notes")));
+    assert_eq!(
+        (&last["use"], &last["changes"]),
+        (&json!("notes add TEXT [why=\"…\"]"), &json!("Notes"))
+    );
     let (_, help) = doing.says("help notes").await;
     assert_eq!(help["commands"].as_array().unwrap().len(), 2);
 
     let (status, answer) = doing.says("notes list \"my folder\"").await;
     assert_eq!(status, 200, "{answer}");
-    assert_eq!(answer["from"], json!({ "user": "alex", "by": { "kind": "agent", "name": "scout" } }));
+    assert_eq!(
+        answer["from"],
+        json!({ "user": "alex", "by": { "kind": "agent", "name": "scout" } })
+    );
     let command = json!({ "words": ["list", "my folder"], "settings": {}, "body": "" });
     assert_eq!(answer["got"]["command"], command);
-    assert!(!doing.log().await.contains("Notes"), "looking is not in the log");
+    assert!(
+        !doing.log().await.contains("Notes"),
+        "looking is not in the log"
+    );
     let (_, answer) = doing.says("notes add milk why=\"none left\"\nmore").await;
     assert_eq!(answer["got"]["command"]["settings"]["why"], "none left");
     assert_eq!(answer["got"]["command"]["body"], "more");
     let log = doing.log().await;
-    assert!(log.contains("Notes: add") && log.contains("milk") && log.contains("agent scout"), "{log}");
+    assert!(
+        log.contains("Notes: add") && log.contains("milk") && log.contains("agent scout"),
+        "{log}"
+    );
 
     assert_eq!(doing.says("notes fly").await.0, 404);
     assert_eq!(doing.says("notes list").await.0, 400);
@@ -509,14 +521,24 @@ async fn commands_of_plugins_need_rights_and_permission() {
     with_commands(&doing);
     assert_eq!(doing.says("notes list a").await.0, 200);
     let (status, answer) = doing.says("notes add a").await;
-    assert_eq!((status, &answer["error"]), (403, &json!("This key may only look.")));
+    assert_eq!(
+        (status, &answer["error"]),
+        (403, &json!("This key may only look."))
+    );
     // A person takes the permission away
     let settings = doing.site.app.plugins.places.settings_of("notes");
     let text = fs::read_to_string(&settings).unwrap();
     fs::write(settings, text.replace("[tiles, commands]", "[tiles]")).unwrap();
     doing.site.app.plugins.refresh();
     assert_eq!(doing.says("notes list a").await.0, 404);
-    assert!(!doing.says("help").await.1.to_string().contains("notes list"));
+    assert!(
+        !doing
+            .says("help")
+            .await
+            .1
+            .to_string()
+            .contains("notes list")
+    );
 }
 
 #[tokio::test]

@@ -194,7 +194,10 @@ impl Manifest {
             if !is_line(&command.usage, 100) || !rules::is_plugin_id(command.name()) {
                 return no("commands: use begins with a word in small letters".into());
             }
-            if self.commands[..i].iter().any(|c| c.name() == command.name()) {
+            if self.commands[..i]
+                .iter()
+                .any(|c| c.name() == command.name())
+            {
                 return no(format!("commands: {} is there twice", command.name()));
             }
             if !is_line(&command.about, 200) {

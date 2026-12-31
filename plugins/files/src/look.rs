@@ -9,7 +9,7 @@ use std::{
 };
 
 use nix::errno::Errno;
-use plugin_kit::{Answer, Refusal};
+use plugin_kit::{Answer, Refusal, base64};
 use serde_json::{Value, json};
 
 use crate::{
@@ -19,7 +19,7 @@ use crate::{
     paths::{from_text, name_of, to_text},
     secrets,
     staging::is_half,
-    text::{Ends, as_text, base64},
+    text::{Ends, as_text},
 };
 
 /// Most things in one answer. The page asks again for the rest.
@@ -265,7 +265,9 @@ impl Keeper {
             .and_then(|_| file.take(PIECE).read_to_end(&mut bytes))
             .map_err(|e| words_io(&e, &name))?;
         let next = from + bytes.len() as u64;
-        Ok(json!({ "data": base64(&bytes), "next": next, "size": data.size, "mark": data.mark() }))
+        Ok(
+            json!({ "data": base64::encode(&bytes), "next": next, "size": data.size, "mark": data.mark() }),
+        )
     }
 
     /// How large a folder is, and how many files it has. Stops after a while, and says so.

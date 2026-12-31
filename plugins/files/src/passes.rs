@@ -8,7 +8,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use plugin_kit::{Answer, Caller, Refusal};
+use plugin_kit::{Answer, Caller, Refusal, base64};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -19,7 +19,6 @@ use crate::{
     sides::{Here, Into},
     staging::{Placed, Same},
     store::{Store, now, secret},
-    text::{base64, from_base64},
     tree::{Entry, Listed, Source},
 };
 
@@ -225,7 +224,7 @@ impl Keeper {
                 let most: usize = get(request, "most")?;
                 let reader = source.read(&get(request, "entry")?)?;
                 let piece = reader.piece(get(request, "at")?, most.min(4 * 1024 * 1024))?;
-                Ok(json!({ "data": base64(&piece) }))
+                Ok(json!({ "data": base64::encode(&piece) }))
             }
             "look" => Ok(json!({ "now": source.look(&get(request, "entry")?) })),
             "remove" if moves => {
@@ -250,7 +249,7 @@ impl Keeper {
             "make" => here.make(&entry()?)?,
             "has" => return Ok(json!({ "has": here.has(&entry()?)? })),
             "write" => {
-                let data = from_base64(request["data"].as_str().unwrap_or("?"));
+                let data = base64::decode(request["data"].as_str().unwrap_or("?"));
                 let data = data.ok_or_else(|| Refusal::new("The piece could not be read."))?;
                 here.write(&entry()?, get(request, "at")?, &data)?;
             }

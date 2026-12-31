@@ -9,7 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use plugin_kit::{Answer, Refusal};
+use plugin_kit::{Answer, Refusal, base64};
 use serde_json::json;
 
 use crate::{
@@ -18,7 +18,6 @@ use crate::{
     keeper::{Keeper, lock},
     paths::{from_text, name_of, numbered, shown},
     store::secret,
-    text::base64,
     tree::{Entry, Reader, Source, What},
     zip::{self, Item},
 };
@@ -294,6 +293,6 @@ impl Keeper {
         } else if piece.is_empty() {
             return Err(gone());
         }
-        Ok(json!({ "data": base64(&piece), "next": next, "end": next >= out.size }))
+        Ok(json!({ "data": base64::encode(&piece), "next": next, "end": next >= out.size }))
     }
 }

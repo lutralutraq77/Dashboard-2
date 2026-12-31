@@ -252,6 +252,9 @@ pub const PLUGIN_ANSWER_TIME: Duration = Duration::from_secs(20);
 pub const PLUGIN_ANSWER_SIZE: u64 = 8 * 1024 * 1024;
 /// Open pages with live events of one plugin, for one person.
 pub const PLUGIN_PAGES: usize = 16;
+/// How long the browser may take to begin a download, and how many may wait for that.
+pub const DOWNLOAD_BEGINS: Duration = Duration::from_secs(60);
+pub const DOWNLOADS_WAITING: usize = 64;
 /// Requests of one program to linked servers at the same time, and how many may wait.
 pub const PROGRAM_REQUESTS: usize = 4;
 pub const PROGRAM_WAITING: usize = 64;

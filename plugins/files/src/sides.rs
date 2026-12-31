@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use plugin_kit::Refusal;
+use plugin_kit::{Refusal, base64};
 use serde_json::{Value, json};
 
 use crate::{
@@ -15,7 +15,6 @@ use crate::{
     paths::{from_text, to_text},
     secrets,
     staging::{Placed, Same, Staging},
-    text::{base64, from_base64},
     tree::{Entry, Listed, Source, What},
 };
 
@@ -174,7 +173,7 @@ impl From for There<'_> {
     fn piece(&self, entry: &Entry, at: u64, most: usize) -> Result<Vec<u8>, Refusal> {
         let request = json!({ "op": "piece", "entry": entry, "at": at, "most": most });
         let part = (self.ask)(request)?;
-        from_base64(part["data"].as_str().unwrap_or("?")).ok_or_else(odd)
+        base64::decode(part["data"].as_str().unwrap_or("?")).ok_or_else(odd)
     }
 
     fn look(&self, entry: &Entry) -> Result<Option<(u64, i64)>, Refusal> {
@@ -208,7 +207,9 @@ impl Into for There<'_> {
     fn write(&self, entry: &Entry, at: u64, bytes: &[u8]) -> Result<(), Refusal> {
         for (n, part) in bytes.chunks(FAR_PIECE).enumerate() {
             let at = at + (n * FAR_PIECE) as u64;
-            (self.ask)(json!({ "op": "write", "entry": entry, "at": at, "data": base64(part) }))?;
+            (self.ask)(
+                json!({ "op": "write", "entry": entry, "at": at, "data": base64::encode(part) }),
+            )?;
         }
         Ok(())
     }

@@ -5,6 +5,10 @@ use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use plugin_kit::{By, Caller, Kind, Via};
 use tokio::sync::{OwnedSemaphorePermit, mpsc};
 
+mod download;
+
+pub use download::Tickets;
+
 use super::*;
 use crate::{
     act, link,
@@ -28,6 +32,8 @@ pub fn router() -> Router<Arc<App>> {
         .route("/api/plugins/agree", post(agree))
         .route("/api/plugins/{id}/ask", post(ask))
         .route("/api/plugins/{id}/tile", post(tile))
+        .route("/api/plugins/{id}/download", post(download::start))
+        .route("/api/plugins/{id}/download/{ticket}", get(download::send))
         .route("/api/plugins/{id}/events", any(events))
         .route("/plugins/{id}/{*file}", get(file))
         .layer(DefaultBodyLimit::max(defaults::MAX_FILE_REQUEST))
@@ -332,14 +338,26 @@ async fn ask(
 ) -> Answer {
     // Pages also ask by themselves, so this does not count as the person being active.
     let (_, session) = app.session(&headers, false)?;
+    ask_there(&app, session, who, &id, server.as_deref(), request).await
+}
+
+/// Asks for a person who is signed in here. Without a `server`, the program here.
+async fn ask_there(
+    app: &App,
+    session: Session,
+    who: ConnectInfo<SocketAddr>,
+    id: &str,
+    server: Option<&str>,
+    request: Value,
+) -> Answer {
     if let Some(server) = server {
         // Its own action log says what was done there.
-        usable(&app, &id, &session.user)?;
-        let far = servers::with_agents(&app, &server, &session.user)?;
+        usable(app, id, &session.user)?;
+        let far = servers::with_agents(app, server, &session.user)?;
         let path = format!("/api/link/plugins/{id}/ask");
-        return servers::ask_plugin(&app, far, path, json!({ "request": request })).await;
+        return servers::ask_plugin(app, far, path, json!({ "request": request })).await;
     }
-    ask_here(&app, &Asker::here(session), who, &id, request).await
+    ask_here(app, &Asker::here(session), who, id, request).await
 }
 
 #[derive(Deserialize)]

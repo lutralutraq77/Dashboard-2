@@ -18,6 +18,15 @@ impl Program for Notes {
     fn answer(&self, caller: &Caller, request: Value) -> Answer {
         match request["do"].as_str() {
             Some("refuse") => Err(Refusal::new("No.").hint("Ask again.")),
+            // A file of ten bytes, in pieces of four
+            Some("give") => {
+                Ok(json!({ "download": "f1", "name": "Ü.txt", "size": request["size"] }))
+            }
+            _ if request["get"] == "download" => {
+                let at = request["at"].as_u64().unwrap() as usize;
+                let piece = &b"0123456789"[at.min(10)..(at + 4).min(10)];
+                Ok(json!({ "data": plugin_kit::base64::encode(piece) }))
+            }
             _ => Ok(json!({ "from": caller, "got": request })),
         }
     }
@@ -231,4 +240,69 @@ async fn a_plugin_without_a_program_only_has_pages() {
     assert_eq!(answer["error"], "This plugin has no program.");
     let (_, list) = site.send(request("GET", "/api/plugins", &cookie, "")).await;
     assert_eq!(list["plugins"][0]["tab"], true);
+}
+
+/// Fetches a file as a browser does: its bytes, or nothing if it broke off.
+pub async fn fetch(site: &Site, cookie: &str, path: &str) -> (Parts, Option<Vec<u8>>) {
+    let response = router(site.app.clone()).oneshot(request("GET", path, cookie, ""));
+    let (parts, body) = response.await.unwrap().into_parts();
+    (
+        parts,
+        to_bytes(body, 1 << 20).await.ok().map(|b| b.to_vec()),
+    )
+}
+
+#[tokio::test]
+async fn a_download_goes_to_the_browser_that_asked_and_only_once() {
+    let site = with_notes();
+    let alex = site.cookie("alex").await;
+    let path = "/api/plugins/notes/download";
+    let give = |size: u64| json!({ "request": { "do": "give", "size": size } });
+    let (status, answer) = ask(&site, &alex, path, give(10)).await;
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(answer["name"], "Ü.txt");
+    let address = format!("{path}/{}", answer["download"].as_str().unwrap());
+
+    let again = site.cookie("alex").await;
+    assert_eq!(fetch(&site, &again, &address).await.0.status, 404);
+    assert_eq!(fetch(&site, "", &address).await.0.status, 401);
+    let (parts, bytes) = fetch(&site, &alex, &address).await;
+    assert_eq!(parts.status, 200);
+    assert_eq!(bytes.unwrap(), b"0123456789");
+    let header = |name| parts.headers[&name].to_str().unwrap();
+    assert_eq!(header(header::CONTENT_LENGTH), "10");
+    assert_eq!(header(header::CONTENT_TYPE), "application/octet-stream");
+    assert_eq!(header(header::X_CONTENT_TYPE_OPTIONS), "nosniff");
+    assert!(header(header::CONTENT_DISPOSITION).starts_with("attachment; "));
+    assert_eq!(fetch(&site, &alex, &address).await.0.status, 404);
+
+    // An empty file is a file. One that ends too early, or goes on for too long, is broken off
+    for (size, whole) in [(0, true), (12, false), (9, false)] {
+        let (_, answer) = ask(&site, &alex, path, give(size)).await;
+        let address = format!("{path}/{}", answer["download"].as_str().unwrap());
+        assert_eq!(
+            fetch(&site, &alex, &address).await.1.is_some(),
+            whole,
+            "{size}"
+        );
+    }
+    let plain = json!({ "request": { "do": "add" } });
+    assert_eq!(ask(&site, &alex, path, plain).await.0, 502);
+    let refuse = json!({ "request": { "do": "refuse" } });
+    assert_eq!(ask(&site, &alex, path, refuse).await.0, 400);
+}
+
+#[tokio::test]
+async fn a_download_ends_with_the_session() {
+    let site = with_notes();
+    let alex = site.cookie("alex").await;
+    let path = "/api/plugins/notes/download";
+    let give = json!({ "request": { "do": "give", "size": 10 } });
+    let (_, answer) = ask(&site, &alex, path, give).await;
+    let address = format!("{path}/{}", answer["download"].as_str().unwrap());
+    let asked = router(site.app.clone()).oneshot(request("GET", &address, &alex, ""));
+    let body = asked.await.unwrap().into_body();
+    site.send(request("POST", "/api/logout", &alex, "")).await;
+    // What was on its way still comes
+    assert!(to_bytes(body, 1 << 20).await.is_err());
 }

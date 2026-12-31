@@ -3,7 +3,7 @@
 
 use std::{path::PathBuf, sync::Mutex};
 
-use plugin_kit::{Answer, Refusal};
+use plugin_kit::{Answer, Refusal, base64};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -16,7 +16,6 @@ use crate::{
     sides::{Here, Into},
     staging::Same,
     store::{Store, now, secret},
-    text::from_base64,
     tree::{Entry, What},
     undo::made,
 };
@@ -124,7 +123,8 @@ impl Keeper {
 
     pub fn upload_piece(&self, id: &str, at: u64, data: &str) -> Answer {
         let upload = self.uploads.find(id)?;
-        let data = from_base64(data).ok_or_else(|| Refusal::new("The piece could not be read."))?;
+        let data =
+            base64::decode(data).ok_or_else(|| Refusal::new("The piece could not be read."))?;
         if at.saturating_add(data.len() as u64) > upload.size {
             return Err(Refusal::new("The file is longer than it was."));
         }

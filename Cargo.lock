@@ -711,6 +711,7 @@ dependencies = [
  "aws-lc-rs",
  "axum",
  "axum-server",
+ "futures-core",
  "nix",
  "plugin-kit",
  "rcgen",

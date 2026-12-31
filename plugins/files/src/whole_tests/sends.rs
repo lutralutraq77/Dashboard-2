@@ -1,7 +1,7 @@
 //! Uploads and downloads.
 
 use super::*;
-use crate::text::{base64, from_base64};
+use plugin_kit::base64;
 
 /// All bytes of a download, as the dashboard gets them.
 #[track_caller]
@@ -13,7 +13,7 @@ fn fetch(place: &Place, paths: &[&str]) -> (String, Vec<u8>) {
         let piece = place.ask(request.clone());
         // An answer can get lost, and then the same piece is asked for again
         assert_eq!(place.ask(request), piece);
-        bytes.extend(from_base64(piece["data"].as_str().unwrap()).unwrap());
+        bytes.extend(base64::decode(piece["data"].as_str().unwrap()).unwrap());
         assert_eq!(piece["next"], bytes.len());
         if piece["end"] == true {
             break;
@@ -138,7 +138,7 @@ fn an_upload_gets_its_name_when_it_is_complete() {
         place.ask(json!({ "do": "upload", "to": "~", "name": "a.txt", "size": size }))["upload"]
             .clone()
     };
-    let piece = |id: &Value, at: usize, text: &str| json!({ "do": "move-part", "id": id, "at": at, "data": base64(text.as_bytes()) });
+    let piece = |id: &Value, at: usize, text: &str| json!({ "do": "move-part", "id": id, "at": at, "data": base64::encode(text.as_bytes()) });
     let id = begin(6);
     place.ask(piece(&id, 0, "abc"));
     assert!(

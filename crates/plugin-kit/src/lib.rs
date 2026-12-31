@@ -3,6 +3,7 @@
 //! Each request is one connection: one line of JSON in, one line out. A request for events
 //! keeps its connection open and gets one line for each event.
 
+pub mod base64;
 mod events;
 pub mod link;
 

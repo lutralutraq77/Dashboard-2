@@ -100,7 +100,10 @@ pub async fn answer(
     };
     let answer = pages::ask_as_agent(app, id, &caller.asker, by, request).await;
     if let Some(entry) = entry {
-        let _ = app.store.log_finish(entry, &pages::result_of(&answer)).await;
+        let _ = app
+            .store
+            .log_finish(entry, &pages::result_of(&answer))
+            .await;
     }
     answer.map(|answer| answer.0)
 }

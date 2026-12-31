@@ -221,5 +221,5 @@ fn a_pass_opens_only_what_it_was_made_for() {
 }
 
 fn base(text: &str) -> String {
-    crate::text::base64(text.as_bytes())
+    plugin_kit::base64::encode(text.as_bytes())
 }

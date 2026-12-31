@@ -73,7 +73,7 @@ fn no_way_lets_a_secret_in() {
     let upload = json!({ "do": "upload", "to": site, "name": ".env", "size": 1 });
     assert!(place.refused(upload).contains("stays out"));
     let id = place.ask(json!({ "do": "upload", "to": site, "name": "a.key", "size": KEY.len() }));
-    let data = crate::text::base64(KEY.as_bytes());
+    let data = plugin_kit::base64::encode(KEY.as_bytes());
     place.ask(json!({ "do": "move-part", "id": id["upload"], "at": 0, "data": data }));
     assert!(
         place
