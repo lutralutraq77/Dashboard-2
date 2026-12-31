@@ -60,6 +60,7 @@ one stays. A project that was on the list before there was a space is `outside`:
   and sends from there, with the person's own sign-in for git. The address is the one the person agreed to, never the
   one in the project. Only a person can get, send, commit or change files. No key ever goes into a box.
 - A commit from the page skips the project's git hooks, and the page says so.
+- An agent may switch "Plan first" on, but only a person switches it off or says yes to a plan.
 - Extra tools are the choice of a person, for all projects at once: `ai-box program tools` builds them into the box.
 - **Say what is wrong with the server in plain words**, with the command that helps: `trouble()` in `web/words.js`.
 - A chat lives as long as this program. When the program starts again, the page offers to go on with the last chat.
