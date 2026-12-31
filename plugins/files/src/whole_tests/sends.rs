@@ -203,3 +203,20 @@ fn an_upload_that_nobody_goes_on_with_ends_after_a_day() {
     assert!(place.refused(piece).contains("ended"));
     assert_eq!(place.half(), Vec::<PathBuf>::new());
 }
+
+#[test]
+fn many_things_with_one_name_all_come_along() {
+    let place = Place::new();
+    let paths: Vec<_> = (0..4)
+        .map(|n| {
+            place.put(&format!("{n}/a.txt"), &n.to_string());
+            format!("~/{n}/a.txt")
+        })
+        .collect();
+    let paths: Vec<_> = paths.iter().map(String::as_str).collect();
+    let (_, bytes) = fetch(&place, &paths);
+    let files = unzip(&bytes);
+    let names: Vec<_> = files.iter().map(|(name, ..)| name.as_str()).collect();
+    assert_eq!(names, ["a.txt", "a (2).txt", "a (3).txt", "a (4).txt"]);
+    assert_eq!(files[3].1, b"3");
+}

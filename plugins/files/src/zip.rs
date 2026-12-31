@@ -295,4 +295,40 @@ mod tests {
             };
         }
     }
+
+    #[test]
+    fn a_line_says_all_about_its_item() {
+        let mut one = item("a", 5);
+        one.entry.changed = 1_798_739_850 * 1_000_000_000;
+        let (date, time) = dos(1_798_739_850);
+        let n16 = |bytes: &[u8], at: usize| u16::from_le_bytes([bytes[at], bytes[at + 1]]);
+        let head = one.head();
+        assert_eq!((n16(&head, 10), n16(&head, 12)), (time, date));
+        // The real time comes behind the name
+        assert_eq!(head[31 + 5..], 1_798_739_850_i32.to_le_bytes());
+        let line = one.line(7, 9);
+        assert_eq!((n16(&line, 12), n16(&line, 14)), (time, date));
+        let n32 = |at: usize| u32::from_le_bytes(line[at..at + 4].try_into().unwrap());
+        assert_eq!([16, 20, 24, 42].map(n32), [7, 5, 5, 9]);
+        assert_eq!((n16(&line, 28), n16(&line, 30)), (1, 9));
+        assert_eq!(n32(38), 0o100_644 << 16);
+        assert_eq!(line.len(), 46 + 1 + 9);
+        // One of 4 GB has its size and its place behind the name
+        one.size = BIG;
+        let line = one.line(7, BIG);
+        assert_eq!(n16(&line, 30), 9 + 4 + 24);
+        assert_eq!(line.len(), 46 + 1 + 9 + 4 + 24);
+        let both = [item("a", 5), item("b", 6)];
+        let whole = size(&both);
+        let end = end(&both, &[0, 0]);
+        let heads: usize = both.iter().map(|i| i.head().len() + i.tail(0).len()).sum();
+        assert_eq!(whole, (heads + 11 + end.len()) as u64);
+        // The second one begins where the first ends
+        let second = 46 + 1 + 9;
+        let at = u32::from_le_bytes(end[second + 42..second + 46].try_into().unwrap());
+        assert_eq!(
+            at as usize,
+            both[0].head().len() + both[0].tail(0).len() + 5
+        );
+    }
 }

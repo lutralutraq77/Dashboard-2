@@ -434,3 +434,49 @@ fn a_very_long_folder_is_cut_for_an_agent() {
     assert_eq!(fill(0, 5000), (5000, false));
     assert_eq!(fill(5000, 5002), (5000, true));
 }
+
+#[test]
+fn there_are_only_so_many_rules_and_questions() {
+    let place = Place::new();
+    place.put("open/a.txt", "a");
+    let rule = |n: usize| json!({ "do": "access", "path": "~/open", "agent": format!("a{n}"), "may": "ask" });
+    for n in 0..200 {
+        place.ask(rule(n));
+    }
+    place.refused(rule(200));
+    // One that is there can still be changed
+    place.ask(rule(7));
+    let long =
+        |n: usize| json!({ "do": "access", "path": "~/open", "agent": "x".repeat(n), "may": null });
+    place.ask(long(64));
+    assert!(place.refused(long(65)).contains("name like that"));
+
+    for n in 0..20 {
+        let name = format!("~/open/{n}.txt");
+        place.agent("a1", &["write", &name, "x"]).unwrap();
+    }
+    place
+        .agent("a1", &["write", "~/open/more.txt", "x"])
+        .unwrap_err();
+    // Another agent is not kept waiting by that
+    place
+        .agent("a2", &["write", "~/open/more.txt", "x"])
+        .unwrap();
+}
+
+#[test]
+fn a_person_can_try_what_an_agent_would_be_told() {
+    let place = Place::new();
+    let tried = |words: &[&str]| {
+        place.refused(json!({ "get": "try", "command": { "words": words, "settings": {} } }))
+    };
+    assert!(tried(&["undo"]).contains("changed nothing yet"));
+    assert!(tried(&["jump"]).contains("do not know"));
+    place.put("many/x", "");
+    open_to(&place, "~/many", json!("look"));
+    for n in 0..201 {
+        place.put(&format!("many/report-{n}"), "");
+    }
+    let found = place.agent("tidy", &["find", "report", "~/many"]).unwrap();
+    assert_eq!(found["found"].as_array().unwrap().len(), 200);
+}

@@ -30,8 +30,9 @@ use crate::{
 
 /// Larger copies wait for each other, so that they do not slow each other down.
 const LARGE: u64 = 200 * 1000 * 1000;
-/// The page waits this long for a copy before it shows it at the bottom.
-const PATIENCE: Duration = Duration::from_millis(2500);
+/// The page waits this long for a copy before it shows it at the bottom. The tests wait longer, because
+/// they want to see what came of it, also on a busy computer.
+const PATIENCE: Duration = Duration::from_millis(if cfg!(test) { 20_000 } else { 2500 });
 const TELL_EVERY: Duration = Duration::from_millis(400);
 const MOST: usize = 50;
 

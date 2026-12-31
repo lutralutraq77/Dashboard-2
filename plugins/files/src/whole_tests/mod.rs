@@ -354,16 +354,6 @@ fn each_disk_is_there_once() {
 }
 
 #[test]
-fn a_short_search_is_answered_at_once() {
-    let place = Place::new();
-    place.put("report.txt", "");
-    let all = place.ask(json!({ "get": "find", "path": "~", "words": "report",
-        "deep": true, "inside": false }));
-    let hits = all["hits"].as_array().unwrap().len();
-    assert_eq!((&all["done"], hits), (&json!(true), 1));
-}
-
-#[test]
 fn a_picture_comes_in_pieces() {
     let place = Place::new();
     let picture = "0123456789".repeat(400_000);

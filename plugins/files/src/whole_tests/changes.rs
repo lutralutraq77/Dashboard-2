@@ -252,3 +252,44 @@ fn a_path_through_a_link_means_the_real_folder() {
     place.ask(json!({ "do": "trash", "paths": ["~/way"] }));
     assert!(!place.has("way") && place.has("real/b.txt"));
 }
+
+#[test]
+fn a_text_may_be_just_so_long() {
+    let place = Place::new();
+    let most = crate::look::LONGEST_TEXT as usize;
+    let text = "x".repeat(most);
+    place.put("a.txt", &text);
+    let open = json!({ "get": "text", "path": "~/a.txt" });
+    let mark = place.ask(open.clone())["mark"].clone();
+    let save = |text: &str| json!({ "do": "save", "path": "~/a.txt", "text": text, "mark": mark });
+    assert!(
+        place
+            .refused(save(&format!("{text}x")))
+            .contains("too long")
+    );
+    place.ask(save(&"y".repeat(most)));
+    assert!(place.read("a.txt") == "y".repeat(most));
+    place.put("a.txt", &format!("{text}x"));
+    assert!(place.refused(open).contains("too long"));
+}
+
+#[test]
+fn a_folder_is_counted_with_all_that_is_in_it() {
+    let place = Place::new();
+    place.put("a/x", "123");
+    place.put("a/b/y", "4567");
+    place.put("z", "89");
+    std::os::unix::fs::symlink("x", place.path("a/way")).unwrap();
+    let count = |request: Value| {
+        let sum = place.ask(request);
+        (
+            sum["files"].as_u64(),
+            sum["size"].as_u64(),
+            sum["cut"] == true,
+        )
+    };
+    let one = json!({ "get": "count", "path": "~/a" });
+    assert_eq!(count(one), (Some(3), Some(7), false));
+    let both = json!({ "get": "count", "paths": ["~/a", "~/z"] });
+    assert_eq!(count(both), (Some(4), Some(9), false));
+}

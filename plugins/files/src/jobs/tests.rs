@@ -273,26 +273,27 @@ fn what_a_copy_waits_for_is_shown() {
 
 #[test]
 fn large_copies_wait_for_each_other_and_small_ones_do_not() {
-    let turn = |other: Job, size: u64| {
+    let turn = |other: Job, size: u64, waits: bool| {
         let test = with(vec![other, job("2", Stage::Queued, size, false)]);
         let keeper = test.keeper.clone();
         let runs = thread::spawn(move || keeper.take_turn("2").is_ok());
-        thread::sleep(Duration::from_millis(60));
-        let waited = !runs.is_finished();
-        // The other one ends, and then it goes on
-        test.keeper.end("1", Err(stopped()));
+        if waits {
+            thread::sleep(Duration::from_millis(60));
+            assert!(!runs.is_finished());
+            // The other one ends, and then it goes on
+            test.keeper.end("1", Err(stopped()));
+        }
         assert!(runs.join().unwrap());
         let stage = test.keeper.jobs.with("2", |job| job.stage).unwrap();
         assert_eq!(stage, Stage::Running);
-        waited
     };
     for stage in [Stage::Queued, Stage::Running, Stage::Placing] {
-        assert!(turn(job("1", stage, LARGE, false), LARGE));
-        assert!(!turn(job("1", stage, LARGE, false), LARGE - 1));
-        assert!(!turn(job("1", stage, LARGE - 1, false), LARGE));
+        turn(job("1", stage, LARGE, false), LARGE, true);
+        turn(job("1", stage, LARGE, false), LARGE - 1, false);
+        turn(job("1", stage, LARGE - 1, false), LARGE, false);
     }
     // One that is paused lets the others go first
-    assert!(!turn(job("1", Stage::Paused, LARGE, false), LARGE));
+    turn(job("1", Stage::Paused, LARGE, false), LARGE, false);
 }
 
 #[test]
@@ -306,12 +307,13 @@ fn the_page_hears_of_a_copy_now_and_then() {
     };
     keeper.tell_work(false);
     assert_eq!(count("work"), 1);
+    let told = |at: Instant| lock(&keeper.jobs.inside).told = Some(at);
+    told(Instant::now() + Duration::from_secs(60));
     keeper.tell_work(false);
     assert_eq!(count("work"), 1, "too soon");
     keeper.tell_work(true);
     assert_eq!(count("work"), 2);
-    let long_ago = Instant::now().checked_sub(2 * TELL_EVERY).unwrap();
-    lock(&keeper.jobs.inside).told = Some(long_ago);
+    told(Instant::now().checked_sub(2 * TELL_EVERY).unwrap());
     keeper.tell_work(false);
     assert_eq!(count("work"), 3);
 
