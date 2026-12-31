@@ -293,3 +293,23 @@ fn a_folder_is_counted_with_all_that_is_in_it() {
     let both = json!({ "get": "count", "paths": ["~/a", "~/z"] });
     assert_eq!(count(both), (Some(4), Some(9), false));
 }
+
+#[test]
+fn what_the_program_needs_stays() {
+    let place = Place::new();
+    for path in [
+        "~".to_string(),
+        place.top.to_str().unwrap().into(),
+        place.top.join("space/projects").to_str().unwrap().into(),
+        "~/.local/state/mainlib/files".into(),
+        "~/.local".into(),
+    ] {
+        let rename = json!({ "do": "rename", "path": path, "name": "x" });
+        assert!(place.refused(rename).contains("has to stay"), "{path}");
+        let trash = json!({ "do": "trash", "paths": [path] });
+        assert!(place.refused(trash).contains("has to stay"), "{path}");
+    }
+    let site = place.text("site");
+    place.ask(json!({ "do": "rename", "path": site, "name": "shop" }));
+    assert!(place.top.join("space/projects/shop").is_dir());
+}

@@ -6,9 +6,9 @@ use crate::tree::{Entry, What};
 
 const BIG: u64 = 0xFFFF_FFFF;
 /// Names are UTF-8, and the number that checks a file comes behind it.
-const FLAGS: u16 = 1 << 11 | 1 << 3;
+const FLAGS: u16 = (1 << 11) + (1 << 3);
 /// Made by Linux, so that rights and links are kept.
-const MADE_BY: u16 = 3 << 8 | 45;
+const MADE_BY: u16 = (3 << 8) + 45;
 
 /// One file, folder or link in the .zip.
 #[derive(Clone, Debug)]
@@ -46,10 +46,10 @@ fn dos(seconds: i64) -> (u16, u16) {
     let month = if mp < 10 { mp + 3 } else { mp - 9 };
     let year = yoe + era * 400 + i64::from(month <= 2);
     if !(1980..=2107).contains(&year) {
-        return (1 << 5 | 1, 0);
+        return ((1 << 5) + 1, 0);
     }
-    let date = (year - 1980) << 9 | month << 5 | day;
-    let time = ((rest / 3600) << 11) | ((rest / 60 % 60) << 5) | (rest % 60 / 2);
+    let date = ((year - 1980) << 9) + (month << 5) + day;
+    let time = ((rest / 3600) << 11) + ((rest / 60 % 60) << 5) + rest % 60 / 2;
     (date as u16, time as u16)
 }
 
@@ -149,7 +149,7 @@ impl Item {
         put16(&mut out, 0);
         put32(
             &mut out,
-            (kind | self.entry.mode & 0o777) << 16 | if is_folder { 16 } else { 0 },
+            ((kind + (self.entry.mode & 0o777)) << 16) + if is_folder { 16 } else { 0 },
         );
         put32(&mut out, small(at));
         out.extend(self.name.as_bytes());
@@ -313,6 +313,14 @@ mod tests {
         assert_eq!((n16(&line, 28), n16(&line, 30)), (1, 9));
         assert_eq!(n32(38), 0o100_644 << 16);
         assert_eq!(line.len(), 46 + 1 + 9);
+        let mut folder = item("a/", 0);
+        folder.entry.what = What::Folder;
+        folder.entry.mode = 0o2755;
+        let of_folder = folder.line(0, 0);
+        assert_eq!(
+            of_folder[38..42],
+            ((0o040_755_u32 << 16) + 16).to_le_bytes()
+        );
         // One of 4 GB has its size and its place behind the name
         one.size = BIG;
         let line = one.line(7, BIG);

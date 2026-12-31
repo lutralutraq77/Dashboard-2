@@ -221,6 +221,8 @@ mod tests {
         assert_eq!(two("a.tar.gz"), "a.tar (2).gz");
         let long = two(&format!("{}.txt", "ä".repeat(125)));
         assert!(long.len() <= 255 && long.ends_with("ä (2).txt"), "{long}");
+        // As much of the name as there is room for
+        assert_eq!(two(&format!("{}.txt", "x".repeat(251))).len(), 255);
         let odd = two(&format!("a.{}", "b".repeat(253)));
         assert_eq!(odd, "a (2)");
     }

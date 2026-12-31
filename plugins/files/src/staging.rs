@@ -581,4 +581,21 @@ mod tests {
             assert_eq!(staging.number(file).unwrap(), crc.number());
         }
     }
+
+    #[test]
+    fn a_folder_goes_on_passing_on_its_group() {
+        let (home, _) = start();
+        let folder = Folder::open(&home).unwrap();
+        let mode = |name: &str| fs::metadata(home.join(name)).unwrap().mode() & 0o7777;
+        let set = |name: &str, bits: u32| {
+            fs::set_permissions(home.join(name), fs::Permissions::from_mode(bits)).unwrap();
+        };
+        fs::write(home.join("file"), "").unwrap();
+        set("to", 0o2755);
+        set("file", 0o4755);
+        for name in ["to", "file"] {
+            set_rights(&folder, OsStr::new(name), 0o750).unwrap();
+        }
+        assert_eq!((mode("to"), mode("file")), (0o2750, 0o750));
+    }
 }

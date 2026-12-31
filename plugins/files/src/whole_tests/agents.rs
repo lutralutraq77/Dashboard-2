@@ -480,3 +480,27 @@ fn a_person_can_try_what_an_agent_would_be_told() {
     let found = place.agent("tidy", &["find", "report", "~/many"]).unwrap();
     assert_eq!(found["found"].as_array().unwrap().len(), 200);
 }
+
+#[test]
+fn the_text_of_a_file_can_be_the_lines_below() {
+    let place = Place::new();
+    open_to(&place, "~", json!("change"));
+    let write = |words: &[&str], body: &str| {
+        let command = json!({ "words": words, "settings": {}, "body": body });
+        let caller = Caller {
+            user: "alex".into(),
+            by: By {
+                kind: Kind::Agent,
+                name: "tidy".into(),
+            },
+            via: None,
+        };
+        answer(&place.keeper, &caller, &json!({ "command": command }))
+    };
+    write(&["write", "~/a.txt"], "one\ntwo\n").unwrap();
+    assert_eq!(place.read("a.txt"), "one\ntwo\n");
+    write(&["write", "~/a.txt", "three", "four"], "").unwrap();
+    assert_eq!(place.read("a.txt"), "three four");
+    write(&["write", "~/a.txt"], "").unwrap_err();
+    assert_eq!(place.read("a.txt"), "three four");
+}

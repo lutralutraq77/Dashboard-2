@@ -416,3 +416,15 @@ fn a_move_that_was_nearly_done_only_takes_the_rest_away() {
     place.quiet();
     assert!(!place.has("b.txt"));
 }
+
+#[test]
+fn a_move_on_one_disk_is_only_a_new_name() {
+    let place = Place::new();
+    let inode = |path: PathBuf| path.metadata().unwrap().ino();
+    let before = inode(place.put("a.txt", "a"));
+    place.dir("to");
+    place.ask(carry(&["~/a.txt"], "~/to", true, "both"));
+    assert_eq!(inode(place.path("to/a.txt")), before);
+    place.ask(carry(&["~/to/a.txt"], "~", false, "both"));
+    assert_ne!(inode(place.path("a.txt")), before);
+}

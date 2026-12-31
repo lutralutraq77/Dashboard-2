@@ -213,4 +213,16 @@ broken line";
     fn the_disks_of_this_computer_are_known() {
         assert!(mounts().iter().any(|mount| mount.at == Path::new("/")));
     }
+
+    #[test]
+    fn a_disk_is_known_by_its_shortest_path() {
+        let line = |at: &str| format!("30 22 8:17 / {at} rw - ext4 /dev/sdb1 rw\n");
+        for order in [["/srv/a", "/srv/b", "/c"], ["/c", "/srv/a", "/srv/b"]] {
+            let text: String = order.iter().map(|at| line(at)).collect();
+            assert_eq!(disks(&parse(&text)), [Path::new("/c")]);
+        }
+        // Of two that are as short, the first stays
+        let text = line("/srv/a") + &line("/srv/b");
+        assert_eq!(disks(&parse(&text)), [Path::new("/srv/a")]);
+    }
 }
