@@ -48,13 +48,13 @@ feature list does not mark for the first version.
 
 # AI Box for full projects: plan
 
-Written 2026-12-31. Not agreed yet, so nothing of it is built.
+Written and agreed 2026-12-31: all six, with GitHub. Where each one stands is in `STATUS.md`.
 
 ## Recommendation
 Six additions to `plugins/ai-box`, and to the program `ai-box` where a wall or the box itself is involved. No new
 libraries. They are built on top of the disk and memory limits, which come first.
 
-What is missing today, read from the code: a project keeps one chat, and "New chat" deletes the one before from the
+What was missing before it, read from the code: a project keeps one chat, and "New chat" deletes the one before from the
 page. Project instructions, files and changes cannot be seen or edited there. The box has Node, Python, Rust and C, no
 browser and no other languages. Nothing can be sent to GitHub from the page.
 
@@ -68,7 +68,7 @@ browser and no other languages. Nothing can be sent to GitHub from the page.
    tools, or any Debian package by name. What Claude installs with npm, pip or cargo is still there in the next chat.
 5. Claude's list of steps shows beside the chat. "Plan first" makes Claude write a plan and wait for a yes. Its
    questions come with buttons.
-6. Only if agreed: a person can get and send commits from and to GitHub. Claude and other agents cannot, and the key
+6. A person can get and send commits from and to GitHub. Claude and other agents cannot, and the key
    never enters the box.
 
 ## Not in this plan
@@ -77,7 +77,7 @@ browser and no other languages. Nothing can be sent to GitHub from the page.
 - Connectors and plugins, which act outside the box. Two chats at once in one project. Voice.
 
 ## Decisions
-- GitHub (6): yes or no. It is the only part that does something outside the box.
+- GitHub (6): yes, agreed 2026-12-31. It is the only part that does something outside the box.
 
 ## Risks
 - **Files and git.** Reading a folder that Claude can change, or running git in it, could be turned against the

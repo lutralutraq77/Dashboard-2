@@ -304,8 +304,10 @@ impl Boxes {
     pub fn keep_versions(self: &Arc<Self>, id: &str) -> Done {
         let path = self.path(id)?;
         self.close_desk(id);
+        // It could also run in a terminal
+        let elsewhere = self.look_at(&path)?["running"] == true;
         let state = self.state();
-        if state.is_open(id) || state.desks.contains_key(id) {
+        if elsewhere || state.is_open(id) || state.desks.contains_key(id) {
             return Err(Refusal::new("Claude is still running in this project.")
                 .hint("End the chat first.")
                 .code("running"));

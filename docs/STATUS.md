@@ -39,6 +39,19 @@ rest of the server, and that the page shows the limits and leads you to them.
    processor time, in the program `ai-box` in the repository claude-box.
 2. In progress, waiting to be merged after that: the space on the page, new projects, and moving old ones in.
 
+## Pieces of "AI Box for full projects"
+
+0 of 6 done, 6 waiting to be merged. Finished means that you can take a project from an empty folder or a GitHub
+repository to sent commits on the page alone, without giving Claude more than the box.
+
+1. In progress, waiting to be merged: earlier chats are kept, can be read, and can be gone on with.
+2. In progress, waiting to be merged: the project's files and instructions, and a new project, empty or from GitHub.
+3. In progress, waiting to be merged: what changed line by line, putting a file back, and committing.
+4. In progress, waiting to be merged: extra tools for the box, such as a browser or other languages. It needs the pull
+   request with the same name in claude-box first.
+5. In progress, waiting to be merged: Claude's steps, "Plan first", and questions with buttons.
+6. In progress, waiting to be merged: getting and sending commits, which only a person can do.
+
 ## Done
 
 **Milestone 1, sign-in.** Installer, web service without special rights, root helper with two
@@ -365,4 +378,5 @@ A comparison with the mock-up, page by page, and a list of what stays different.
 and which sites are open, asks you when Claude wants another site, lists what was blocked, and lets you look inside.
 The bar under the chat has what Claude's own chat has: the model, its effort and its thinking, files and photos,
 skills, web search, research and memory. All projects share one part of the disk and one memory limit, and the page
-shows how much is left. The walls are in the program `ai-box`, which has to be installed. Its `AGENTS.md` explains it.
+shows how much is left. For whole projects there are earlier chats, the files, what changed, commits to and from
+GitHub, extra tools for the box, and Claude's steps, plans and questions. The walls are in the program `ai-box`, which has to be installed. Its `AGENTS.md` explains it.

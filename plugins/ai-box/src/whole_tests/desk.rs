@@ -374,6 +374,10 @@ fn a_project_without_versions_can_begin_with_them() {
     assert_eq!(server.code("versions", "", json!({})), "running");
     server.good(json!({ "do": "end", "id": "site" }));
     server.until("quiet");
+    // The same for a box that was opened in a terminal
+    std::fs::write(server.tools.join("open"), "").unwrap();
+    assert_eq!(server.code("versions", "", json!({})), "running");
+    std::fs::remove_file(server.tools.join("open")).unwrap();
     server.good(json!({ "do": "versions", "id": "site" }));
     assert_eq!(server.changes(), [pair("new", "a")]);
     assert!(
