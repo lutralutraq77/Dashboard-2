@@ -10,6 +10,7 @@ mod folders;
 mod options;
 mod outside;
 mod past;
+mod planning;
 mod record;
 mod settings;
 mod shell;

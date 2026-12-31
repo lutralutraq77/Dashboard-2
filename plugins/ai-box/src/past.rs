@@ -47,6 +47,7 @@ impl Boxes {
             let kept = Kept {
                 session: project.session.clone(),
                 chat: project.chat.clone(),
+                steps: project.steps.clone(),
             };
             save(&self.files.chat(&project.id, n), &kept)
                 .map_err(|e| Refusal::new(format!("The last chat could not be kept: {e}.")))?;
@@ -81,6 +82,7 @@ impl Boxes {
         project.title = past.title;
         project.session = kept.session;
         project.chat = kept.chat;
+        project.steps = kept.steps;
         // First here, and only then not there
         if save(&self.files.project(id), project).is_ok() {
             let _ = fs::remove_file(self.files.chat(id, n));

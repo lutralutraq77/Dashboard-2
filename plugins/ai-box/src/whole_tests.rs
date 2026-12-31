@@ -1,6 +1,7 @@
 //! The whole program with a stand-in for ai-box and for Claude, see stand-in.sh.
 
 mod past;
+mod planning;
 
 use std::{
     fs,

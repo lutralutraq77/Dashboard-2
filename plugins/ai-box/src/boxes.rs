@@ -22,6 +22,7 @@ use crate::{
     options::{Models, With},
     outside::{Outside, Running, Stopper, reason, writer},
     past,
+    planning::{self, Permission},
     record::{Choice, Entry, Project, cut, new_id},
     settings::{LINE, LONG, MESSAGE, PROGRAM, RESEARCH, SHORT, TO_CLOSE, TO_END, TOOL_TEXT},
     shell::Shell,
@@ -46,6 +47,8 @@ struct Chat {
     writing: Option<usize>,
     /// Questions that wait, by the number of their entry.
     asks: HashMap<usize, Question>,
+    /// Plans and questions that wait, in the same way.
+    waits: HashMap<usize, Permission>,
     /// Helpers that work on after Claude's turn.
     behind: Vec<String>,
     /// The models that were asked for and not answered yet, after the one that is in use.
@@ -73,6 +76,11 @@ impl Chat {
     fn send(&mut self, line: &str) -> bool {
         let input = self.input.as_ref();
         input.is_some_and(|input| input.send(format!("{line}\n")).is_ok())
+    }
+
+    /// Claude cannot go on before the person has answered.
+    fn asks_something(&self) -> bool {
+        !self.asks.is_empty() || !self.waits.is_empty()
     }
 }
 
@@ -111,6 +119,11 @@ impl State {
     pub(crate) fn project(&mut self, id: &str) -> Result<&mut Project, Refusal> {
         let found = self.projects.iter_mut().find(|project| project.id == id);
         found.ok_or_else(|| Refusal::new("There is no such project.").field("id"))
+    }
+
+    /// Says something to the Claude of a project, if one runs.
+    pub(crate) fn send(&mut self, id: &str, line: &str) -> bool {
+        self.chats.get_mut(id).is_some_and(|chat| chat.send(line))
     }
 
     /// Whether anything of this project holds a box open.
@@ -393,6 +406,8 @@ impl Boxes {
             title: String::new(),
             past: Vec::new(),
             next: 0,
+            steps: Vec::new(),
+            plan: false,
             git: listed(&look["git_changed"]).into_iter().collect(),
             with: With::default(),
             skills: Vec::new(),
@@ -606,6 +621,7 @@ impl Boxes {
             stopped: false,
             writing: None,
             asks: HashMap::new(),
+            waits: HashMap::new(),
             behind: Vec::new(),
             models: vec![Wanted::default()],
         };
@@ -615,6 +631,9 @@ impl Boxes {
         let project = state.project(id)?;
         for line in project.with.lines() {
             chat.send(&line);
+        }
+        if project.plan {
+            chat.send(&planning::mode(true));
         }
         if !project.with.model.is_empty() {
             chat.models.push(Wanted::new(&project.with.model));
@@ -802,10 +821,11 @@ impl Boxes {
                 }
             }
             Heard::Reply(line) => {
-                if let Some(chat) = state.chats.get_mut(id) {
-                    chat.send(&line);
-                }
+                state.send(id, &line);
             }
+            Heard::Steps(news) => self.hear_steps(&mut state, id, news),
+            Heard::Mode(plan) => self.hear_mode(&mut state, id, plan),
+            Heard::Wants(tool, wants) => self.hear_wants(&mut state, id, &tool, wants),
             Heard::Ask {
                 question,
                 site,
@@ -817,6 +837,7 @@ impl Boxes {
                 if let Some(chat) = state.chats.get_mut(id) {
                     chat.working = false;
                     chat.asks.clear();
+                    chat.waits.clear();
                     stopped = std::mem::take(&mut chat.stopped) || chat.ending;
                 }
                 let over = state.project(id).map(close_questions);
@@ -975,6 +996,46 @@ impl Boxes {
         self.tell(state, id);
     }
 
+    /// Shows something that Claude waits with, until the person has answered.
+    pub(crate) fn wait_for_person(
+        &self,
+        state: &mut State,
+        id: &str,
+        entry: Entry,
+        permission: Permission,
+    ) {
+        self.finish_writing(state, id);
+        let n = self.add(state, id, entry);
+        if let Some(chat) = state.chats.get_mut(id) {
+            chat.waits.insert(n, permission);
+        }
+        self.tell(state, id);
+    }
+
+    /// Answers something that Claude waits with. `answer` writes it down and says the line for it.
+    pub(crate) fn settle(
+        &self,
+        id: &str,
+        n: usize,
+        answer: impl FnOnce(&mut Entry, &Permission) -> Result<String, Refusal>,
+    ) -> Done {
+        let over = || Refusal::new("This question is over.").code("over");
+        let mut state = self.state();
+        state.project(id)?;
+        let waits = state.chats.get(id).and_then(|chat| chat.waits.get(&n));
+        let permission = waits.cloned().ok_or_else(over)?;
+        let project = state.project(id)?;
+        let line = answer(project.entry(n).ok_or_else(over)?, &permission)?;
+        self.save(project);
+        if let Some(chat) = state.chats.get_mut(id) {
+            chat.waits.remove(&n);
+            chat.send(&line);
+        }
+        self.show(&mut state, id, n);
+        self.tell(&state, id);
+        Ok(json!({}))
+    }
+
     /// Sends a message to Claude. `files` are the ids of its files. With `research`, helpers of
     /// Claude look for sources first and write a report.
     pub fn say(
@@ -1073,7 +1134,7 @@ impl Boxes {
             let busy = state
                 .chats
                 .get(id)
-                .is_some_and(|c| (c.working || !c.behind.is_empty()) && c.asks.is_empty());
+                .is_some_and(|c| (c.working || !c.behind.is_empty()) && !c.asks_something());
             if !busy && !state.starting.contains(id) {
                 break;
             }
@@ -1366,6 +1427,17 @@ fn close_questions(project: &mut Project) -> Vec<usize> {
                 *over = true;
                 closed.push(first + n);
             }
+            Entry::Plan {
+                answer: None, over, ..
+            }
+            | Entry::Questions {
+                answers: None,
+                over,
+                ..
+            } if !*over => {
+                *over = true;
+                closed.push(first + n);
+            }
             Entry::Tool { done, .. } if !*done => *done = true,
             _ => {}
         }
@@ -1379,7 +1451,7 @@ fn summary(state: &State, project: &Project) -> Value {
         _ if state.starting.contains(&project.id) => "starting",
         None => "quiet",
         Some(chat) if chat.ending => "ending",
-        Some(chat) if !chat.asks.is_empty() => "asks",
+        Some(chat) if chat.asks_something() => "asks",
         Some(chat) if chat.working => "working",
         Some(chat) if !chat.behind.is_empty() => "behind",
         Some(_) => "open",
@@ -1394,6 +1466,8 @@ fn summary(state: &State, project: &Project) -> Value {
         "goes_on": project.session.is_some(),
         "git": project.git,
         "with": project.with,
+        "plan": project.plan,
+        "steps": project.steps,
         "shell": state.shells.contains_key(&project.id),
         "shell_busy": state.shells.get(&project.id).is_some_and(Shell::is_busy),
     })

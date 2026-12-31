@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     options::{Skill, With},
+    planning::{Asked, Step},
     settings::{CHAT, ENTRIES, TEXT},
 };
 
@@ -58,6 +59,22 @@ pub enum Entry {
         #[serde(default)]
         over: bool,
     },
+    /// Claude's plan, which waits for a yes. `words` are what the person said to it.
+    Plan {
+        text: String,
+        answer: Option<bool>,
+        #[serde(default)]
+        words: String,
+        #[serde(default)]
+        over: bool,
+    },
+    /// Claude's questions. An empty list of answers: the person skipped them.
+    Questions {
+        questions: Vec<Asked>,
+        answers: Option<Vec<String>>,
+        #[serde(default)]
+        over: bool,
+    },
     Trouble {
         text: String,
     },
@@ -77,6 +94,8 @@ pub struct Past {
 pub struct Kept {
     pub session: Option<String>,
     pub chat: Vec<Entry>,
+    #[serde(default)]
+    pub steps: Vec<Step>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -104,6 +123,12 @@ pub struct Project {
     /// The number that the next earlier chat gets.
     #[serde(default)]
     pub next: u64,
+    /// Claude's list of steps in this chat.
+    #[serde(default)]
+    pub steps: Vec<Step>,
+    /// Claude shows a plan before it changes anything.
+    #[serde(default)]
+    pub plan: bool,
     /// git settings that changed during a chat, and that nobody has looked at.
     #[serde(default)]
     pub git: Vec<String>,
@@ -165,6 +190,7 @@ impl Project {
         self.first += self.chat.len();
         self.chat.clear();
         self.title.clear();
+        self.steps.clear();
         self.session = None;
     }
 
@@ -242,6 +268,8 @@ mod tests {
             title: String::new(),
             past: Vec::new(),
             next: 0,
+            steps: Vec::new(),
+            plan: false,
             git: Vec::new(),
             with: With::default(),
             skills: Vec::new(),

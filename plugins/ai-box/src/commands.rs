@@ -43,7 +43,7 @@ const COMMANDS: [(&str, &str); 14] = [
     ),
     (
         "choose PROJECT NAME VALUE",
-        "Set model, effort or thinking (on or off) for the next messages. state lists the models",
+        "Set model, effort, thinking or plan (on or off) for the next messages. state lists the models",
     ),
     ("stop PROJECT", "Stop what Claude is doing now"),
     ("end PROJECT", "End the chat and close its box"),
@@ -103,8 +103,8 @@ pub fn run(boxes: &Arc<Boxes>, caller: &Caller, text: &str) -> Answer {
             let (name, value) = first(rest);
             let value = match (name, value.trim()) {
                 ("model" | "effort", value) => json!(value),
-                ("thinking", "on") => json!(true),
-                ("thinking", "off") => json!(false),
+                ("thinking" | "plan", "on") => json!(true),
+                ("thinking" | "plan", "off") => json!(false),
                 _ => {
                     return Err(Refusal::new("The command was not understood.")
                         .hint(format!("Write: {usage}")));

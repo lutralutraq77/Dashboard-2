@@ -83,6 +83,12 @@ fn number(request: &Value, field: &str) -> Result<u64, Refusal> {
     request[field].as_u64().ok_or_else(missing)
 }
 
+/// The number of the question that is answered.
+fn entry(request: &Value) -> Result<usize, Refusal> {
+    let n = request["n"].as_u64().and_then(|n| usize::try_from(n).ok());
+    n.ok_or_else(|| Refusal::new("Say which question.").field("n"))
+}
+
 fn words(value: &Value) -> Vec<String> {
     let all = value.as_array().into_iter().flatten();
     all.filter_map(|one| one.as_str().map(String::from))
@@ -120,6 +126,9 @@ pub fn act(boxes: &Arc<Boxes>, caller: &Caller, action: &str, request: &Value) -
             if !request["search"].is_null() || !request["memory"].is_null() {
                 only_people(caller, "change that")?;
             }
+            if let Some(on) = request["plan"].as_bool() {
+                boxes.plan_first(id, on)?;
+            }
             return boxes.choose(id, request);
         }
         "attach" => {
@@ -146,10 +155,14 @@ pub fn act(boxes: &Arc<Boxes>, caller: &Caller, action: &str, request: &Value) -
         "answer" => {
             let choice = serde_json::from_value::<Choice>(request["choice"].clone())
                 .map_err(|_| Refusal::new("Say no, once or always.").field("choice"))?;
-            let n = request["n"].as_u64().and_then(|n| usize::try_from(n).ok());
-            let n = n.ok_or_else(|| Refusal::new("Say which question.").field("n"))?;
-            boxes.answer(id, n, choice)
+            boxes.answer(id, entry(request)?, choice)
         }
+        "plan" => {
+            let yes = request["yes"].as_bool();
+            let yes = yes.ok_or_else(|| Refusal::new("Say yes or no.").field("yes"))?;
+            boxes.answer_plan(id, entry(request)?, yes, text(request, "text"))
+        }
+        "reply" => boxes.answer_questions(id, entry(request)?, &words(&request["answers"])),
         "shell" => boxes.shell(id, text(request, "text")),
         "close-shell" => boxes.close_shell(id),
         "check" => {

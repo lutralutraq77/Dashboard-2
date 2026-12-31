@@ -29,6 +29,10 @@ pub const CHATS: usize = 500;
 pub const CHAT: usize = 4_000_000;
 /// Longest message to Claude, in bytes.
 pub const MESSAGE: usize = 200_000;
+/// Longest answer to a plan or to questions, in bytes.
+pub const ANSWER: usize = 20_000;
+/// Most steps in Claude's list that are kept.
+pub const STEPS: usize = 100;
 /// Longest reason for a site, in letters.
 pub const WHY: usize = 200;
 
@@ -71,4 +75,5 @@ pub const ABOUT: &str = "You run in AI Box, a closed box on the user's server. Y
     empty to you on purpose: say so if you need one, and do not try to get around it. Only a few sites are open. \
     When a site is refused (error 403 from the proxy), use the tool ask_for_site with the site's name and one \
     short sentence about what you need it for. Only the user can open it. If they say no, go on without it and \
-    do not ask for it again. Addresses in the user's home network and on this server always stay closed.";
+    do not ask for it again. Addresses in the user's home network and on this server always stay closed. The user \
+    sees your list of steps beside the chat: keep one with TaskCreate and TaskUpdate for work with several steps.";
