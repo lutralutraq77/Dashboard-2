@@ -1,6 +1,7 @@
 // Editing a text: the lines, the changes, and what happens when someone else changed the file.
 
-import { change, choice, leave, pick } from "./doing.js";
+import { ask as choice } from "/dom.js";
+import { change, leave, pick } from "./doing.js";
 import { button, h, openDialog, tell, toast, wrong } from "./pieces.js";
 import { ask, draw, loadOne, refresh, say, v } from "./store.js";
 import { differ, nameOf, parent, pathOf, serverOf, shown, when } from "./words.js";
