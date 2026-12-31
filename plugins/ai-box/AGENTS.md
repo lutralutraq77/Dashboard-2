@@ -21,7 +21,8 @@ Claude's own memory of a project belong to `ai-box`.
 All projects live in one space, a part of the disk that `ai-box limits` sets apart. `ai-box program state` says where it
 is (`projects`) and how full (`space`). A folder from elsewhere is copied in with `ai-box program move`, and the old
 one stays. A project that was on the list before there was a space is `outside`: the page offers to move it, and
-`ai-box` starts no box for it until then.
+`ai-box` starts no box for it until then. A folder in the space that is on no list, such as one from the Files page,
+comes on the list by itself, unless a person took it off before.
 
 ## Where things are
 
@@ -41,6 +42,7 @@ one stays. A project that was on the list before there was a space is `outside`:
 | `src/shell.rs` | Looking inside: a shell in a box of its own |
 | `src/sites.rs` | Names of sites, and the groups such as npm |
 | `src/folders.rs` | Choosing a folder that is there already |
+| `src/found.rs` | Projects that were made elsewhere, such as on the Files page |
 | `src/record.rs`, `src/files.rs` | What is known about a project, and saving it |
 | `src/commands.rs` | The same requests as text commands |
 | `src/whole_tests.rs`, `src/whole_tests/`, `src/stand-in.sh` | Whole chats with a stand-in for `ai-box` and Claude |

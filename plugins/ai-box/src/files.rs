@@ -88,6 +88,11 @@ impl Files {
         self.state.join("git").join(format!("{id}.git"))
     }
 
+    /// Folders that a person took off the list.
+    pub fn taken_off(&self) -> PathBuf {
+        self.state.join("off.json")
+    }
+
     pub fn models(&self) -> PathBuf {
         self.state.join("models.json")
     }
