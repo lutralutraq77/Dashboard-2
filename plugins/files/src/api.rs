@@ -126,9 +126,6 @@ fn act(keeper: &Arc<Keeper>, caller: &Caller, what: &str, request: &Value) -> An
     let id = text(request, "id");
     let item = || keeper.item(text(request, "path"));
     let texts = || get::<Vec<String>>(request, "paths");
-    let items = || -> Result<Vec<PathBuf>, Refusal> {
-        texts()?.iter().map(|path| keeper.item(path)).collect()
-    };
     let trashed = || -> Result<Vec<PathBuf>, Refusal> {
         let ids: Vec<String> = get(request, "ids")?;
         Ok(ids
@@ -149,17 +146,21 @@ fn act(keeper: &Arc<Keeper>, caller: &Caller, what: &str, request: &Value) -> An
             keeper.save(me, &path, &new, request["mark"].as_str())
         }
         "rights" => keeper.set_rights(me, &item()?, get(request, "mode")?),
-        "trash" => keeper.to_trash(me, &items()?),
+        "trash" => keeper.to_trash(me, &paths_of(keeper, request, false)?),
         "restore" => keeper.restore(&trashed()?),
         "erase" => keeper.erase(&trashed()?),
         "undo" => keeper.undo(me),
         "carry" => carry(keeper, request),
-        "box" => keeper.add_to_box(
-            &items()?,
-            text(request, "project"),
-            request["new"] == true,
-            may_get(request, "same")?,
-        ),
+        "box" => {
+            let from = may_get::<Option<Far>>(request, "from")?;
+            keeper.add_to_box(
+                &paths_of(keeper, request, from.is_some())?,
+                text(request, "project"),
+                request["new"] == true,
+                may_get(request, "same")?,
+                from,
+            )
+        }
         "job" => keeper.steer(id, text(request, "how")),
         "upload" => {
             let (to, name) = (text(request, "to"), text(request, "name"));
@@ -189,6 +190,16 @@ fn act(keeper: &Arc<Keeper>, caller: &Caller, what: &str, request: &Value) -> An
     }
 }
 
+/// The paths in a request. Those on another server are not looked at here.
+fn paths_of(keeper: &Keeper, request: &Value, far: bool) -> Result<Vec<PathBuf>, Refusal> {
+    let texts = get::<Vec<String>>(request, "paths")?;
+    let texts = texts.iter();
+    match far {
+        true => Ok(texts.map(|t| crate::paths::from_text(t).into()).collect()),
+        false => texts.map(|path| keeper.item(path)).collect(),
+    }
+}
+
 /// Copies or moves. One end can be on another server, and then comes with a pass from there.
 fn carry(keeper: &Arc<Keeper>, request: &Value) -> Answer {
     let far = |field: &str| may_get::<Option<Far>>(request, field);
@@ -196,17 +207,7 @@ fn carry(keeper: &Arc<Keeper>, request: &Value) -> Answer {
     if from_far.is_some() && to_far.is_some() {
         return Err(Refusal::new("One end of a copy has to be on this server."));
     }
-    let texts: Vec<String> = get(request, "paths")?;
-    let paths: Vec<PathBuf> = match from_far {
-        Some(_) => texts
-            .iter()
-            .map(|t| crate::paths::from_text(t).into())
-            .collect(),
-        None => texts
-            .iter()
-            .map(|path| keeper.item(path))
-            .collect::<Result<_, _>>()?,
-    };
+    let paths = paths_of(keeper, request, from_far.is_some())?;
     let to = match to_far {
         Some(_) => crate::paths::from_text(text(request, "to")).into(),
         None => keeper.real(text(request, "to"))?,
@@ -224,6 +225,7 @@ fn carry(keeper: &Arc<Keeper>, request: &Value) -> Answer {
     keeper.begin(Order {
         from_far,
         to_far,
+        is_back: request["back"] == true,
         ..Order::new(Who::Person, &paths, &to, moves, same)
     })
 }

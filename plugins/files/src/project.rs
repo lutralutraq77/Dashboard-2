@@ -16,7 +16,7 @@ use plugin_kit::{Answer, Refusal};
 use serde_json::Value;
 
 use crate::{
-    jobs::Order,
+    jobs::{Far, Order},
     keeper::{Keeper, Who},
     paths::new_name,
     staging::Same,
@@ -117,25 +117,35 @@ impl Keeper {
             .ok_or_else(|| Refusal::new("AI Box made the project, but did not say where."))
     }
 
-    /// Gives a copy of some things to a project of AI Box, which can be a new one.
+    /// Gives a copy of some things to a project of AI Box, which can be a new one. The things can be
+    /// on another server.
     pub fn add_to_box(
         self: &Arc<Self>,
         paths: &[PathBuf],
         project: &str,
         is_new: bool,
         same: Same,
+        from_far: Option<Far>,
     ) -> Answer {
         let projects = self
             .projects()
             .ok_or_else(|| Refusal::new("AI Box is not on this server.").code("no_box"))?;
         // What would fail anyway must not leave an empty project behind
-        for path in paths {
-            self.around(path)?;
+        if from_far.is_none() {
+            for path in paths {
+                self.around(path)?;
+            }
+        }
+        if paths.is_empty() {
+            return Err(Refusal::new("Say what to add.").field("paths"));
         }
         let to = match is_new {
             true => self.new_project(project.trim())?,
             false => projects.join(new_name(project)?),
         };
-        self.begin(Order::new(Who::Person, paths, &to, false, same))
+        self.begin(Order {
+            from_far,
+            ..Order::new(Who::Person, paths, &to, false, same)
+        })
     }
 }

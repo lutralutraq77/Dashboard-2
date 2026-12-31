@@ -320,6 +320,19 @@ program it runs and what it may use, and then asks. After that:
 
 You can also press `P` on the page to add, switch or remove them.
 
+### Files
+
+The page Files shows your home folder, the disks, AI Box, and the linked servers that have the plugin too. Everything runs as you, so
+you can change what is yours, and only look at what belongs to the system.
+
+- **Nothing is gone at once.** What you delete lies in the Trash for 30 days. Undo takes back the last 20 changes, one by one. A text
+  that you edit keeps its last ten versions.
+- **Add to AI Box** gives Claude a copy in one project. Yours stays as it is. Files with passwords or keys, and links, stay out.
+- **Agents** with a key of yours see nothing until you open a folder to them, under Agents at the bottom left. By default they may then only look. They
+  can also ask before each change, and you see a line with Allow once and Decline at the top of the page. The commands are in `help files`.
+- **For another server**, that server needs the plugin too, and a key made with `--agents` and `--allow-once`. See
+  [Agents and workflows on either server](#agents-and-workflows-on-either-server).
+
 ## Hotkeys
 
 | Key | What it does |

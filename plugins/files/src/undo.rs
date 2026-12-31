@@ -15,7 +15,7 @@ use crate::{
     folder::{Folder, words},
     jobs::Order,
     keeper::{Keeper, State, Who, new_id},
-    paths::{as_text, name_of, shown},
+    paths::{as_text, name_of, shown, to_text},
     staging::{Placed, set_rights},
     store::now,
 };
@@ -68,6 +68,19 @@ pub enum Step {
         mode: u32,
         id: (u64, u64),
     },
+    /// It was moved from one server to another. Only the person can bring it back, because the other
+    /// server asks them for a new pass.
+    Far {
+        server: String,
+        #[serde(with = "as_text")]
+        from: PathBuf,
+        #[serde(with = "as_text")]
+        to: PathBuf,
+        /// It left this server, or else it came here.
+        left: bool,
+        /// It has its old name and took the place of nothing.
+        plain: bool,
+    },
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -89,7 +102,7 @@ impl Step {
         match self {
             Self::Moved { to, .. } | Self::Carried { to, .. } => Some(to),
             Self::Made { path, .. } | Self::Rights { path, .. } => Some(path),
-            Self::Trashed { .. } | Self::Saved { .. } => None,
+            Self::Trashed { .. } | Self::Saved { .. } | Self::Far { .. } => None,
         }
     }
 
@@ -173,9 +186,22 @@ impl Keeper {
             }
         }
         let mut back = Vec::new();
+        let mut far = Vec::new();
         for step in change.steps.iter().rev() {
             match step {
                 Step::Carried { from, to, .. } => back.push((to.clone(), from.clone())),
+                Step::Far {
+                    server,
+                    from,
+                    to,
+                    left,
+                    ..
+                } => far.push(json!({
+                    "server": server,
+                    "left": left,
+                    "path": to_text(to.as_os_str()),
+                    "to": to_text(from.parent().unwrap_or(from).as_os_str()),
+                })),
                 step => self.back(step)?,
             }
         }
@@ -184,7 +210,7 @@ impl Keeper {
             self.begin(Order::back(who.clone(), now, &from))?;
         }
         self.tell();
-        Ok(json!({ "words": change.words }))
+        Ok(json!({ "words": change.words, "far": far }))
     }
 
     /// Whether a step can still be taken.
@@ -225,6 +251,12 @@ impl Keeper {
                 }
             }
             Step::Rights { path, id, .. } => is(path, *id),
+            Step::Far { plain: true, .. } => Ok(()),
+            Step::Far { to, .. } => Err(Refusal::new(format!(
+                "{} got a new name or took the place of something, so this cannot be undone.",
+                shown(name_of(to))
+            ))
+            .hint("Move it back by hand. What it replaced is in the Trash there.")),
         }
     }
 
@@ -252,7 +284,7 @@ impl Keeper {
                 let (folder, name) = self.around(path)?;
                 set_rights(&folder, &name, *mode).map_err(|e| words(e, &name))?;
             }
-            Step::Carried { .. } => {}
+            Step::Carried { .. } | Step::Far { .. } => {}
         }
         Ok(())
     }

@@ -16,6 +16,7 @@ use serde_json::json;
 
 use crate::{
     agents::{Ask, Open, Said},
+    disks::{is_own_tmp, mounts},
     finding::Finding,
     folder::{Folder, words, words_io},
     jobs::Jobs,
@@ -224,6 +225,13 @@ impl Keeper {
 
     /// Why nothing in this folder can be changed, if so.
     pub fn closed(&self, folder: &Folder) -> Option<String> {
+        if ["/tmp", "/var/tmp"]
+            .iter()
+            .any(|tmp| folder.path.starts_with(tmp))
+            && is_own_tmp(&folder.path, &mounts())
+        {
+            return Some("This is not the server's own folder for short-lived files, which this page cannot reach. Use another one.".into());
+        }
         folder.may_change().err()?;
         let path = &folder.path;
         let system = ["/etc", "/usr", "/boot"]

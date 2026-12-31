@@ -85,6 +85,7 @@ in `dist/plugins`:
 | Agents | AI agents that work on this server and keep going when you close the page | `sudo mainlib plugin add plugins/agent-tasks` | [Claude Code](https://code.claude.com/docs/en/setup), and your Claude plan, an Anthropic API key or a model on your own network |
 | Workflow | Steps that run one after another, by hand or on a schedule, with your approval where you want it | `sudo mainlib plugin add plugins/workflow` | Agents for AI steps, Blender for renders |
 | AI Box | Claude Code in a closed box that sees one project folder, and only the sites you open. You see its files and changes, and send the commits to GitHub yourself. It has its own part of the disk and a memory limit | `sudo mainlib plugin add plugins/ai-box` | [AI Box](https://github.com/lutralutraq77/claude-box), with Podman or Docker (not Docker's snap), and your Claude plan |
+| Files | Look after the files on your servers: copy, move, upload, download, edit texts, undo, and a Trash that keeps things for 30 days. It copies between two linked servers, adds copies to a project of AI Box, and lets agents see only the folders that you open | `sudo mainlib plugin add plugins/files` | Nothing. The files of others and of the system can only be looked at |
 | Blender | Change and render Blender projects on a server without a screen | `sudo mainlib plugin add plugins/blender` | Blender 4.2 or newer; `sudo mainlib-blender get` fetches it |
 
 ## Documents

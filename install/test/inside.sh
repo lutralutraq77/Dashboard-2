@@ -104,6 +104,26 @@ has "$(flow "{\"do\":\"run\",\"id\":\"try\",\"version\":\"$VERSION\"}")" '"ok":t
 sleep 1
 has "$(flow '{"status":{"run":1}}')" '"result":"pat\n"' "and the step runs as the person"
 
+echo "- Files"
+files() { call -b /tmp/cookie -d "{\"request\":$1}" "$AT/api/plugins/files/ask"; }
+mainlib plugin add plugins/files --for pat --yes >/tmp/out 2>&1; ok $? 0 "Files is added"
+sleep 2
+install -d -o pat -g pat -m 2770 /srv/shared; echo mine >/srv/shared/a.txt; chown pat: /srv/shared/a.txt
+has "$(files '{"do":"carry","paths":["/srv/shared/a.txt"],"to":"~","move":false,"same":"both"}')" 'Copied a.txt to ~' "it copies a file"
+ok "$(stat -c '%U' /home/pat/a.txt)" pat "that belongs to the person"
+has "$(files '{"do":"make","folder":"/srv/shared","name":"deep","kind":"folder"}')" '"ok":true' "it makes a folder in a shared one"
+has "$(files '{"do":"trash","paths":["~/a.txt"]}')" '"undo":true' "it moves a file to the Trash"
+has "$(files '{"do":"undo"}')" '"ok":true' "and takes that back"
+ok "$(cat /home/pat/a.txt)" mine "with everything in it"
+has "$(files '{"do":"make","folder":"/etc","name":"x","kind":"file"}')" 'belongs to the system' "the system can only be looked at"
+has "$(files '{"do":"make","folder":"/tmp","name":"x","kind":"file"}')" 'cannot reach' "nothing gets lost in a /tmp of its own"
+KEY="$(mainlib agent add helper --user pat | sed -n 's/^ *\(mainlib_[0-9a-f]*\)$/\1/p')"
+has "$(MAINLIB_KEY="$KEY" mainlib run files list '~' 2>&1)" 'not open to agents' "an agent sees no folder at first"
+has "$(files '{"do":"access","path":"~","may":"look"}')" '"ok":true' "until the person opens it"
+has "$(MAINLIB_KEY="$KEY" mainlib run files read '~/a.txt' 2>&1)" 'mine' "and then reads a file"
+has "$(MAINLIB_KEY="$KEY" mainlib run files trash '~/a.txt' 2>&1)" 'may only look' "but changes nothing"
+mainlib agent remove helper >/dev/null
+
 echo "- Blender, locked away"
 mkdir -p /opt/blender
 # In place of Blender: it says that it works, makes the project, and tries what a bad script would

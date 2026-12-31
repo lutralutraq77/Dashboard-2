@@ -105,13 +105,78 @@ fn files_come_from_the_other_server() {
         json!({ "do": "carry", "paths": pass["paths"], "to": "~", "move": true, "from": from });
     let done = two.main.ask(carry);
     assert_eq!(done["words"], "Moved Films to ~");
-    assert_eq!(done["undo"], false);
+    assert_eq!(done["undo"], true);
     assert!(two.main.read("Films/a.bin") == long);
     assert_eq!(two.main.read("Films/deep/b.txt"), "b");
     assert!(!two.nas.has("Films"));
     // The pass was for once
     let part = json!({ "do": "move-part", "pass": pass["pass"], "op": "list", "from": 0 });
     answer(&two.nas.keeper, &via(Kind::Plugin, false), &part).unwrap_err();
+}
+
+#[test]
+fn what_went_from_server_to_server_can_be_undone() {
+    let two = Two::new(0);
+    two.main.put("one.txt", "1");
+    two.main.put("two.txt", "2");
+    let send = |path: &str, moves: bool, same: &str| {
+        let pass = two.pass(json!({ "do": "pass", "to": "~", "move": moves }));
+        let pass = pass.unwrap();
+        assert_eq!(pass["say"], "~");
+        let into = json!({ "server": "nas", "pass": pass["pass"], "clean": false, "say": "~" });
+        two.main.ask(json!({ "do": "carry", "paths": [path], "to": two.nas.text(""), "move": moves, "same": same, "into": into }))
+    };
+    // A copy is new there, so that is where it can be undone
+    let done = send("~/one.txt", false, "both");
+    assert_eq!(done["words"], "Copied one.txt to nas: ~");
+    assert_eq!(done["undo"], false);
+    assert_eq!(
+        two.nas.ask(json!({ "do": "undo" }))["words"],
+        "Copied one.txt to ~"
+    );
+    assert!(!two.nas.has("one.txt") && two.main.has("one.txt"));
+    // A move is brought back from here
+    assert_eq!(send("~/two.txt", true, "both")["undo"], true);
+    assert!(two.nas.has("two.txt") && !two.main.has("two.txt"));
+    let nothing = two.nas.refused(json!({ "do": "undo" }));
+    assert_eq!(nothing, "There is nothing to undo.");
+    let undo = two.main.ask(json!({ "do": "undo" }));
+    let far = json!([{ "server": "nas", "left": true, "path": two.nas.text("two.txt"), "to": two.main.text("").trim_end_matches('/') }]);
+    assert_eq!(undo["far"], far);
+    let pass = two.pass(json!({ "do": "pass", "paths": [far[0]["path"]], "move": true }));
+    let pass = pass.unwrap();
+    let from = json!({ "server": "nas", "pass": pass["pass"] });
+    let back = two.main.ask(json!({ "do": "carry", "back": true, "paths": pass["paths"], "to": far[0]["to"], "move": true, "same": "both", "from": from }));
+    assert_eq!(
+        back["undo"], false,
+        "taking back is not a change of its own"
+    );
+    assert_eq!(two.main.read("two.txt"), "2");
+    // With another name there it would come back as something else
+    two.nas.put("two.txt", "theirs");
+    send("~/two.txt", true, "both");
+    let why = two.main.refused(json!({ "do": "undo" }));
+    assert!(why.contains("got a new name"), "{why}");
+}
+
+#[test]
+fn a_copy_from_another_server_goes_into_ai_box() {
+    let two = Two::new(0);
+    two.nas.put("plan/a.md", "a");
+    two.nas.put("plan/.env", "TOKEN=1");
+    let pass = two.pass(json!({ "do": "pass", "paths": ["~/plan"], "move": false }));
+    let pass = pass.unwrap();
+    let add = |paths: &Value| json!({ "do": "box", "paths": paths, "project": "site", "new": false, "same": "both", "from": { "server": "nas", "pass": pass["pass"] } });
+    assert_eq!(two.main.refused(add(&json!([]))), "Say what to add.");
+    let done = two.main.ask(add(&pass["paths"]));
+    assert_eq!(
+        done["words"],
+        "Copied plan to site in AI Box. Left out: .env"
+    );
+    let site = two.main.keeper.space.join("projects/site/plan");
+    assert_eq!(std::fs::read_to_string(site.join("a.md")).unwrap(), "a");
+    assert!(!site.join(".env").exists());
+    assert!(two.nas.has("plan/.env"));
 }
 
 #[test]

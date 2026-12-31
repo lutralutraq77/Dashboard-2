@@ -1,0 +1,25 @@
+id: files
+name: Files
+about: Look after the files on this server, copy to a linked one, and choose what agents may see
+icon: share
+version: 0.1.0
+api: 1
+tab: true
+page: index.html
+program: mainlib-files
+always: true      # a long copy goes on after a restart, and the Trash is emptied after 30 days
+network: false
+permissions: [tiles, link, commands]
+tiles:
+  - {type: newest, name: Newest files, about: The newest files in a folder, every: 30, settings: [folder]}
+  - {type: copies, name: Copies, about: What is being copied or moved, every: 5}
+commands:
+  - {use: "list FOLDER", about: What is in a folder, changes: false}
+  - {use: "read FILE", about: The text of a file, changes: false}
+  - {use: "find WORDS FOLDER", about: Finds files by name and by what is in them, changes: false}
+  - {use: "asked ID", about: What came of something that waited for your person, changes: false}
+  - {use: "write FILE [TEXT] [why=\"…\"]", about: Writes a text file. The text can also be the lines below, changes: true}
+  - {use: "move FILE FOLDER [why=\"…\"]", about: Moves a file or a folder, changes: true}
+  - {use: "copy FILE FOLDER [why=\"…\"]", about: Copies a file or a folder, changes: true}
+  - {use: "trash FILE [why=\"…\"]", about: Moves a file or a folder to the Trash, changes: true}
+  - {use: "undo", about: Takes back the last thing that you changed, changes: true}

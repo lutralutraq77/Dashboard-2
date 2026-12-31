@@ -43,6 +43,9 @@ pub struct Far {
     /// It ends in AI Box there.
     #[serde(default)]
     pub clean: bool,
+    /// What the folder there is called, such as `~/Films`.
+    #[serde(default)]
+    pub say: Option<String>,
 }
 
 /// What is wanted.
@@ -86,6 +89,11 @@ impl Order {
             is_back: true,
             ..Self::new(who, &[now], folder, true, Same::Both)
         }
+    }
+
+    /// The other server, if one end is there.
+    fn far(&self) -> Option<&Far> {
+        self.from_far.as_ref().or(self.to_far.as_ref())
     }
 
     fn names(&self) -> Vec<OsString> {
@@ -333,7 +341,8 @@ impl Keeper {
         if let Some(why) = self.closed(&target) {
             return Err(Refusal::new(why));
         }
-        if target.path == self.space.join("projects") && !order.is_back {
+        let by_hand = !order.is_back || order.far().is_some();
+        if target.path == self.space.join("projects") && by_hand {
             return Err(Refusal::new("Only projects belong in here.")
                 .hint("Open one of them, or use Add to AI Box."));
         }
@@ -401,7 +410,8 @@ impl Keeper {
     fn to_words(&self, order: &Order) -> String {
         let target = order.target();
         if let Some(far) = &order.to_far {
-            return format!("{}: {}", far.server, shown(target.as_os_str()));
+            let there = shown(target.as_os_str());
+            return format!("{}: {}", far.server, far.say.as_ref().unwrap_or(&there));
         }
         match self.project_of(&target) {
             Some(project) => format!("{project} in AI Box"),
@@ -792,7 +802,16 @@ impl Keeper {
                     to: one.path.clone(),
                     id: one.id,
                 });
-            } else if order.to_far.is_none() && !order.moves {
+            } else if let Some(other) = order.far().filter(|_| order.moves) {
+                let from = PathBuf::from(from_text(&order.paths[of]));
+                steps.push(Step::Far {
+                    server: other.server.clone(),
+                    left: order.to_far.is_some(),
+                    plain: name_of(&from) == name_of(&one.path) && one.replaced.is_none(),
+                    to: one.path.clone(),
+                    from,
+                });
+            } else if order.to_far.is_none() {
                 steps.extend(made(one));
             }
         }

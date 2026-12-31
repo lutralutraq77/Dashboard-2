@@ -14,12 +14,13 @@ use serde_json::{Value, json};
 
 use crate::{
     folder::words,
-    keeper::{Keeper, lock},
-    paths::{as_text, from_text, to_text},
+    keeper::{Keeper, Who, count, lock},
+    paths::{as_text, from_text, name_of, to_text},
     sides::{Here, Into},
     staging::{Placed, Same},
     store::{Store, now, secret},
     tree::{Entry, Listed, Source},
+    undo::made,
 };
 
 /// A pass that nobody used for this long ends.
@@ -37,6 +38,9 @@ enum For {
     In {
         #[serde(with = "as_text")]
         to: PathBuf,
+        /// What is moved here can only be undone where the move was made.
+        #[serde(default)]
+        moves: bool,
     },
 }
 
@@ -143,8 +147,10 @@ impl Keeper {
                 )
                 .hint("Copy it instead: your own stays complete."));
             }
-            let what = For::In { to };
-            return Ok(json!({ "pass": self.passes.add(server, what)?, "clean": clean }));
+            let say = self.say(&to);
+            let moves = request["move"] == true;
+            let pass = self.passes.add(server, For::In { to, moves })?;
+            return Ok(json!({ "pass": pass, "clean": clean, "say": say }));
         }
         let paths: Vec<String> = get(request, "paths")?;
         let moves = request["move"] == true;
@@ -175,7 +181,7 @@ impl Keeper {
         let pass = self.passes.find(id, server.unwrap_or_default())?;
         match &pass.what {
             For::Out { paths, moves } => self.hand_over(&pass.id, paths, *moves, request),
-            For::In { to } => self.take_in(&pass, to, request),
+            For::In { to, moves } => self.take_in(&pass, to, *moves, request),
         }
     }
 
@@ -235,7 +241,19 @@ impl Keeper {
         }
     }
 
-    fn take_in(&self, pass: &Pass, to: &std::path::Path, request: &Value) -> Answer {
+    /// A copy that came from another server can be undone here, where its files are.
+    fn note_what_came(&self, pass: &Pass, to: &std::path::Path) {
+        let placed: Vec<&Placed> = pass.placed.values().flatten().collect();
+        let what = count(placed.iter().map(|one| name_of(&one.path)));
+        let steps = placed.iter().flat_map(|one| made(one)).collect();
+        self.note(
+            &Who::Person,
+            &format!("Copied {what} to {}", self.say(to)),
+            steps,
+        );
+    }
+
+    fn take_in(&self, pass: &Pass, to: &std::path::Path, moves: bool, request: &Value) -> Answer {
         let op = request["op"].as_str().unwrap_or_default();
         let here = Here::open(self, to, &pass.id)?;
         let entry = || get::<Entry>(request, "entry");
@@ -243,6 +261,9 @@ impl Keeper {
             "end" => {
                 here.clear()?;
                 self.passes.end(&pass.id);
+                if !moves {
+                    self.note_what_came(pass, to);
+                }
                 self.tell();
             }
             "room" => return Ok(json!({ "free": here.room()? })),
@@ -297,7 +318,7 @@ impl Keeper {
         let old = |pass: &&Pass| pass.used + KEPT < now;
         let old: Vec<Pass> = lock(&self.passes.all).iter().filter(old).cloned().collect();
         for pass in old {
-            if let For::In { to } = &pass.what
+            if let For::In { to, .. } = &pass.what
                 && let Ok(here) = Here::open(self, to, &pass.id)
             {
                 let _ = here.clear();

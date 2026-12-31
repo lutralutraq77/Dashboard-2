@@ -129,10 +129,24 @@ export function toast(words, time = 6000) {
   setTimeout(() => el.remove(), time);
 }
 
+/** Chromium gives a text field its focus back after a window closes, but after a click in that window not
+ * its caret, so that typing goes nowhere. Gives what puts both back. */
+function keepCaret() {
+  const field = document.activeElement;
+  if (!field?.matches("textarea, input") || field.selectionStart === null) return () => {};
+  const { selectionStart: from, selectionEnd: to } = field;
+  return () => {
+    if (document.activeElement !== field) return;
+    field.blur();
+    field.focus({ preventScroll: true });
+    field.setSelectionRange(from, to);
+  };
+}
+
 /** A window over the page. `fill(close)` returns what is in it. Returns { dialog, close }. */
 export function openDialog(title, fill, { wide = false } = {}) {
-  const close = () => dialog.close();
-  const dialog = h("dialog", { class: wide ? "large" : "", "aria-label": title, onclose: () => dialog.remove() });
+  const close = () => dialog.close(), caretBack = keepCaret();
+  const dialog = h("dialog", { class: wide ? "large" : "", "aria-label": title, onclose: () => (dialog.remove(), caretBack()) });
   dialog.append(h("header", {}, h("h2", {}, title), h("button", { class: "button square", "aria-label": "Close", onclick: close }, icon("close"))), ...[fill(close)].flat());
   document.body.append(dialog);
   dialog.showModal();

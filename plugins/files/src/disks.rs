@@ -22,6 +22,8 @@ const MOST: usize = 24;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Mount {
     pub at: PathBuf,
+    /// The folder of the disk that is shown there.
+    from: PathBuf,
     /// Linux's number for the disk.
     device: String,
     kind: String,
@@ -55,6 +57,7 @@ pub fn parse(text: &str) -> Vec<Mount> {
         let first: Vec<&str> = first.split(' ').collect();
         Some(Mount {
             at: unescape(first.get(4)?),
+            from: unescape(first.get(3)?),
             device: first.get(2)?.to_string(),
             kind: second.split(' ').next()?.to_string(),
         })
@@ -64,6 +67,17 @@ pub fn parse(text: &str) -> Vec<Mount> {
 
 pub fn mounts() -> Vec<Mount> {
     parse(&fs::read_to_string("/proc/self/mountinfo").unwrap_or_default())
+}
+
+/// Whether a program of systemd sees its own empty folder here instead of the server's `/tmp`.
+pub fn is_own_tmp(path: &Path, mounts: &[Mount]) -> bool {
+    let tmp = ["/tmp", "/var/tmp"]
+        .iter()
+        .find(|tmp| path.starts_with(tmp));
+    tmp.is_some_and(|tmp| {
+        let mount = mounts.iter().rfind(|mount| mount.at == Path::new(tmp));
+        mount.is_some_and(|mount| mount.from.to_string_lossy().contains("/systemd-private-"))
+    })
 }
 
 /// Each disk once, at its shortest path. A disk can be there several times, also because this program
@@ -130,6 +144,18 @@ pub fn top_of(path: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_private_tmp_is_known() {
+        let private = "/systemd-private-1f-mainlib-plugin-files@1000.service-x/tmp";
+        let mounts = parse(&format!(
+            "30 22 8:2 /tmp{private} /tmp rw - ext4 /dev/sda2 rw\n31 22 0:40 / /var/tmp rw - tmpfs tmpfs rw"
+        ));
+        assert!(is_own_tmp(Path::new("/tmp/a/b"), &mounts));
+        assert!(!is_own_tmp(Path::new("/var/tmp"), &mounts));
+        assert!(!is_own_tmp(Path::new("/tmpfiles"), &mounts));
+        assert!(!is_own_tmp(Path::new("/tmp"), &[]));
+    }
 
     const LINES: &str = "\
 22 1 8:2 / / rw,relatime shared:1 - ext4 /dev/sda2 rw

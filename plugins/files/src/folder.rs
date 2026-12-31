@@ -366,7 +366,11 @@ fn plain(name: &OsStr) -> Result<()> {
 
 /// What Linux said, in plain words. `name` is what it was about.
 pub fn words(error: Errno, name: &OsStr) -> Refusal {
-    let name = shown(name);
+    // While something is copied it has no name yet
+    let name = match name.is_empty() {
+        true => "the copy".into(),
+        false => shown(name),
+    };
     let (text, hint) = match error {
         Errno::ENOENT => (
             format!("There is no {name} here."),
@@ -565,6 +569,8 @@ mod tests {
 
     #[test]
     fn errors_are_plain_words() {
+        let full = words(Errno::ENOSPC, os(""));
+        assert_eq!(full.error, "There is no room left for the copy.");
         for (error, part) in [
             (Errno::ENOENT, "There is no a"),
             (Errno::EACCES, "may not"),
