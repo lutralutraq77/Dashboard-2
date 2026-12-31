@@ -59,6 +59,8 @@ pub struct State {
     pub starred: Vec<String>,
     /// What agents may see.
     pub open: Vec<Open>,
+    /// Names of agents that were here.
+    pub known: Vec<String>,
     pub asks: Vec<Ask>,
     /// What came of those, for the agents.
     pub said: Vec<Said>,

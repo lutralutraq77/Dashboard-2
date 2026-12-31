@@ -66,6 +66,7 @@ pub fn answer(keeper: &Arc<Keeper>, caller: &Caller, request: &Value) -> Answer 
             let command: Command = get(request, "command").map_err(|_| {
                 Refusal::new("An agent uses the commands.").hint("Start with: files help")
             })?;
+            keeper.meet(&caller.by.name);
             return keeper.command(&caller.by.name, &command);
         }
         Kind::Person => {}
@@ -182,7 +183,11 @@ fn act(keeper: &Arc<Keeper>, caller: &Caller, what: &str, request: &Value) -> An
                 // Also one that is not there any more
                 None => crate::paths::read(&keeper.home, text(request, "path"))?,
             };
-            keeper.set_access(&path, may)
+            let agent = text(request, "agent");
+            match may {
+                Some(may) if request["new"] == true => keeper.new_access(&path, agent, may),
+                may => keeper.set_access(&path, agent, may),
+            }
         }
         "answer" => keeper.answer_ask(id, request["yes"] == true),
         "pass" => keeper.pass(caller, request),

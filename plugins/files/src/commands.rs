@@ -54,11 +54,11 @@ impl Keeper {
         let verb = command.words.first().map_or("help", String::as_str);
         match verb {
             "help" => Ok(help()),
-            "list" => self.list_for_agent(command.word(1, "list FOLDER")?),
-            "read" => self.read_for_agent(&self.for_agent(command.word(1, "read FILE")?)?),
+            "list" => self.list_for_agent(agent, command.word(1, "list FOLDER")?),
+            "read" => self.read_for_agent(&self.for_agent(agent, command.word(1, "read FILE")?)?),
             "find" => {
                 let usage = "find WORDS FOLDER";
-                self.find_for_agent(command.word(1, usage)?, command.word(2, usage)?)
+                self.find_for_agent(agent, command.word(1, usage)?, command.word(2, usage)?)
             }
             "asked" => self.asked(agent, command.word(1, "asked ID")?),
             "undo" => {
@@ -68,7 +68,7 @@ impl Keeper {
                 let (id, words) = (last.id, last.words);
                 self.want(agent, Want::Undo { id, words, paths }, command.why())
             }
-            _ => self.want(agent, self.wanted(verb, command)?, command.why()),
+            _ => self.want(agent, self.wanted(agent, verb, command)?, command.why()),
         }
     }
 
@@ -80,13 +80,13 @@ impl Keeper {
             "help" | "list" | "read" | "find" | "asked" => self.command("", command),
             "undo" => Err(Refusal::new("This agent has changed nothing yet.")),
             _ => {
-                let state = self.would(&self.wanted(verb, command)?)?;
+                let state = self.would(&self.wanted("", verb, command)?)?;
                 Ok(json!({ "state": state, "note": "Not done, because you only tried it." }))
             }
         }
     }
 
-    fn wanted(&self, verb: &str, command: &Command) -> Result<Want, Refusal> {
+    fn wanted(&self, agent: &str, verb: &str, command: &Command) -> Result<Want, Refusal> {
         let text = |path: &std::path::Path| to_text(path.as_os_str());
         Ok(match verb {
             "write" => {
@@ -98,9 +98,9 @@ impl Keeper {
                     None => command.body.clone(),
                 };
                 // A link would lead somewhere else than it looks
-                let path = self.item_for_agent(named)?;
+                let path = self.item_for_agent(agent, named)?;
                 let path = match path.symlink_metadata() {
-                    Ok(_) => self.for_agent(named)?,
+                    Ok(_) => self.for_agent(agent, named)?,
                     Err(_) => path,
                 };
                 new_name(&to_text(name_of(&path)))?;
@@ -108,8 +108,8 @@ impl Keeper {
             }
             "move" | "copy" => {
                 let usage = format!("{verb} FILE FOLDER");
-                let from = self.item_for_agent(command.word(1, &usage)?)?;
-                let to = self.for_agent(command.word(2, &usage)?)?;
+                let from = self.item_for_agent(agent, command.word(1, &usage)?)?;
+                let to = self.for_agent(agent, command.word(2, &usage)?)?;
                 Want::Carry {
                     paths: vec![text(&from)],
                     to: text(&to),
@@ -117,7 +117,9 @@ impl Keeper {
                 }
             }
             "trash" => Want::Trash {
-                paths: vec![text(&self.item_for_agent(command.word(1, "trash FILE")?)?)],
+                paths: vec![text(
+                    &self.item_for_agent(agent, command.word(1, "trash FILE")?)?,
+                )],
             },
             _ => {
                 return Err(Refusal::new("I do not know that command.").hint("Try files help."));
@@ -125,8 +127,8 @@ impl Keeper {
         })
     }
 
-    fn list_for_agent(&self, text: &str) -> Answer {
-        let path = self.for_agent(text)?;
+    fn list_for_agent(&self, agent: &str, text: &str) -> Answer {
+        let path = self.for_agent(agent, text)?;
         let folder = self.open_folder(&path)?;
         let mut names = folder.names().map_err(|e| words(e, name_of(&path)))?;
         names.sort();
@@ -139,15 +141,15 @@ impl Keeper {
                 Kind::Link => "link",
                 Kind::Other => "other",
             };
-            self.is_open(&path.join(name))
+            self.is_open(agent, &path.join(name))
                 .then(|| json!({ "name": shown(name), "kind": kind, "bytes": data.size, "changed": data.time() }))
         };
         let items: Vec<_> = names.iter().take(MOST_LISTED).filter_map(item).collect();
         Ok(json!({ "folder": self.say(&path), "items": items, "more": more }))
     }
 
-    fn find_for_agent(&self, text: &str, folder: &str) -> Answer {
-        let path = self.for_agent(folder)?;
+    fn find_for_agent(&self, agent: &str, text: &str, folder: &str) -> Answer {
+        let path = self.for_agent(agent, folder)?;
         let folder = self.open_folder(&path)?;
         let end = Instant::now() + Duration::from_secs(12);
         let mut found = Vec::new();
@@ -162,7 +164,7 @@ impl Keeper {
             others: crate::disks::disks(&crate::disks::mounts()),
             hit: &mut hit,
             shut: &mut || {},
-            enter: &|path| self.is_open(path),
+            enter: &|path| self.is_open(agent, path),
             go_on: &|| Instant::now() < end,
         };
         let all = walk.run(&folder);

@@ -170,7 +170,8 @@ impl Keeper {
             "mine": data.owner == nix::unistd::geteuid().as_raw(),
             "closed": self.closed(&folder),
             "disk": self.disk(real.parent().filter(|_| !real.is_dir()).unwrap_or(&real)),
-            "agents": self.open_for(&real).map(|open| open.may),
+            "agents": self.may("", &real),
+            "some": self.differ_here(&real),
             "versions": self.versions.list(&real),
         });
         if data.kind == Kind::Link {
@@ -206,7 +207,8 @@ impl Keeper {
             json!({ "path": "/", "real": "/", "row": row, "people": people, "groups": groups,
             "read": true, "write": top.may_change().is_ok(), "mine": false,
             "closed": self.closed(&top), "disk": self.disk(Path::new("/")),
-            "agents": self.open_for(Path::new("/")).map(|open| open.may), "versions": [] }),
+            "agents": self.may("", Path::new("/")),
+            "some": self.differ_here(Path::new("/")), "versions": [] }),
         )
     }
 
@@ -353,6 +355,7 @@ impl Keeper {
             "trash": self.trash.list().len(),
             "undo": undo.map(|last| json!({ "words": last.words, "when": last.when })),
             "open": state.open,
+            "known": state.known,
             "asks": state.asks.iter().map(|ask| ask.show(self, false)).collect::<Vec<_>>(),
             "jobs": self.jobs.show(),
             "days": crate::trash::KEPT_DAYS,

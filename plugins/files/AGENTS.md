@@ -20,6 +20,7 @@ tries to do more. What it remembers is in `~/.local/state/mainlib/files/`. The T
 - **Every way into AI Box goes past `secrets.rs`**: copies, uploads, new names, saved texts, what comes back from the Trash, and other servers.
   Its rules are those of `src/secrets.rs` in claude-box. Change both together. A copy for a project grows outside of it.
 - **An agent sees only opened folders**, whatever way it asks. `agents.rs` looks at the real place of a file, after all links.
+  `may` is the one place that decides: the nearest folder counts, and there the rule for that agent before the one for all.
 
 Names can be any bytes. In JSON, a byte that is not text is written as in `paths.rs`; never turn a name into text in another way.
 

@@ -21,23 +21,32 @@ use crate::{
 
 /// Questions of one agent that can wait at once.
 const MOST_ASKS: usize = 20;
+/// Names of agents that are remembered.
+const MOST_KNOWN: usize = 100;
+/// Folders on the list, for all agents and for single ones.
+const MOST_OPEN: usize = 200;
 /// Answers that an agent can still ask for.
 const MOST_ANSWERS: usize = 50;
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum May {
+    /// For a folder inside one that is open, or for one agent among others.
+    Nothing,
     Look,
     Ask,
     Change,
 }
 
-/// A folder that is open to agents, with all that is in it.
+/// What agents may do in a folder, with all that is in it.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Open {
     /// As text.
     pub path: String,
     pub may: May,
+    /// Only for the agent with this name. Empty for all of them.
+    #[serde(default)]
+    pub agent: String,
 }
 
 /// What an agent wants to do. All paths are real ones.
@@ -180,21 +189,65 @@ impl Keeper {
         ]
     }
 
-    /// The nearest folder around something that is open to agents.
-    pub fn open_for(&self, path: &Path) -> Option<Open> {
+    /// What one agent may do with something: the rule of the nearest folder around it counts. Where
+    /// that folder has one for all and one for this agent, its own counts. The name "" is for all.
+    pub fn may(&self, agent: &str, path: &Path) -> Option<May> {
         if self.never().iter().any(|never| path.starts_with(never)) {
             return None;
         }
         let state = self.state();
         let around = state.open.iter().filter(|open| {
-            let open = PathBuf::from(from_text(&open.path));
-            path.starts_with(open)
+            let folder = PathBuf::from(from_text(&open.path));
+            path.starts_with(folder) && (open.agent.is_empty() || open.agent == agent)
         });
-        around.max_by_key(|open| open.path.len()).cloned()
+        let nearest = around.max_by_key(|open| (open.path.len(), !open.agent.is_empty()));
+        nearest
+            .map(|open| open.may)
+            .filter(|may| *may > May::Nothing)
     }
 
-    /// Opens a folder to agents, or closes it.
-    pub fn set_access(&self, path: &Path, may: Option<May>) -> Answer {
+    /// The agents for which something else counts here than for all, and what.
+    pub fn differ_here(&self, path: &Path) -> Vec<(String, Option<May>)> {
+        let all = self.may("", path);
+        let mut names: Vec<String> = self.state().open.iter().map(|o| o.agent.clone()).collect();
+        names.sort();
+        names.dedup();
+        let own = names.into_iter().map(|name| (self.may(&name, path), name));
+        own.filter(|(may, _)| *may != all)
+            .map(|(may, name)| (name, may))
+            .collect()
+    }
+
+    /// Keeps the name of an agent that came by, so that a person can choose it.
+    pub fn meet(&self, agent: &str) {
+        let is_new = !self.state().known.iter().any(|known| known == agent);
+        if is_new {
+            self.change(|state| {
+                state.known.push(agent.into());
+                let over = state.known.len().saturating_sub(MOST_KNOWN);
+                state.known.drain(..over);
+            });
+        }
+    }
+
+    /// A new rule never takes the place of one that is there.
+    pub fn new_access(&self, path: &Path, agent: &str, may: May) -> Answer {
+        let (text, name) = (to_text(path.as_os_str()), agent.trim());
+        let mut open = self.state().open.clone().into_iter();
+        if open.any(|open| open.path == text && open.agent == name) {
+            return Err(
+                Refusal::new("There is a rule for that already.").hint("Change it in the list.")
+            );
+        }
+        self.set_access(path, agent, Some(may))
+    }
+
+    /// Makes a rule for a folder, or takes it away. `agent` is the only one it is for, or empty.
+    pub fn set_access(&self, path: &Path, agent: &str, may: Option<May>) -> Answer {
+        let agent = agent.trim();
+        if agent.chars().count() > 64 || agent.chars().any(char::is_control) {
+            return Err(Refusal::new("No agent has a name like that.").field("agent"));
+        }
         let text = to_text(path.as_os_str());
         if may.is_some() {
             self.open_folder(path)?;
@@ -205,14 +258,27 @@ impl Keeper {
                 )));
             }
         }
-        self.change(|state| match may {
-            Some(may) => match state.open.iter_mut().find(|open| open.path == text) {
-                Some(open) => open.may = may,
-                None => state.open.push(Open { path: text, may }),
-            },
-            None => state.open.retain(|open| open.path != text),
+        let is_it = |open: &Open| open.path == text && open.agent == agent;
+        let fits = self.change(|state| {
+            let fits = state.open.len() < MOST_OPEN;
+            match (may, state.open.iter_mut().find(|open| is_it(open))) {
+                (Some(may), Some(open)) => open.may = may,
+                (Some(may), None) if fits => state.open.push(Open {
+                    path: text.clone(),
+                    may,
+                    agent: agent.into(),
+                }),
+                (Some(_), None) => return false,
+                (None, _) => state.open.retain(|open| !is_it(open)),
+            }
+            true
         });
-        Ok(json!({}))
+        match fits {
+            true => Ok(json!({})),
+            false => {
+                Err(Refusal::new("There are too many rules already.").hint("Take some away first."))
+            }
+        }
     }
 
     fn not_open(&self, path: &Path) -> Refusal {
@@ -222,58 +288,70 @@ impl Keeper {
     }
 
     /// What an agent may do with something and everything in it.
-    fn level(&self, path: &Path, whole: bool) -> Result<May, Refusal> {
-        let open = self.open_for(path).ok_or_else(|| self.not_open(path))?;
+    fn level(&self, agent: &str, path: &Path, whole: bool) -> Result<May, Refusal> {
+        let here = self.may(agent, path).ok_or_else(|| self.not_open(path))?;
         if !whole {
-            return Ok(open.may);
+            return Ok(here);
         }
         if self.never().iter().any(|never| never.starts_with(path)) {
             return Err(self.not_open(path));
         }
-        let state = self.state();
-        let inside = state.open.iter().filter(|open| {
-            let open = PathBuf::from(from_text(&open.path));
-            open.starts_with(path)
-        });
-        Ok(inside.map(|open| open.may).fold(open.may, May::min))
+        let below: Vec<PathBuf> = {
+            let state = self.state();
+            let all = state.open.iter().map(|open| from_text(&open.path).into());
+            all.filter(|open: &PathBuf| open.starts_with(path))
+                .collect()
+        };
+        below.iter().try_fold(here, |least, inside| {
+            let may = self.may(agent, inside).ok_or_else(|| {
+                Refusal::new(format!(
+                    "Something in {} is not open to you.",
+                    self.say(path)
+                ))
+                .hint("Name what you need from it one by one.")
+                .code("not_open")
+            })?;
+            Ok(least.min(may))
+        })
     }
 
     /// A folder or file that an agent named, as a real path. One that is not open sounds the same
     /// whether it is there or not.
-    pub fn for_agent(&self, text: &str) -> Result<PathBuf, Refusal> {
-        self.for_agent_as(text, Self::real)
+    pub fn for_agent(&self, agent: &str, text: &str) -> Result<PathBuf, Refusal> {
+        self.for_agent_as(agent, text, Self::real)
     }
 
     /// The same for something itself, also when it is a link.
-    pub fn item_for_agent(&self, text: &str) -> Result<PathBuf, Refusal> {
-        self.for_agent_as(text, Self::item)
+    pub fn item_for_agent(&self, agent: &str, text: &str) -> Result<PathBuf, Refusal> {
+        self.for_agent_as(agent, text, Self::item)
     }
 
     fn for_agent_as(
         &self,
+        agent: &str,
         text: &str,
         find: fn(&Self, &str) -> Result<PathBuf, Refusal>,
     ) -> Result<PathBuf, Refusal> {
         let named = crate::paths::read(&self.home, text)?;
         match find(self, text) {
-            Ok(path) if self.open_for(&path).is_some() => Ok(path),
-            Err(refusal) if self.is_seen(&named) => Err(refusal),
+            Ok(path) if self.is_open(agent, &path) => Ok(path),
+            Err(refusal) if self.is_seen(agent, &named) => Err(refusal),
             _ => Err(self.not_open(&named)),
         }
     }
 
     /// Whether the nearest folder that is really there is open.
-    fn is_seen(&self, path: &Path) -> bool {
+    fn is_seen(&self, agent: &str, path: &Path) -> bool {
         let real = path.ancestors().find_map(|p| p.canonicalize().ok());
-        real.is_some_and(|real| self.open_for(&real).is_some())
+        real.is_some_and(|real| self.is_open(agent, &real))
     }
 
     /// Does what an agent wants, or puts it before the person.
     pub fn want(self: &Arc<Self>, agent: &str, want: Want, why: &str) -> Answer {
-        let level = self.level_of(&want)?;
+        let level = self.level_of(agent, &want)?;
         self.could(&want)?;
         match level {
-            May::Look => Err(self.only_look(&want)),
+            May::Nothing | May::Look => Err(self.only_look(&want)),
             May::Change => self.do_want(agent, &want),
             May::Ask => {
                 let ask = Ask {
@@ -307,10 +385,10 @@ impl Keeper {
 
     /// What would come of it.
     pub fn would(&self, want: &Want) -> Result<&'static str, Refusal> {
-        let level = self.level_of(want)?;
+        let level = self.level_of("", want)?;
         self.could(want)?;
         match level {
-            May::Look => Err(self.only_look(want)),
+            May::Nothing | May::Look => Err(self.only_look(want)),
             May::Ask => Ok("would wait for your person"),
             May::Change => Ok("would be done at once"),
         }
@@ -322,7 +400,7 @@ impl Keeper {
         Refusal::new(format!("Agents may only look in {}.", self.say(folder)))
     }
 
-    fn level_of(&self, want: &Want) -> Result<May, Refusal> {
+    fn level_of(&self, agent: &str, want: &Want) -> Result<May, Refusal> {
         let mut level = May::Change;
         for path in want.paths() {
             let whole = matches!(
@@ -332,14 +410,14 @@ impl Keeper {
             // To copy something, looking at it is enough
             level = level.min(match want {
                 Want::Carry { moves: false, .. } => {
-                    self.level(&path, true)?;
+                    self.level(agent, &path, true)?;
                     May::Change
                 }
-                _ => self.level(&path, whole)?,
+                _ => self.level(agent, &path, whole)?,
             });
         }
         if let Want::Carry { to, .. } = want {
-            level = level.min(self.level(&PathBuf::from(from_text(to)), false)?);
+            level = level.min(self.level(agent, &PathBuf::from(from_text(to)), false)?);
         }
         Ok(level)
     }
@@ -405,10 +483,12 @@ impl Keeper {
             return Ok(json!({ "words": words, "undo": false }));
         }
         // The folders may have been closed since then
-        let good = self.level_of(&ask.want).and_then(|level| match level {
-            May::Look => Err(Refusal::new("Agents may only look there now.")),
-            _ => Ok(()),
-        });
+        let good = self
+            .level_of(&ask.agent, &ask.want)
+            .and_then(|level| match level {
+                May::Nothing | May::Look => Err(Refusal::new("Agents may only look there now.")),
+                _ => Ok(()),
+            });
         let now: Vec<_> = ask.want.paths().iter().map(|path| mark(path)).collect();
         let good = good.and_then(|()| match now == ask.marks {
             true => Ok(()),
@@ -479,7 +559,7 @@ impl Keeper {
     }
 
     /// For the search of an agent: whether it may see something on the way.
-    pub fn is_open(&self, path: &Path) -> bool {
-        self.open_for(path).is_some()
+    pub fn is_open(&self, agent: &str, path: &Path) -> bool {
+        self.may(agent, path).is_some()
     }
 }

@@ -171,3 +171,10 @@ export async function sendFile(ask, to, file, told = () => {}) {
     throw error;
   }
 }
+
+/** The place that someone typed, such as `~/Films`, or `nas: /tank` on a linked server. */
+export function placeOf(text, servers) {
+  const [, name, rest] = /^([\w-]+):\s*(.*)$/s.exec(text.trim()) ?? [];
+  const [id, path] = name && servers.includes(name) ? [name, rest] : ["", text.trim()];
+  return `${id}:${path.replace(/(.)\/+$/, "$1") || "/"}`;
+}

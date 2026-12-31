@@ -337,3 +337,77 @@ fn a_text_of_an_agent_has_an_end() {
         .agent("tidy", &["write", "~/a.txt", &long[1..]])
         .unwrap();
 }
+
+#[test]
+fn one_agent_can_have_rules_of_its_own() {
+    let place = Place::new();
+    for path in ["docs/a.txt", "docs/private/b.txt", "photos/c.txt"] {
+        place.put(path, "x");
+    }
+    let rule = |path: &str, agent: &str, may: &str| {
+        place.ask(json!({ "do": "access", "path": path, "agent": agent, "may": may }));
+    };
+    let list = |agent: &str, path: &str| {
+        let list = place.agent(agent, &["list", path])?;
+        let items = list["items"].as_array().unwrap().iter();
+        Ok::<_, plugin_kit::Refusal>(items.map(|i| i["name"].clone()).collect::<Vec<_>>())
+    };
+    rule("~/docs", "", "look");
+    rule("~/docs", "tidy", "change");
+    rule("~/photos", " tidy ", "look");
+    assert_eq!(list("other", "~/docs").unwrap(), ["a.txt", "private"]);
+    assert!(no(place.agent("other", &["trash", "~/docs/a.txt"])).contains("only look"));
+    list("other", "~/photos").unwrap_err();
+    assert_eq!(list("tidy", "~/photos").unwrap(), ["c.txt"]);
+
+    // The nearest folder counts, for whoever it is, and one can be closed inside an open one
+    rule("~/docs/private", "", "nothing");
+    for agent in ["tidy", "other"] {
+        assert_eq!(list(agent, "~/docs").unwrap(), ["a.txt"]);
+        list(agent, "~/docs/private").unwrap_err();
+        let found = place.agent(agent, &["find", "x", "~/docs"]).unwrap();
+        assert!(!found.to_string().contains("private"), "{found}");
+    }
+    // Not with the folder around it either
+    for words in [&["trash", "~/docs"][..], &["copy", "~/docs", "~/docs"]] {
+        assert!(no(place.agent("tidy", words)).contains("not open to you"));
+    }
+    rule("~/docs/private", "tidy", "look");
+    assert_eq!(list("tidy", "~/docs/private").unwrap(), ["b.txt"]);
+    // One agent can be left out of what is open to all
+    rule("~/docs", "nosy", "nothing");
+    list("nosy", "~/docs").unwrap_err();
+
+    // The page shows who may do something else here
+    let one = place.ask(json!({ "get": "one", "path": "~/docs/a.txt" }));
+    assert_eq!(one["agents"], "look");
+    assert_eq!(one["some"], json!([["nosy", null], ["tidy", "change"]]));
+    let start = place.ask(json!({ "get": "start" }));
+    assert_eq!(start["known"], json!(["other", "tidy", "nosy"]));
+
+    // Taking one rule away leaves the others
+    place.ask(json!({ "do": "access", "path": "~/docs", "agent": "tidy", "may": null }));
+    assert!(no(place.agent("tidy", &["trash", "~/docs/a.txt"])).contains("only look"));
+    // Rules go along with their folder, each for itself
+    rule("~/docs", "tidy", "change");
+    place.ask(json!({ "do": "rename", "path": "~/docs", "name": "papers" }));
+    list("nosy", "~/papers").unwrap_err();
+    place.agent("tidy", &["trash", "~/papers/a.txt"]).unwrap();
+}
+
+#[test]
+fn a_new_rule_takes_the_place_of_none() {
+    let place = Place::new();
+    place.dir("docs");
+    let new = |agent: &str| json!({ "do": "access", "path": "~/docs", "agent": agent, "may": "look", "new": true });
+    place.ask(json!({ "do": "access", "path": "~/docs", "agent": "", "may": "nothing" }));
+    assert!(place.refused(new("")).contains("already"));
+    place.ask(new("tidy"));
+    assert!(place.refused(new("tidy")).contains("already"));
+    assert!(place.refused(new(&"x".repeat(65))).contains("No agent"));
+    let missing = json!({ "do": "access", "path": "~/none", "may": "look", "new": true });
+    assert!(place.refused(missing).contains("There is no"));
+    let open = &place.ask(json!({ "get": "start" }))["open"];
+    assert_eq!(open[0]["may"], "nothing");
+    assert_eq!(open.as_array().unwrap().len(), 2);
+}

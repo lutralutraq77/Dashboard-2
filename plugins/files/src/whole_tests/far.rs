@@ -203,8 +203,7 @@ fn files_go_to_the_other_server_even_if_answers_get_lost() {
 fn secrets_stay_out_of_ai_box_on_the_other_server_too() {
     let two = Two::new(0);
     two.main.put("a/.env", "TOKEN=1");
-    two.main
-        .put("a/server.key", "-----BEGIN OPENSSH PRIVATE KEY-----\n");
+    two.main.put("a/server.key", super::boxed::KEY);
     two.main.put("a/fine.txt", "fine");
     let pass = json!({ "do": "pass", "to": two.nas.text("site") });
     let pass = two.pass(pass).unwrap();

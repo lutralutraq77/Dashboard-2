@@ -62,7 +62,8 @@ dashboard, with real files, on one server or two, and that nothing is ever half 
 4. In progress, waiting to be merged: editing a text, with earlier versions and a question when someone else changed it.
 5. In progress, waiting to be merged: a second server, also for copies between the two.
 6. In progress, waiting to be merged: adding copies to AI Box, without passwords and keys.
-7. In progress, waiting to be merged: agents, which see only what you open and ask before each change, and two tiles.
+7. In progress, waiting to be merged: agents, which see only what you open and ask before each change, with rules for all
+   or for one of them, and two tiles.
 
 Changing files that belong to the system or to others is not part of it. They can only be looked at.
 

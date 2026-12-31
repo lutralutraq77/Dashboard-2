@@ -73,7 +73,11 @@ impl Keeper {
             }
         }
         for one in open {
-            match state.open.iter_mut().find(|other| other.path == one.path) {
+            match state
+                .open
+                .iter_mut()
+                .find(|other| (&other.path, &other.agent) == (&one.path, &one.agent))
+            {
                 Some(other) => other.may = other.may.min(one.may),
                 None => state.open.push(one),
             }

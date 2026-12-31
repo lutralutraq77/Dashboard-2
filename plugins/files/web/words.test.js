@@ -1,12 +1,19 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { PART, count, differ, fromBase64, inOrder, inSight, isIn, join, kindOf, looksLikeText, nameOf, parent, readCommand, rightsOf, sendFile, shown, size, split, steps, toBase64, when } from "./words.js";
+import { PART, count, differ, fromBase64, inOrder, inSight, isIn, join, kindOf, looksLikeText, nameOf, parent, placeOf, readCommand, rightsOf, sendFile, shown, size, split, steps, toBase64, when } from "./words.js";
 
 test("places come apart and together", () => {
   assert.deepEqual(split("nas:/a:b"), ["nas", "/a:b"]);
   assert.deepEqual([nameOf(":/a/b.txt"), nameOf(":/"), parent(":/a/b"), parent("nas:/a"), parent(":/")], ["b.txt", "/", ":/a", "nas:/", ":/"]);
   assert.deepEqual([join(":/", "a"), join(":/a", "b")], [":/a", ":/a/b"]);
   assert.deepEqual([isIn(":/ab", ":/a"), isIn(":/a/b", ":/a"), isIn(":/a", ":/"), isIn("nas:/a", ":/")], [false, true, true, false]);
+});
+
+test("a typed place can be on a linked server", () => {
+  const at = (text) => placeOf(text, ["", "nas"]);
+  assert.deepEqual([at(" ~/Films/ "), at("nas: /tank"), at("nas:~"), at("nas:"), at("/")], [":~/Films", "nas:/tank", "nas:~", "nas:/", ":/"]);
+  // Only the names of servers count, because a folder may have a colon too
+  assert.equal(at("old:stuff"), ":old:stuff");
 });
 
 test("the steps to a place begin at home or at the server", () => {

@@ -3,8 +3,8 @@
 import { addToBox, boxServer, carry, change, names } from "./doing.js";
 import { lines } from "./edit.js";
 import { fill, h, icon, inWords, openDialog, square, tell, toast, wrong } from "./pieces.js";
-import { ask, boxOf, draw, homeNow, homeOf, look, now, ready, refresh, say, v, visible } from "./store.js";
-import { count, isFolder, join, nameOf, parent, pathOf, readCommand, rightsOf, sendFile, serverOf, shown, size } from "./words.js";
+import { ask, boxOf, draw, homeNow, homeOf, look, now, ready, refresh, say, server, v, visible } from "./store.js";
+import { count, isFolder, join, nameOf, parent, pathOf, placeOf, readCommand, rightsOf, sendFile, serverOf, shown, size } from "./words.js";
 
 /** Asks where to copy or move some things. */
 export function choose(items, move) {
@@ -201,21 +201,40 @@ export async function lookAt(item, allow, decline) {
     h("footer", {}, h("button", { class: "button", onclick: () => (shut(), decline(item)) }, "Decline"), h("button", { class: "button main", onclick: () => (shut(), allow(item)) }, "Allow once"))], { wide: item.after !== undefined });
 }
 
-export const MAY = { look: "May look", ask: "May look, asks before each change", change: "May change without asking" };
+export const MAY = { nothing: "See nothing here", look: "May look", ask: "May look, asks before each change", change: "May change without asking" };
 export function agents() {
-  const box = h("ul", { class: "fi-access" });
-  const open = () => ready().flatMap(({ id, start }) => start.open.map((entry) => ({ ...entry, at: `${id}:${entry.path}` })));
-  async function set(at, may) {
-    await change(serverOf(at), { do: "access", path: pathOf(at), may });
+  const box = h("ul", { class: "fi-access" }), trouble = h("p", { class: "fi-wrong", role: "alert" });
+  // One folder after the other, and in each the rule for all before those for one agent
+  const open = () => ready().flatMap(({ id, start }) => start.open.map((entry) => ({ ...entry, at: `${id}:${entry.path}` })).sort((a, b) => a.path.localeCompare(b.path) || a.agent.localeCompare(b.agent)));
+  async function set(at, agent, may) {
+    await change(serverOf(at), { do: "access", path: pathOf(at), agent, may });
     show();
   }
-  const row = ({ at, may }) => h("li", {}, h("span", {}, say(at)),
-    h("select", { class: "input", "aria-label": `What agents may do in ${say(at)}`, onchange: (e) => set(at, e.target.value) }, Object.entries(MAY).map(([value, words]) => h("option", { value, selected: value === may }, words))),
-    square(`Close ${say(at)} to agents`, "close", () => set(at, null)));
+  const row = ({ at, agent, may }) => {
+    const who = agent || "all agents", known = !agent || server(serverOf(at)).start.known.includes(agent);
+    return h("li", {}, h("span", {}, say(at), h("small", { class: "muted" }, agent ? `Only ${agent}${known ? "" : ", which was never here"}` : "All agents")),
+      h("select", { class: "input", "aria-label": `What ${who} may do in ${say(at)}`, onchange: (e) => set(at, agent, e.target.value) }, Object.entries(MAY).map(([value, words]) => h("option", { value, selected: value === may }, words))),
+      square(`Take away the rule for ${who} in ${say(at)}`, "close", () => set(at, agent, null)));
+  };
   const show = () => fill(box, open().map(row), !open().length && h("li", { class: "muted" }, "Agents see no files at all."));
-  const place = v.at === "trash" ? null : v.at;
-  const add = () => (open().some(({ at }) => at === place || at === `${serverOf(place)}:${now.list?.real}`) ? toast("That folder is on the list already.") : set(place, "look"));
-  const here = h("button", { class: "button", disabled: !place, onclick: add }, icon("plus"), `Add ${place ? say(place) : "a folder"}`);
+  const place = v.at === "trash" ? homeNow() : v.at;
+  const names = [...new Set(ready().flatMap(({ start }) => start.known))].sort();
+  const where = h("input", { class: "input", id: "agents-folder", value: say(place), spellcheck: "false", autocapitalize: "off", autocomplete: "off" });
+  const whom = h("input", { class: "input", id: "agents-name", placeholder: "All agents", list: "agents-known", spellcheck: "false", autocapitalize: "off", autocomplete: "off" });
+  async function add(event) {
+    event.preventDefault();
+    // Letters that cannot be shown stay what they are, as long as nothing else was typed
+    const at = where.value === say(place) ? place : placeOf(where.value, ready().map(({ id }) => id)), agent = whom.value.trim();
+    trouble.textContent = "";
+    try {
+      await ask(serverOf(at), { do: "access", path: pathOf(at), agent, may: "look", new: true });
+    } catch (error) {
+      return (trouble.textContent = inWords(error));
+    }
+    await refresh(serverOf(at));
+    show();
+  }
+  const more = h("form", { class: "fi-rule", onsubmit: add }, h("label", {}, "Folder", where), h("label", {}, "For", whom), h("datalist", { id: "agents-known" }, names.map((value) => h("option", { value }))), h("button", { class: "button" }, icon("plus"), "Add"));
   const line = h("input", { class: "input", id: "cmd", value: "files list ~/Downloads", "aria-label": "A command", spellcheck: "false", autocapitalize: "off", autocomplete: "off" }), out = h("pre", { tabindex: "0" });
   async function run(event) {
     event?.preventDefault();
@@ -228,7 +247,7 @@ export function agents() {
     out.textContent = JSON.stringify(answer, null, 1);
   }
   openDialog("What agents may see and do", () => [
-    h("p", { class: "muted" }, "An agent sees only these folders. What it deletes goes to the Trash, and you can undo what it changed."), box, here,
+    h("p", { class: "muted" }, "An agent sees only these folders. The nearest folder counts, and in the same one the rule for one agent before that for all. What it deletes goes to the Trash, and you can undo what it changed."), box, more, trouble,
     h("h3", {}, "The commands they use"), h("form", { class: "copy", onsubmit: run }, line, h("button", { class: "button" }, "Run")), out], { wide: true });
   show();
   run();

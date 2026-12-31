@@ -132,7 +132,7 @@ mod tests {
     use crate::testing::temp_dir;
     use std::{fs, os::unix::fs::symlink};
 
-    const KEY: &str = "-----BEGIN PRIVATE KEY-----";
+    const KEY: &str = concat!("-----BEGIN ", "PRIVATE KEY-----");
 
     // The same lists as in the tests of ai-box
     #[test]

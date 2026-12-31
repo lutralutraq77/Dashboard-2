@@ -107,6 +107,8 @@ dialog p + .fi-tree, dialog label + .input { margin-top: 6px; }
 #toasts { inset: auto auto 52px 50%; transform: translateX(-50%); }
 .toast:nth-last-child(n+4) { display: none; }
 .fi-access { margin-top: 10px; }
+.fi-access li small { display: block; font-size: .93em; }
+.fi-rule { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; margin-top: 10px; } .fi-rule label { flex: 1 1 150px; min-width: 0; } .fi-rule label:first-child { flex: 3 1 240px; } .fi-rule .input { width: 100%; margin-top: 4px; }
 .fi-upload { width: min(420px, calc(100vw - 24px)); }
 .fi-drop { display: grid; justify-items: center; gap: 10px; margin-top: 10px; padding: 26px 16px; border: 2px dashed var(--edge); border-radius: var(--corners); background: var(--button); text-align: center; }
 .fi-drop > .icon { width: 26px; height: 26px; color: var(--muted); }

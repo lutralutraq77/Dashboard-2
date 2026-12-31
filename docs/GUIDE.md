@@ -328,8 +328,12 @@ you can change what is yours, and only look at what belongs to the system.
 - **Nothing is gone at once.** What you delete lies in the Trash for 30 days. Undo takes back the last 20 changes, one by one. A text
   that you edit keeps its last ten versions.
 - **Add to AI Box** gives Claude a copy in one project. Yours stays as it is. Files with passwords or keys, and links, stay out.
-- **Agents** with a key of yours see nothing until you open a folder to them, under Agents at the bottom left. By default they may then only look. They
-  can also ask before each change, and you see a line with Allow once and Decline at the top of the page. The commands are in `help files`.
+- **Agents** with a key of yours see nothing until you open a folder to them, under Agents at the bottom left. Type any folder there, such
+  as `/srv/media` or `nas: /tank`. By default they may then only look. They can also ask before each change, and you see a line with Allow
+  once and Decline at the top of the page. The commands are in `help files`.
+- **A rule can be for one agent.** Give its name (the one from `mainlib agent add NAME`) beside the folder. The nearest folder counts, and
+  in the same folder the rule for one agent comes before the one for all. "See nothing here" closes a folder inside an open one, or keeps
+  one agent out.
 - **For another server**, that server needs the plugin too, and a key made with `--agents` and `--allow-once`. See
   [Agents and workflows on either server](#agents-and-workflows-on-either-server).
 

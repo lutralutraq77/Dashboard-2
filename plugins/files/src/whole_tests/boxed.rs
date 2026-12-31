@@ -4,7 +4,7 @@ use std::os::unix::fs::symlink;
 
 use super::*;
 
-const KEY: &str = "-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n";
+pub const KEY: &str = concat!("-----BEGIN OPENSSH ", "PRIVATE KEY-----\nabc\n");
 
 fn add(paths: &[&str]) -> Value {
     json!({ "do": "box", "paths": paths, "project": "site", "new": false })

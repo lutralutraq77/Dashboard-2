@@ -100,7 +100,7 @@ function about(at, row, one, counted) {
     facts([
       ["Kind", kindOf(row.name, row.kind, isText)[1]], ["Size", isFile ? size(row.size) : folder ? total : "–"], one?.leads && ["Leads to", shown(one.leads)], ["Changed", when(row.time)], ["Owner", `${row.owner}, group ${row.group}`], ["Folder", say(parent(at))],
       disk?.size && ["Disk", `${size(disk.free)} free of ${size(disk.size)}`],
-      one && (one.box ? ["AI Box", one.box.hidden ? "Hidden from Claude" : `Claude sees it in ${shown(one.box.project)}`] : !projectOf(at) && ["Agents", one.agents ? MAY[one.agents] : "See nothing here"]),
+      one && (one.box ? ["AI Box", one.box.hidden ? "Hidden from Claude" : `Claude sees it in ${shown(one.box.project)}`] : !projectOf(at) && ["Agents", [one.agents ? MAY[one.agents] : "See nothing here", ...(one.some ?? []).map(([name, may]) => h("div", {}, `${name}: ${(may ? MAY[may] : "Sees nothing here").toLowerCase()}`))]]),
     ]),
     one?.versions?.length > 0 && h("div", {}, h("h3", {}, "Earlier versions"), h("ul", { class: "fi-old" }, one.versions.map((old) => h("li", {}, h("span", {}, when(old.when)), h("button", { class: "button small", onclick: () => lookAtOld(at, old, one.write) }, "Look"))))),
   ];
