@@ -1351,7 +1351,7 @@ impl Boxes {
                 }
             }
             let line = chat::line(&line, 500);
-            if let Some(reason) = reason(&line).filter(|one| !reasons.contains(one)) {
+            if let Some(reason) = trouble_in(&line).filter(|one| !reasons.contains(one)) {
                 reasons.push(reason);
                 reasons.truncate(6);
             }
@@ -1561,7 +1561,7 @@ fn listed(value: &Value) -> BTreeSet<String> {
 }
 
 /// The words of a line in which apt-get or npm says what went wrong. Docker puts numbers before it.
-fn reason(line: &str) -> Option<String> {
+fn trouble_in(line: &str) -> Option<String> {
     let at = |mark: &str| {
         let at = line.find(mark)?;
         let before = &line[..at];
@@ -1630,7 +1630,7 @@ mod tests {
             ("CACHE: yes", None),
             ("", None),
         ] {
-            assert_eq!(reason(line).as_deref(), words, "{line}");
+            assert_eq!(trouble_in(line).as_deref(), words, "{line}");
         }
     }
 

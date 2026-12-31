@@ -5,9 +5,9 @@ use super::*;
 /// The stand-in for an ai-box that knows extra tools.
 fn with_tools() -> Server {
     let server = Server::start();
-    let more = r#""program tools") say '{"groups":[{"name":"go","about":"Go","packages":"golang"}],"chosen":["go"]}' ;;
+    let more = r##""program tools") say '{"groups":[{"name":"go","about":"Go","packages":"golang"}],"chosen":["go"]}' ;;
 "tools "*) echo "${*:2}" >>"$here/tools"; [ "$2" = nope ] && { echo "#8 1.5 E: Unable to locate package nope" >&2; fail "Building the box failed."; }; true ;;
-"program state")"#;
+"program state")"##;
     let text = include_str!("../stand-in.sh").replacen("\"program state\")", more, 1);
     script(&server.tools.join("ai-box"), &text);
     server
