@@ -104,7 +104,28 @@ export async function takeOut(ask, id, path, says = () => {}) {
   return new Blob(parts);
 }
 
-/** A field in the page only knows one kind of line end. This gives the file its own back. */
-export const asBefore = (text, old) => (old.includes("\r\n") ? text.replace(/\r?\n/g, "\r\n") : text);
+const ENDS = /(\r\n|\r|\n)/;
+/**
+ * A field in the page only knows one kind of line end. This gives the file its own back: each line that
+ * is still there keeps its end, and new lines get the one that the line before them had.
+ */
+export function asBefore(text, old) {
+  if (!old.includes("\r")) return text;
+  // Lines and their ends take turns
+  const [now, was] = [text, old].map((all) => all.split(ENDS));
+  const [n, m] = [now.length, was.length];
+  let from = 0;
+  while (from < n && from < m && now[from] === was[from]) from += 2;
+  let back = 0;
+  while (back + from < Math.min(n, m) && now[n - 1 - back] === was[m - 1 - back]) back += 2;
+  const usual = was[1];
+  for (let at = 1; at < n; at += 2) {
+    // The end behind the last lines belongs to the line before it
+    if (at < from) now[at] = was[at];
+    else if (at > n - 1 - back) now[at] = was[at + m - n];
+    else now[at] = was[Math.min(at, m - 2)] ?? usual;
+  }
+  return now.join("");
+}
 /** Whether what is in the field differs from the file. */
 export const isOther = (typed, old) => asBefore(typed, old) !== old;

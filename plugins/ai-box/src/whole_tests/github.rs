@@ -322,3 +322,45 @@ fn a_new_project_is_empty_or_a_copy() {
     assert!(!server.files.git("copy").exists());
     assert!(space.join("Copy/kim").exists(), "the folder stays");
 }
+
+#[test]
+fn half_a_copy_does_not_stay() {
+    let server = Server::start();
+    server.far();
+    let space = server.tools.join("space");
+    fs::create_dir(&space).unwrap();
+    server.good(json!({ "do": "check" }));
+    // It arrives, but no disk can hold a file with such a name
+    let blob = server.far_git(&["hash-object", "-w", "/dev/null"]);
+    let entry = format!("100644,{blob},{}", "x".repeat(300));
+    server.far_git(&["update-index", "--add", "--cacheinfo", &entry]);
+    let tree = server.far_git(&["write-tree"]);
+    let who = ["-c", "user.name=Kim", "-c", "user.email=kim@example.com"];
+    let commit = server.far_git(&[&who[..], &["commit-tree", &tree, "-m", "long"]].concat());
+    server.far_git(&["update-ref", "refs/heads/main", &commit]);
+
+    server.good(json!({ "do": "new", "name": "Copy", "address": ADDRESS }));
+    wait_for("the end", || server.all()["server"]["work"]["kind"] == "");
+    assert_eq!(server.all()["server"]["failed"]["kind"], "copy");
+    assert_eq!(server.all()["projects"].as_array().unwrap().len(), 1);
+    assert!(!space.join("Copy").exists());
+}
+
+#[test]
+fn commits_that_could_not_be_taken_in_can_be_got_again() {
+    let server = with_versions(&[("a", "1\n")]);
+    server.far();
+    server.good(json!({ "do": "remote", "id": "site", "address": ADDRESS }));
+    let ready = server.compare();
+    server.sync(json!({ "do": "send", "head": ready["head"] }));
+    server.somebody("kim");
+    server.compare();
+    // A name in the way of the one that git needs
+    server.git(&["update-ref", "-d", "refs/remotes/origin/main"]);
+    server.git(&["update-ref", "refs/remotes/origin/main/x", "HEAD"]);
+    let sync = server.sync(json!({ "do": "fetch" }));
+    assert!(sync["failed"].as_str().unwrap().contains("git"), "{sync}");
+    server.git(&["update-ref", "-d", "refs/remotes/origin/main/x"]);
+    assert_eq!(server.sync(json!({ "do": "fetch" }))["done"], "new");
+    assert_eq!(server.text("kim"), "from Kim\n");
+}

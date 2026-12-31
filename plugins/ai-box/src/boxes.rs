@@ -26,7 +26,9 @@ use crate::{
     past,
     planning::{self, Permission},
     record::{Choice, Entry, Project, cut, new_id},
-    settings::{LINE, LONG, MESSAGE, PROGRAM, RESEARCH, SHORT, TO_CLOSE, TO_END, TOOL_TEXT},
+    settings::{
+        LINE, LONG, MESSAGE, PROGRAM, RESEARCH, SHORT, TO_CLOSE, TO_END, TO_SYNC, TOOL_TEXT,
+    },
     shell::Shell,
     sites,
     uploads::{self, Uploads},
@@ -215,7 +217,8 @@ impl Boxes {
 
     /// The person's own git. See `Outside::git`.
     pub(crate) fn git(&self, folder: &Path, args: &[&str]) -> Result<String, String> {
-        self.outside.git(&self.files.home, folder, "none", args)
+        self.outside
+            .git(&self.files.home, folder, "none", args, TO_SYNC)
     }
 
     pub(crate) fn state(&self) -> MutexGuard<'_, State> {

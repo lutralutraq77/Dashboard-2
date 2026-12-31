@@ -203,7 +203,7 @@ def do_remove(ask):
 
 def git(*args, given=None, good=(0,), env=None):
     """Runs git. No program that the project names, except what git itself needs."""
-    words = ["git", "-c", "core.quotepath=off", "-c", "core.fsmonitor=false", "-c", "commit.gpgsign=false", *args]
+    words = ["git", "-c", "core.quotepath=off", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", *args]
     more = {"GIT_LITERAL_PATHSPECS": "1", "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C.UTF-8", **(env or {})}
     done = subprocess.run(words, input=given, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env={**os.environ, **more})
     if done.returncode not in good:
@@ -226,6 +226,16 @@ def branch():
     return done.stdout.decode(errors="replace").strip() or None
 
 
+def is_joined(path):
+    """Whether a file that both sides changed is text without git's marks around the two sides."""
+    try:
+        with open(place(path, last=False), "rb") as file:
+            text = file.read()
+    except (No, OSError):
+        return False
+    return b"\0" not in text and not any(line.startswith((b"<<<<<<< ", b">>>>>>> ")) for line in text.splitlines())
+
+
 def changed(hidden):
     """Every file that is not as in the last commit. Hidden files look empty here, so they are left out."""
     parts = git("status", "--porcelain=v2", "-z", "--untracked-files=all").split(b"\0")
@@ -245,7 +255,9 @@ def changed(hidden):
             old = parts[at].decode(errors="surrogateescape")
             at += 1
         elif part[:1] == "u":
-            path, old, state = part.split(" ", 10)[10], None, "clash"
+            path, old = part.split(" ", 10)[10], None
+            # Someone may have joined the two sides in the file, which git only hears of when it is added
+            state = "changed" if part[2:4] in ("UU", "AA") and is_joined(path) else "clash"
         elif part[:1] == "?":
             path, old, state = part[2:], None, "new"
         else:
@@ -345,7 +357,7 @@ def do_commit(ask):
     picked = [files[path] for path in ask["paths"] if path in files]
     if not picked:
         raise No("There is nothing to commit.", "gone")
-    if any(one["state"] == "clash" for one in picked) and not ask.get("clash"):
+    if any(one["state"] == "clash" for one in picked):
         raise No("Claude has to finish the merge first: some files hold both sides.", "clash")
     paths = [path for one in picked for path in (one["old"], one["path"]) if path]
     given = "\0".join(paths).encode(errors="surrogateescape")
@@ -360,6 +372,16 @@ def do_commit(ask):
     words = ["commit", "--quiet", "--no-verify", "-m", ask["text"]]
     folder = git("rev-parse", "--absolute-git-dir").decode().strip()
     if os.path.exists(os.path.join(folder, "MERGE_HEAD")):
+        # Here git takes all that is staged, so that has to be what the person sees and picked
+        staged = set(git("diff", "--cached", "--name-only", "-z", "--no-renames").decode(errors="surrogateescape").split("\0"))
+        for path in staged & set(ask["hidden"]):
+            sides = [git("rev-parse", "--verify", "--quiet", side + path, good=(0, 1, 128)) for side in (":", "HEAD:", "MERGE_HEAD:")]
+            if sides[0] not in sides[1:]:
+                git("restore", "--staged", "--source=HEAD", "--", path)
+        others = [one for one in list(files.values())[:FILES] if one not in picked]
+        for one in others:
+            if one["state"] == "clash" or staged & {one["path"], one["old"]}:
+                raise No("Two sides are being joined, so all of it goes into one commit. Pick %s as well." % one["path"], "joining")
         git(*words, env=env)
     else:
         git(*words, *from_here, given=given, env=env)
@@ -398,8 +420,10 @@ def do_take(ask):
     path = upload(ask["item"])
     theirs = "refs/remotes/origin/" + ask["branch"]
     if os.path.exists(path):
-        git("fetch", "--quiet", "--no-tags", "--no-write-fetch-head", path, "+refs/box/in:" + theirs)
-        os.unlink(path)
+        try:
+            git("fetch", "--quiet", "--no-tags", "--no-write-fetch-head", path, "+refs/box/in:" + theirs)
+        finally:
+            os.unlink(path)
     tip = ref(theirs)
     if tip is None:
         raise No("The commits did not arrive.")

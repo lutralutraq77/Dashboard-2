@@ -56,7 +56,9 @@ let last = "";
 export function followSync() {
   const project = chosen();
   const now = `${project?.id} ${project?.sync?.busy ?? ""} ${project?.sync?.done ?? ""}`;
-  if (now !== last && project?.sync?.done) refresh();
+  const { done, ready } = project?.sync ?? {};
+  // Claude may have made commits since this was loaded
+  if (now !== last && (done || (ready && ready.head !== here().now?.head))) refresh();
   last = now;
 }
 

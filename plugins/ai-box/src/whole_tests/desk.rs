@@ -467,3 +467,77 @@ fn a_box_that_does_not_open_says_why() {
     assert_eq!(refused.error, "The box closed. The network guard is off.");
     assert_eq!(refused.code.as_deref(), Some("closed"));
 }
+
+/// Two sides that changed the same line of `a`. Theirs also has `new`.
+fn with_a_clash() -> Server {
+    let server = with_versions(&[("a", "1\n"), ("b", "1\n"), (".env", "KEY=1\n")]);
+    server.git(&["checkout", "--quiet", "-b", "theirs"]);
+    server.write("a", "theirs\n");
+    server.write("new", "x\n");
+    server.git(&["add", "--all"]);
+    server.git(&["commit", "--quiet", "-m", "theirs"]);
+    server.git(&["checkout", "--quiet", "main"]);
+    server.write("a", "mine\n");
+    server.git(&["commit", "--quiet", "-am", "mine"]);
+    let merge = std::process::Command::new("git")
+        .args(["merge", "--quiet", "theirs"])
+        .current_dir(server.folder())
+        .output();
+    assert!(!merge.unwrap().status.success());
+    server
+}
+
+#[test]
+fn two_sides_that_were_joined_by_hand_can_be_committed() {
+    let server = with_a_clash();
+    let commit = |paths: &[&str]| json!({ "paths": paths, "text": "Join" });
+    assert_eq!(server.changes(), [pair("new", "new"), pair("clash", "a")]);
+    assert_eq!(server.code("commit", "", commit(&["a", "new"])), "clash");
+    assert_eq!(server.code("commit", "", commit(&["new"])), "joining");
+    server.write("a", "both\n");
+    assert_eq!(server.changes(), [pair("new", "new"), pair("changed", "a")]);
+    // What is left out would go in unseen, or be lost
+    assert_eq!(server.code("commit", "", commit(&["a"])), "joining");
+    // But not what has nothing to do with it
+    server.write("b", "2\n");
+    server.does("commit", "", commit(&["a", "new"])).unwrap();
+    assert_eq!(server.git(&["show", "HEAD:a"]), "both");
+    assert_eq!(
+        server.git(&["rev-parse", "HEAD^2"]),
+        server.git(&["rev-parse", "theirs"])
+    );
+    assert_eq!(server.changes(), [pair("changed", "b")]);
+}
+
+#[test]
+fn a_merge_never_takes_a_hidden_file_along() {
+    let server = with_a_clash();
+    server.write("a", "both\n");
+    // In the box it looks empty, and Claude adds everything
+    server.write(".env", "");
+    server.git(&["add", "--all"]);
+    let commit = json!({ "paths": ["a", "new"], "text": "Join" });
+    server.does("commit", "", commit).unwrap();
+    assert_eq!(server.git(&["show", "HEAD:.env"]), "KEY=1");
+}
+
+#[test]
+fn no_hook_runs_for_a_commit_from_the_page() {
+    let server = with_versions(&[("a", "1\n")]);
+    for hook in [
+        "pre-commit",
+        "prepare-commit-msg",
+        "commit-msg",
+        "post-commit",
+    ] {
+        crate::testing::script(
+            &server.folder().join(".git/hooks").join(hook),
+            "touch ../hooked; touch hooked; exit 0",
+        );
+    }
+    server.write("a", "2\n");
+    server
+        .does("commit", "", json!({ "paths": ["a"], "text": "Two" }))
+        .unwrap();
+    assert!(!server.folder().join("hooked").exists());
+}

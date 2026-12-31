@@ -5,7 +5,15 @@
 //! and a bare repository that only this program writes. From there the person's own git sends them,
 //! after they saw what will be sent. Claude and agents can't do any of this.
 
-use std::{fs, path::Path, sync::Arc, thread};
+use std::{
+    fs,
+    path::Path,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+    thread,
+};
 
 use plugin_kit::Refusal;
 use serde::Serialize;
@@ -20,6 +28,8 @@ use crate::{
 
 /// The ways that lead outside. The tests have no network, only folders.
 const PROTOCOLS: &str = if cfg!(test) { "file" } else { "https:ssh" };
+/// Ends a connection that went silent, and never waits for someone to type.
+const SSH: &str = "core.sshCommand=ssh -o BatchMode=yes -o ConnectTimeout=30 -o ServerAliveInterval=15 -o ServerAliveCountMax=4";
 /// Most commits and files that are listed.
 const MOST: usize = 200;
 /// How much of a pack goes into the box at once, before it becomes letters.
@@ -171,10 +181,23 @@ impl Between<'_> {
         let boxes = self.boxes;
         // Slow is fine, but not when nothing comes any more
         let slow = ["-c", "http.lowSpeedLimit=100", "-c", "http.lowSpeedTime=60"];
-        let all: Vec<&str> = slow.iter().chain(args).copied().collect();
-        boxes
-            .outside()
-            .git(&boxes.files.home, &self.folder, protocols, &all)
+        let mut all = slow.to_vec();
+        // The same for ssh, unless the person has a command of their own for it
+        if protocols == PROTOCOLS
+            && boxes
+                .git(&self.folder, &["config", "core.sshCommand"])
+                .is_err()
+        {
+            all.extend(["-c", SSH]);
+        }
+        all.extend(args);
+        boxes.outside().git(
+            &boxes.files.home,
+            &self.folder,
+            protocols,
+            &all,
+            TO_SYNC * 3,
+        )
     }
 
     fn git(&self, args: &[&str]) -> Result<String, String> {
@@ -535,18 +558,21 @@ impl Boxes {
         let mut args = vec!["bundle", "create", "--quiet", &path, "refs/box/in"];
         args.extend(without.as_deref());
         let new = between.commits("refs/box/in", &head.into_iter().collect::<Vec<_>>())?;
+        // A name of its own, so that what is left of one that failed is not in the way
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let item = format!("in{}", NEXT.fetch_add(1, Ordering::Relaxed));
         if !new.is_empty() {
             between.git(&args)?;
-            let sent = self.pack_in(id, &file);
+            let sent = self.pack_in(id, &item, &file);
             let _ = fs::remove_file(&file);
             sent?;
         }
-        let request = json!({ "do": "take", "item": "in", "branch": branch, "first": first });
+        let request = json!({ "do": "take", "item": item, "branch": branch, "first": first });
         let mut taken = self.desk(id, &request, TO_SYNC).map_err(said)?;
         Ok(taken["state"].take().as_str().unwrap_or("same").to_string())
     }
 
-    fn pack_in(self: &Arc<Self>, id: &str, file: &Path) -> Result<(), String> {
+    fn pack_in(self: &Arc<Self>, id: &str, item: &str, file: &Path) -> Result<(), String> {
         let mut from = fs::File::open(file).map_err(|e| e.to_string())?;
         if from.metadata().map_err(|e| e.to_string())?.len() > LARGEST_PACK {
             return Err("The other side holds more than can be brought into a box.".into());
@@ -559,7 +585,7 @@ impl Boxes {
             if part.is_empty() {
                 return Ok(());
             }
-            let request = json!({ "do": "part", "item": "in", "at": at, "data": base64(&part) });
+            let request = json!({ "do": "part", "item": item, "at": at, "data": base64(&part) });
             self.desk(id, &request, TO_SYNC).map_err(said)?;
             at += part.len();
         }
@@ -633,13 +659,21 @@ impl Boxes {
 
         let made = self.make_project(path, &branch, from).map_err(said)?;
         let id = made["id"].as_str().unwrap_or_default().to_string();
-        self.set_remote(&id, from).map_err(said)?;
-        let _ = fs::remove_dir_all(self.files.git(&id));
-        fs::rename(&waiting.folder, self.files.git(&id)).map_err(|e| e.to_string())?;
-        if is_full {
-            self.bring_in(&id, &branch, None, true)?;
+        let fill = || {
+            self.set_remote(&id, from).map_err(said)?;
+            let _ = fs::remove_dir_all(self.files.git(&id));
+            fs::rename(&waiting.folder, self.files.git(&id)).map_err(|e| e.to_string())?;
+            if is_full {
+                self.bring_in(&id, &branch, None, true)?;
+            }
+            Ok(())
+        };
+        let filled = fill();
+        // Half a project helps nobody. It stays only if someone works in it already
+        if filled.is_err() && self.take_off(&id).is_ok() {
+            let _ = fs::remove_dir_all(path);
         }
-        Ok(())
+        filled
     }
 }
 

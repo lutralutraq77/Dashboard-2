@@ -158,6 +158,8 @@ const ACTIONS = {
     else state.view = "chat";
     draw();
   },
+  // Not a button of the form, or Enter in one of its fields would press it
+  "skip-questions": ({ n }) => act("reply", { n: Number(n), answers: [] }),
   copy: (_, button) => copy(button.closest(".code").querySelector("pre").textContent, button),
 
   start: async () => {
@@ -212,11 +214,11 @@ const ACTIONS = {
 const FORMS = {
   ...changes.forms,
   plan: (form, button) => act("plan", { n: Number(form.dataset.n), yes: button?.value !== "no", text: form.elements.words.value }),
-  questions: (form, button) => {
+  questions: (form) => {
     const { n, count } = form.dataset;
     const data = new FormData(form);
     const picked = Array.from({ length: Number(count) }, (_, at) => ({ offers: data.getAll(`q${at}`), other: data.get(`other${at}`) ?? "" }));
-    const answers = button?.value === "skip" ? [] : answersOf(picked);
+    const answers = answersOf(picked);
     if (answers) act("reply", { n: Number(n), answers });
     else toast("Pick an answer to each question, or write your own. You can also skip them all.");
   },

@@ -101,6 +101,12 @@ test("a file that changes on the way out is not mixed", async () => {
 test("a text keeps its own line ends", () => {
   assert.equal(asBefore("a\nb\n", "x\r\ny"), "a\r\nb\r\n");
   assert.equal(asBefore("a\nb", "x\ny"), "a\nb");
+  // A file with both kinds keeps each line as it was
+  assert.equal(asBefore("a\nB\nc\nd", "a\nb\nc\r\nd"), "a\nB\nc\r\nd");
+  assert.equal(asBefore("a\nb\nnew\nc\nd\n", "a\nb\r\nc\nd\n"), "a\nb\r\nnew\r\nc\nd\n");
+  assert.equal(asBefore("b\nc", "a\r\nb\nc"), "b\nc");
+  assert.equal(asBefore("", "a\r\nb"), "");
+  assert.equal(isOther("a\nb\nc", "a\rb\r\nc"), false);
   assert.equal(isOther("a\nb", "a\r\nb"), false);
   assert.equal(isOther("a\nc", "a\r\nb"), true);
 });

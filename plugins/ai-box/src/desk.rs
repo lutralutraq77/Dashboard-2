@@ -6,7 +6,7 @@ use std::{
     io::BufReader,
     path::Path,
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, MutexGuard, TryLockError,
         mpsc::{self, Receiver, RecvTimeoutError, Sender},
     },
     thread,
@@ -98,12 +98,30 @@ impl Desk {
         closed.unwrap_or_else(|broken| broken.into_inner()).clone()
     }
 
-    pub fn ask(&self, request: &Value, limit: Duration) -> Done {
+    /// One question at a time. Waiting for another one to end doesn't count as an answer that is late.
+    fn my_turn(&self, limit: Duration) -> Result<MutexGuard<'_, mpsc::Receiver<String>>, Refusal> {
         let end = Instant::now() + limit;
-        let answers = self
-            .answers
-            .lock()
-            .unwrap_or_else(|broken| broken.into_inner());
+        loop {
+            match self.answers.try_lock() {
+                Ok(answers) => return Ok(answers),
+                Err(TryLockError::Poisoned(broken)) => return Ok(broken.into_inner()),
+                Err(TryLockError::WouldBlock) if Instant::now() < end => {
+                    thread::sleep(Duration::from_millis(20));
+                }
+                Err(TryLockError::WouldBlock) => {
+                    return Err(
+                        Refusal::new("The box is busy with something that takes longer.")
+                            .hint("Wait a moment and try again.")
+                            .code("busy"),
+                    );
+                }
+            }
+        }
+    }
+
+    pub fn ask(&self, request: &Value, limit: Duration) -> Done {
+        let answers = self.my_turn(limit)?;
+        let end = Instant::now() + limit;
         let _ = self.used.send(());
         let _ = self.input.send(format!("{request}\n"));
         let heard = loop {
@@ -165,8 +183,19 @@ fn is_secret(path: &str) -> bool {
 }
 
 fn no_secrets(path: &str, hidden: &Value) -> Result<(), Refusal> {
-    let listed = hidden.as_array().into_iter().flatten();
-    if is_secret(path) || listed.into_iter().any(|file| file == path) {
+    let mut listed = hidden.as_array().into_iter().flatten();
+    let below = format!("{path}/");
+    if listed
+        .clone()
+        .any(|file| file.as_str().is_some_and(|file| file.starts_with(&below)))
+    {
+        return Err(Refusal::new(
+            "There is a file with secrets in this folder, so it can't be changed here.",
+        )
+        .hint("Delete it on the server itself.")
+        .code("secret"));
+    }
+    if is_secret(path) || listed.any(|file| file == path) {
         return Err(Refusal::new(
             "A file with this name holds secrets, so it can't be changed here.",
         )
@@ -324,6 +353,7 @@ impl Boxes {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing::{path_with, script, temp_dir};
 
     #[test]
     fn names_of_secrets_are_those_of_ai_box() {
@@ -351,5 +381,41 @@ mod tests {
         }
         assert!(no_secrets("a.pem", &json!(["a.pem"])).is_err());
         assert!(no_secrets("b.pem", &json!(["a.pem"])).is_ok());
+    }
+
+    #[test]
+    fn a_folder_with_secrets_in_it_stays() {
+        let hidden = json!(["config/keys/.env", "note"]);
+        for path in ["config", "config/keys", "note", "config/keys/.env"] {
+            let refused = no_secrets(path, &hidden).unwrap_err();
+            assert_eq!(refused.code.as_deref(), Some("secret"), "{path}");
+        }
+        for path in ["conf", "config/other", "notes"] {
+            assert!(no_secrets(path, &hidden).is_ok(), "{path}");
+        }
+    }
+
+    #[test]
+    fn a_question_that_waits_for_its_turn_does_not_close_the_box() {
+        let dir = temp_dir();
+        let slow = "while read -r line; do sleep 0.6; echo '{\"ok\":'\"$line\"'}'; done";
+        script(&dir.join("ai-box"), "exec bash");
+        script(&dir.join("python3"), slow);
+        let outside = Outside::new(path_with(&dir), None);
+        let desk = Arc::new(Desk::open(&outside, &dir, || ()).unwrap());
+        let ask = |n: u64, limit: u64| {
+            let desk = desk.clone();
+            thread::spawn(move || desk.ask(&json!(n), Duration::from_millis(limit)))
+        };
+        let first = ask(1, 5000);
+        thread::sleep(Duration::from_millis(100));
+        let (hasty, patient) = (ask(2, 100), ask(3, 1000));
+        assert_eq!(
+            hasty.join().unwrap().unwrap_err().code.as_deref(),
+            Some("busy")
+        );
+        assert_eq!(first.join().unwrap().unwrap(), 1);
+        assert_eq!(patient.join().unwrap().unwrap(), 3);
+        desk.stop();
     }
 }

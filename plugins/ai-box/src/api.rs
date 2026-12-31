@@ -133,6 +133,10 @@ pub fn act(boxes: &Arc<Boxes>, caller: &Caller, action: &str, request: &Value) -
                 only_people(caller, "change that")?;
             }
             if let Some(on) = request["plan"].as_bool() {
+                // Saying yes to a plan is for people, and so is going without one
+                if !on {
+                    only_people(caller, "switch off Plan first")?;
+                }
                 boxes.plan_first(id, on)?;
             }
             return boxes.choose(id, request);

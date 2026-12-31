@@ -146,7 +146,7 @@ function questionsCard(n, questions) {
       question.offers.map((offer) => h("label", { class: "check" }, h("input", { type: question.many ? "checkbox" : "radio", name: `q${at}`, value: offer.label }), h("span", {}, offer.label, offer.about && h("small", {}, offer.about)))),
       h("input", { class: "input", name: `other${at}`, maxlength: "2000", autocomplete: "off", "aria-label": `Another answer to: ${question.text}`, placeholder: question.many ? "Something else as well" : "Something else" }),
     );
-  return h("form", { class: "asks questions", "data-key": `ask-${n}`, "data-form": "questions", "data-n": n, "data-count": questions.length }, h("p", {}, "Claude asks you:"), questions.map(one), h("div", { class: "row" }, h("button", { class: "button small", value: "skip" }, "Skip"), h("button", { class: "button small main", value: "send" }, "Answer")));
+  return h("form", { class: "asks questions", "data-key": `ask-${n}`, "data-form": "questions", "data-n": n, "data-count": questions.length }, h("p", {}, "Claude asks you:"), questions.map(one), h("div", { class: "row" }, button("Skip", "skip-questions", { "data-n": n }), h("button", { class: "button small main", value: "send" }, "Answer")));
 }
 
 export function inside() {

@@ -48,6 +48,23 @@ fn nothing_is_changed_before_the_plan_has_a_yes() {
         json!({ "behavior": "allow", "updatedInput": { "url": "b" } })
     );
     // Without a plan, the walls of the box are enough
+    // An agent may ask for a plan, but not go without one
+    let by = By {
+        kind: Kind::Agent,
+        name: "helper".into(),
+    };
+    let agent = Caller {
+        by,
+        ..Caller::person("alex")
+    };
+    let choose = |on: bool| {
+        let request = json!({ "do": "choose", "id": "site", "plan": on });
+        Api(server.boxes.clone()).answer(&agent, request)
+    };
+    assert!(choose(true).is_ok());
+    let refused = choose(false).unwrap_err();
+    assert_eq!(refused.code.as_deref(), Some("only_people"));
+    assert_eq!(server.site()["plan"], true);
     server.good(json!({ "do": "choose", "id": "site", "plan": false }));
     server.say("write");
     server.until("open");

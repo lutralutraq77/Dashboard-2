@@ -156,6 +156,8 @@ const EVENTS = {
   server(server) {
     const was = state.server?.work.kind;
     state.server = server;
+    // The next failure is a new one, also when it says the same
+    if (server.work.kind) state.read = null;
     // A copied project is in the list before its files are there
     if (was !== "copy" || server.work.kind) return;
     if (state.selected) look(state.selected);

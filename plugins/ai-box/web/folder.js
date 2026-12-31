@@ -25,6 +25,9 @@ const join = (folder, name) => (folder ? `${folder}/${name}` : name);
 const above = (path) => path.split("/").slice(0, -1).join("/");
 const isUnsaved = (file) => Boolean(file) && file.draft !== null && (!file.now || isOther(file.draft, file.now.text));
 
+/** Counts the texts that were put into the field. A new one gets a new field, because one that someone typed in keeps its text. */
+let shown = 0;
+
 async function openFolder(path, id = state.selected) {
   const its = here(id);
   if (its.path !== path || its.file) its.list = null;
@@ -40,13 +43,20 @@ async function openFolder(path, id = state.selected) {
   draw();
 }
 
-async function openFile(path, id = state.selected) {
+/** `anew` throws away what was typed. */
+async function openFile(path, id = state.selected, anew = false) {
   const its = here(id);
-  const file = { path, now: its.file?.path === path ? its.file.now : null, draft: null, saving: false };
+  const old = its.file?.path === path && !anew ? its.file : null;
+  const file = { path, now: old?.now ?? null, draft: null, saving: false, shown: old?.shown ?? ++shown };
   Object.assign(its, { file, path: above(path), wrong: "" });
   draw();
   try {
-    file.now = await dashboard.ask({ get: "file", id, path });
+    const now = await dashboard.ask({ get: "file", id, path });
+    // What someone types meanwhile belongs to the old text, and saving it has to say that there is a new one
+    if (file.draft === null) {
+      if (file.now?.text !== now.text) file.shown = ++shown;
+      file.now = now;
+    }
   } catch (error) {
     // The instructions are not there before someone writes them
     if (path === INSTRUCTIONS && error.answer?.code === "gone") file.draft ??= "";
@@ -95,7 +105,7 @@ async function save(stamp) {
     else {
       const what = await ask("This file has changed", `Claude, or someone else, changed ${file.path} since you opened it.`, [["Cancel", null], ["Open the new text", "theirs"], ["Save mine over it", "mine", "danger"]]);
       file.saving = false;
-      if (what === "theirs") return openFile(file.path, id);
+      if (what === "theirs") return openFile(file.path, id, true);
       const now = what && (await dashboard.ask({ get: "file", id, path: file.path }).catch((e) => void toast(inWords(e))));
       if (now) return save(now.stamp);
     }
@@ -159,7 +169,7 @@ export const actions = {
   "files-again": refresh,
   "file-save": () => save(),
   "file-get": download,
-  "file-undo": () => ((here().file.draft = null), draw()),
+  "file-undo": () => (Object.assign(here().file, { draft: null, shown: ++shown }), draw()),
   "files-add": () => choose.click(),
   "file-new": async () => {
     const { path } = here();
@@ -225,7 +235,7 @@ function editor(its) {
     file.path === INSTRUCTIONS && h("p", { class: "muted", "data-key": "about" }, "Claude reads this at the start of every chat in this project: what it is about, how to test it, and what you want done your way."),
     why && h("p", { "data-key": "why" }, why),
     now?.kind === "picture" && h("img", { class: "shown", "data-key": `picture ${file.path}`, src: `data:${now.type};base64,${now.data}`, alt: file.path }),
-    isText && h("textarea", { class: "input editor", "data-key": `edit ${file.path}`, "data-in": "editor", spellcheck: "false", autocapitalize: "off", "aria-label": `Text of ${file.path}` }, file.draft ?? now.text),
+    isText && h("textarea", { class: "input editor", "data-key": `edit ${file.path} ${file.shown}`, "data-in": "editor", spellcheck: "false", autocapitalize: "off", "aria-label": `Text of ${file.path}` }, file.draft ?? now.text),
   ];
 }
 
