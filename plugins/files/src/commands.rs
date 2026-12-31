@@ -2,6 +2,7 @@
 //! knows which of them change something from plugin.yaml.
 
 use std::{
+    collections::HashMap,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -27,7 +28,8 @@ const MOST_LISTED: usize = 5000;
 pub struct Command {
     /// Without the word files in front.
     pub words: Vec<String>,
-    pub why: String,
+    /// What was written as name=value, such as why="…".
+    pub settings: HashMap<String, String>,
     /// The lines after the first one.
     pub body: String,
 }
@@ -37,6 +39,10 @@ fn missing(what: &str) -> Refusal {
 }
 
 impl Command {
+    fn why(&self) -> &str {
+        self.settings.get("why").map_or("", String::as_str)
+    }
+
     fn word<'a>(&'a self, at: usize, usage: &str) -> Result<&'a str, Refusal> {
         let word = self.words.get(at).map(String::as_str);
         word.ok_or_else(|| missing(usage))
@@ -56,7 +62,7 @@ impl Keeper {
             }
             "asked" => self.asked(agent, command.word(1, "asked ID")?),
             "undo" => self.undo(&Who::Agent(agent.into())),
-            _ => self.want(agent, self.wanted(verb, command)?, &command.why),
+            _ => self.want(agent, self.wanted(verb, command)?, command.why()),
         }
     }
 

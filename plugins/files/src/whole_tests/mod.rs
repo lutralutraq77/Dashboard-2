@@ -113,7 +113,7 @@ impl Place {
             by,
             via: None,
         };
-        let command = json!({ "words": words, "why": "To tidy up" });
+        let command = json!({ "words": words, "settings": { "why": "To tidy up" } });
         answer(&self.keeper, &caller, &json!({ "command": command }))
     }
 

@@ -109,7 +109,7 @@ fn a_text_is_saved_and_the_one_before_is_kept() {
     place.ask(json!({ "do": "rename", "path": "~/a.conf", "name": "b.conf" }));
     let one = place.ask(json!({ "get": "one", "path": "~/b.conf" }));
     assert_eq!(one["versions"].as_array().unwrap().len(), 2);
-    assert_eq!(place.half(), [PathBuf::new(); 0]);
+    assert_eq!(place.half(), Vec::<PathBuf>::new());
 }
 
 #[test]

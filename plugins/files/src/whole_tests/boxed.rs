@@ -39,7 +39,7 @@ fn a_project_gets_a_copy_without_secrets() {
         assert!(!place.has(out), "{out}");
     }
     assert!(place.has("app/.env"), "the original stays complete");
-    assert_eq!(place.half(), [PathBuf::new(); 0]);
+    assert_eq!(place.half(), Vec::<PathBuf>::new());
 }
 
 #[test]
@@ -98,7 +98,7 @@ fn no_way_lets_a_secret_in() {
         .map(|e| e.file_name())
         .collect();
     assert_eq!(left, ["plain.key"]);
-    assert_eq!(place.half(), [PathBuf::new(); 0]);
+    assert_eq!(place.half(), Vec::<PathBuf>::new());
 }
 
 #[test]

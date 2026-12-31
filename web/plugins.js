@@ -278,7 +278,7 @@ function listen(id, send, server) {
   };
 }
 
-const PERMISSIONS = { tiles: "Fill its own tiles", notify: "Show you short notes", link: "Work with the same plugin on your linked servers, also by itself" };
+const PERMISSIONS = { tiles: "Fill its own tiles", notify: "Show you short notes", link: "Work with the same plugin on your linked servers, also by itself", commands: "Answer agents that have a key of yours, with its own commands" };
 const command = (text) => h("code", { class: "command" }, text);
 
 /** Shows what a plugin says about itself. Gives the permissions the person allows, or null. */

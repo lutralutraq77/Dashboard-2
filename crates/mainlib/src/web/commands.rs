@@ -7,6 +7,7 @@ pub use boards::undo_button;
 mod boards;
 mod far;
 mod look;
+mod plugins;
 mod server;
 
 use std::fmt::Write;
@@ -98,11 +99,12 @@ const PERSON_ONLY: [&str; 7] = [
     "take back a change that a person made",
 ];
 
-const NOTES: [&str; 5] = [
+const NOTES: [&str; 6] = [
     "Put a name or text with spaces in quotes.",
     "Commands that need YAML or JSON take it on the lines after the first one.",
     "Every answer has ok. If it is false, error says what is wrong and hint what to do.",
     "Times are milliseconds since 1970, sizes are bytes.",
+    "Plugins can add commands that begin with their name. help lists those too.",
     "A request does nothing until a person allows it. Ask again with: request ID",
 ];
 
@@ -249,6 +251,9 @@ type Answer = Result<Value, ApiError>;
 pub async fn answer(app: &Arc<App>, caller: &Caller, text: &str, look: bool) -> Answer {
     let line = parse(text)?;
     let Some(command) = COMMANDS.iter().find(|c| name_of(c) == line.name) else {
+        if let Some(command) = plugins::find(app, caller, &line)? {
+            return plugins::answer(app, caller, &line, &command, look).await;
+        }
         return Err(
             ApiError::new(StatusCode::NOT_FOUND, "There is no such command.")
                 .hint("Send help to see them all."),
@@ -274,7 +279,7 @@ pub async fn answer(app: &Arc<App>, caller: &Caller, text: &str, look: bool) -> 
         );
     }
     let mut answer = match &*line.name {
-        "help" => help(&line),
+        "help" => help(app, caller, &line),
         "servers" => Ok(far::servers(app)),
         "state" | "list" | "get" | "history" if line.setting("server").is_some() => {
             far::answer(app, &line).await
@@ -307,7 +312,7 @@ pub async fn answer(app: &Arc<App>, caller: &Caller, text: &str, look: bool) -> 
     Ok(answer)
 }
 
-fn help(line: &Line) -> Answer {
+fn help(app: &App, caller: &Caller, line: &Line) -> Answer {
     let one = |command: &Command| {
         json!({ "use": command.usage, "about": command.about,
             "changes": match command.touches {
@@ -319,10 +324,17 @@ fn help(line: &Line) -> Answer {
     };
     if let Some(name) = line.words.first() {
         let found = COMMANDS.iter().find(|c| name_of(c) == name);
+        if found.is_none() {
+            let theirs = plugins::help(app, caller, Some(name));
+            if !theirs.is_empty() {
+                return Ok(json!({ "commands": theirs }));
+            }
+        }
         let found = found.ok_or_else(|| wrong("There is no such command."))?;
         return Ok(json!({ "command": one(found) }));
     }
-    let commands: Vec<_> = COMMANDS.iter().map(one).collect();
+    let mut commands: Vec<_> = COMMANDS.iter().map(one).collect();
+    commands.extend(plugins::help(app, caller, None));
     Ok(json!({ "commands": commands, "person_only": PERSON_ONLY, "notes": NOTES }))
 }
 

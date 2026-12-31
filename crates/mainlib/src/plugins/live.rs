@@ -113,6 +113,16 @@ impl Plugins {
         plugins
     }
 
+    /// The commands for agents that this person's plugins add, each with its plugin.
+    pub fn commands_for(&self, user: &str) -> Vec<(Arc<(Manifest, Settings)>, usize)> {
+        let ids: Vec<_> = self.all.read().unwrap().keys().cloned().collect();
+        let usable = ids.iter().filter_map(|id| self.for_person(id, user));
+        let allowed = usable.filter(|good| good.1.allowed.contains(&Permission::Commands));
+        allowed
+            .flat_map(|good| (0..good.0.commands.len()).map(move |n| (good.clone(), n)))
+            .collect()
+    }
+
     /// Whether there is such a plugin, on or off.
     pub fn has(&self, id: &str) -> bool {
         self.all.read().unwrap().contains_key(id)

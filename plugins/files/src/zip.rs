@@ -49,7 +49,7 @@ fn dos(seconds: i64) -> (u16, u16) {
         return (1 << 5 | 1, 0);
     }
     let date = (year - 1980) << 9 | month << 5 | day;
-    let time = rest / 3600 << 11 | rest / 60 % 60 << 5 | rest % 60 / 2;
+    let time = ((rest / 3600) << 11) | ((rest / 60 % 60) << 5) | (rest % 60 / 2);
     (date as u16, time as u16)
 }
 

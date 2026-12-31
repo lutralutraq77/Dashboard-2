@@ -58,7 +58,7 @@ fn a_copy_is_the_same_as_the_original() {
         Path::new("run.sh")
     );
     assert!(place.has("to/a/b/empty") && place.has("to/a/none"));
-    assert_eq!(place.half(), [PathBuf::new(); 0]);
+    assert_eq!(place.half(), Vec::<PathBuf>::new());
     place.undo();
     assert!(!place.has("to/a") && place.has("a/run.sh"));
 }
@@ -267,7 +267,7 @@ fn a_paused_copy_waits_and_a_stopped_one_leaves_nothing() {
         place.ask(json!({ "do": "job", "id": "7", "how": how }));
         place.quiet();
         assert_eq!(place.has("to/a.txt"), how == "go");
-        assert_eq!(place.half(), [PathBuf::new(); 0]);
+        assert_eq!(place.half(), Vec::<PathBuf>::new());
     }
     assert!(
         place

@@ -131,7 +131,7 @@ fn files_go_to_the_other_server_even_if_answers_get_lost() {
     assert_eq!(two.nas.read("a (2)/two.txt"), "two");
     assert_eq!(two.nas.read("a/one.txt"), "there before");
     assert!(!two.nas.has("a (3)"), "nothing was put there twice");
-    assert_eq!(two.nas.half(), [PathBuf::new(); 0]);
+    assert_eq!(two.nas.half(), Vec::<PathBuf>::new());
 }
 
 #[test]

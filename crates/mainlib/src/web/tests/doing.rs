@@ -454,6 +454,71 @@ async fn a_person_without_rights_is_refused_by_the_server() {
     }
 }
 
+/// Lets the plugin "notes" answer agents.
+fn with_commands(doing: &Doing) {
+    super::plugins::add_notes(&doing.site, false);
+    let plugins = &doing.site.app.plugins;
+    let manifest = crate::plugins::manifest::tests::GOOD.replace("[tiles]", "[tiles, commands]");
+    let commands = "commands:\n  - {use: list FOLDER, about: Lists them, changes: false}\n  \
+         - {use: \"add TEXT [why=\\\"…\\\"]\", about: Adds one, changes: true}\n";
+    fs::write(plugins.places.manifest_of("notes"), manifest + commands).unwrap();
+    let settings = plugins.places.settings_of("notes");
+    let text = fs::read_to_string(&settings).unwrap();
+    assert!(text.contains("allowed: [tiles]"));
+    let text = text.replace("allowed: [tiles]", "allowed: [tiles, commands]");
+    fs::write(settings, text).unwrap();
+    plugins.refresh();
+}
+
+#[tokio::test]
+async fn agents_send_commands_of_plugins() {
+    let doing = Doing::new(agent("ask", &[])).await;
+    with_commands(&doing);
+    let (_, help) = doing.says("help").await;
+    let commands = help["commands"].as_array().unwrap();
+    let last = commands.last().unwrap();
+    assert_eq!((&last["use"], &last["changes"]), (&json!("notes add TEXT [why=\"…\"]"), &json!("Notes")));
+    let (_, help) = doing.says("help notes").await;
+    assert_eq!(help["commands"].as_array().unwrap().len(), 2);
+
+    let (status, answer) = doing.says("notes list \"my folder\"").await;
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(answer["from"], json!({ "user": "alex", "by": { "kind": "agent", "name": "scout" } }));
+    let command = json!({ "words": ["list", "my folder"], "settings": {}, "body": "" });
+    assert_eq!(answer["got"]["command"], command);
+    assert!(!doing.log().await.contains("Notes"), "looking is not in the log");
+    let (_, answer) = doing.says("notes add milk why=\"none left\"\nmore").await;
+    assert_eq!(answer["got"]["command"]["settings"]["why"], "none left");
+    assert_eq!(answer["got"]["command"]["body"], "more");
+    let log = doing.log().await;
+    assert!(log.contains("Notes: add") && log.contains("milk") && log.contains("agent scout"), "{log}");
+
+    assert_eq!(doing.says("notes fly").await.0, 404);
+    assert_eq!(doing.says("notes list").await.0, 400);
+    assert_eq!(doing.says("notes list a b").await.0, 400);
+    assert_eq!(doing.says("notes list a day=1").await.0, 400);
+    // A person has the page of the plugin
+    let alex = doing.site.cookie("alex").await;
+    let sent = json!({ "text": "notes list a" });
+    assert_eq!(doing.post(&alex, "/api/commands", sent).await.0, 404);
+}
+
+#[tokio::test]
+async fn commands_of_plugins_need_rights_and_permission() {
+    let doing = Doing::new(agent("look", &[])).await;
+    with_commands(&doing);
+    assert_eq!(doing.says("notes list a").await.0, 200);
+    let (status, answer) = doing.says("notes add a").await;
+    assert_eq!((status, &answer["error"]), (403, &json!("This key may only look.")));
+    // A person takes the permission away
+    let settings = doing.site.app.plugins.places.settings_of("notes");
+    let text = fs::read_to_string(&settings).unwrap();
+    fs::write(settings, text.replace("[tiles, commands]", "[tiles]")).unwrap();
+    doing.site.app.plugins.refresh();
+    assert_eq!(doing.says("notes list a").await.0, 404);
+    assert!(!doing.says("help").await.1.to_string().contains("notes list"));
+}
+
 #[tokio::test]
 async fn an_agents_request_does_nothing_until_a_person_allows_it() {
     let doing = Doing::new(agent("ask", &["container.restart"])).await;

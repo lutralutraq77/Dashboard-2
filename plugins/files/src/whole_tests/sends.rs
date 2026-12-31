@@ -182,5 +182,5 @@ fn an_upload_gets_its_name_when_it_is_complete() {
     place
         .keeper
         .end_old_uploads(crate::store::now() + 25 * 3600 * 1000);
-    assert_eq!(place.half(), [PathBuf::new(); 0]);
+    assert_eq!(place.half(), Vec::<PathBuf>::new());
 }
