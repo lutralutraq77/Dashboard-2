@@ -4,7 +4,7 @@
 import base64, json, os, shutil, stat, subprocess, sys, tempfile
 
 ROOT = os.path.realpath(os.getcwd())
-LIST, TEXT, PICTURE, DIFF, FILES = 2000, 1_000_000, 5_000_000, 600_000, 3000
+LIST, TEXT, PICTURE, DIFF, FILES = 2000, 700_000, 5_000_000, 600_000, 3000
 PIECE = 3_000_000
 EMPTY = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 PICTURES = {".png": "png", ".jpg": "jpeg", ".jpeg": "jpeg", ".gif": "gif", ".webp": "webp"}

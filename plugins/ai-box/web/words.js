@@ -1,4 +1,4 @@
-// States and counts in words, and what the guard wrote about sites. No page elements here, so
+// States, counts and changes in words, and what the guard wrote about sites. No page elements here, so
 // `node --test` can check it.
 
 /** Each state of a project: its word, and the mark beside it. */
@@ -129,3 +129,58 @@ export function blocks(entries, from = 0) {
   });
   return all;
 }
+
+/** What the list of Claude's steps says in one line, or "" when there is none. */
+export function stepsSay(steps) {
+  const done = steps.filter((step) => step.stage === "done").length;
+  return steps.length ? `${done} of ${steps.length} done` : "";
+}
+/** The step that Claude works on. */
+export const stepNow = (steps) => steps.find((step) => step.stage === "now")?.text ?? "";
+/** The mark beside a step. */
+export const markOfStep = (stage) => ({ done: "done", now: "running" })[stage] ?? "queued";
+
+/** What a file that is not as in the last commit says about itself. */
+export const changeSays = ({ state, old }) => ({ new: "new", gone: "deleted", moved: `was ${old}`, clash: "holds both sides" })[state] ?? "";
+
+const UNITS = ["bytes", "KB", "MB", "GB"];
+export function size(bytes) {
+  const step = Math.min(UNITS.length - 1, Math.floor(Math.log(Math.max(bytes, 1)) / Math.log(1024)));
+  const n = bytes / 1024 ** step;
+  return `${n.toLocaleString("en", { maximumFractionDigits: step && n < 10 ? 1 : 0 })} ${UNITS[step]}`;
+}
+
+/** The place where commits go: GitHub, or the name of another one. */
+export function placeOf(address) {
+  const host = /^(?:\w+:\/\/)?(?:[^@/]*@)?([^:/]+)/.exec(address)?.[1] ?? "";
+  return { "github.com": "GitHub", "gitlab.com": "GitLab", "codeberg.org": "Codeberg" }[host.toLowerCase()] ?? host;
+}
+
+/** What a project that comes from this address is called. */
+export const nameFrom = (address) => (/[/:]([^/:]+?)(?:\.git)?\/*$/.exec(address.trim())?.[1] ?? "").replace(/^[.~-]+/, "");
+
+/** The folders on the way to a path: { name, path } each. */
+export function steppingStones(path) {
+  const parts = path.split("/").filter(Boolean);
+  return parts.map((name, at) => ({ name, path: parts.slice(0, at + 1).join("/") }));
+}
+
+/** When something was, in seconds since 1970, in the person's own way of writing it. */
+export function when(seconds, now = Date.now()) {
+  const date = new Date(seconds * 1000);
+  const time = date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  if (date.toDateString() === new Date(now).toDateString()) return time;
+  return date.toLocaleDateString([], { day: "numeric", month: "short", ...(now / 1000 - seconds > 300 * 86400 && { year: "numeric" }) });
+}
+
+/**
+ * The answers to Claude's questions. `picked` has { offers, other } for each question: the labels that
+ * were picked, and the person's own words. Null when one of them has no answer.
+ */
+export function answersOf(picked) {
+  const all = picked.map(({ offers, other }) => [...offers, other.trim()].filter(Boolean).join(", "));
+  return all.every(Boolean) ? all : null;
+}
+
+/** The words for Claude when both sides have new commits. */
+export const joinPlease = (branch) => `The branch ${branch} has new commits here and on the other side, which are fetched as origin/${branch}. Please merge origin/${branch} into ${branch}. Keep what both sides meant, run the tests, and commit the merge. Tell me when the two sides disagree about what the project should do.`;

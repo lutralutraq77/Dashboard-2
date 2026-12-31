@@ -1335,10 +1335,11 @@ impl Boxes {
         }
     }
 
-    /// Tells the page which step it is, and returns the last lines.
+    /// Tells the page which step it is. Returns the lines that say why it failed, or else the last ones.
     fn follow_build(&self, pipe: Option<impl Read>) -> Vec<String> {
         let mut lines = pipe.map(BufReader::new);
         let mut last: Vec<String> = Vec::new();
+        let mut reasons = Vec::new();
         while let Some(line) = lines.as_mut().and_then(next_line) {
             if let Some(step) = step_of(&line) {
                 let mut state = self.state();
@@ -1350,6 +1351,10 @@ impl Boxes {
                 }
             }
             let line = chat::line(&line, 500);
+            if let Some(reason) = reason(&line).filter(|one| !reasons.contains(one)) {
+                reasons.push(reason);
+                reasons.truncate(6);
+            }
             if !line.is_empty() {
                 last.push(line);
             }
@@ -1357,7 +1362,10 @@ impl Boxes {
                 last.remove(0);
             }
         }
-        last
+        match reasons.is_empty() {
+            true => last,
+            false => reasons,
+        }
     }
 
     /// Starts signing in. The page then shows the address, and sends the code with `code`.
@@ -1552,6 +1560,17 @@ fn listed(value: &Value) -> BTreeSet<String> {
         .collect()
 }
 
+/// The words of a line in which apt-get or npm says what went wrong. Docker puts numbers before it.
+fn reason(line: &str) -> Option<String> {
+    let at = |mark: &str| {
+        let at = line.find(mark)?;
+        let before = &line[..at];
+        let is_docker = before.starts_with('#') && !before.contains(char::is_alphabetic);
+        (before.is_empty() || is_docker).then(|| line[at..].to_string())
+    };
+    at("E: ").or_else(|| at("npm error "))
+}
+
 /// Which of the three steps of building a line belongs to.
 fn step_of(line: &str) -> Option<u8> {
     // Only the lines that name a step, or what a step prints would count too
@@ -1597,6 +1616,23 @@ fn end_of(pipe: Option<impl Read>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_reason_is_found_in_what_a_build_says() {
+        for (line, words) in [
+            (
+                "E: Unable to locate package x",
+                Some("E: Unable to locate package x"),
+            ),
+            ("#8 7.689 E: No space left", Some("E: No space left")),
+            ("npm error code E404", Some("npm error code E404")),
+            ("#8 1.2 Get:1 NOTE: E: x", None),
+            ("CACHE: yes", None),
+            ("", None),
+        ] {
+            assert_eq!(reason(line).as_deref(), words, "{line}");
+        }
+    }
 
     #[test]
     fn docker_and_podman_name_the_same_three_steps() {

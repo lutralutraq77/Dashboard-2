@@ -39,8 +39,9 @@ export function makeBar() {
   const choose = h("input", { type: "file", multiple: true, class: "unseen", tabindex: "-1", "aria-hidden": "true", onchange: () => (add([...choose.files]), (choose.value = "")) });
   const attached = h("ul", { class: "attached", "aria-label": "Attached files" });
   const tag = h("button", { type: "button", class: "button small looking", "data-do": "bar-research", "aria-label": "Research is on. Switch it off" }, "Research", icon("close"));
+  const planning = h("button", { type: "button", class: "button small looking", "data-do": "bar-plan", "aria-label": "Plan first is on. Switch it off" }, "Plan first", icon("close"));
   const menu = h("div", { class: "barmenu", role: "menu" });
-  const el = h("form", { class: "bar", onsubmit: (event) => event.preventDefault(), ondragover: over, ondragleave: () => el.classList.remove("drop"), ondrop: dropped }, menu, label, attached, box, choose, h("div", { class: "row" }, plus, fresh, tag, h("span", { class: "gap" }), model, go));
+  const el = h("form", { class: "bar", onsubmit: (event) => event.preventDefault(), ondragover: over, ondragleave: () => el.classList.remove("drop"), ondrop: dropped }, menu, label, attached, box, choose, h("div", { class: "row" }, plus, fresh, tag, planning, h("span", { class: "gap" }), model, go));
 
   const isShell = () => state.view === "inside";
   const skills = () => state.skills.get(state.selected) ?? [];
@@ -117,12 +118,13 @@ export function makeBar() {
   const item = (words, what, { about, ticked, role = "menuitem", ...more } = {}) =>
     h("button", { type: "button", role, "data-key": `${what} ${more["data-name"] ?? words}`, "data-do": what, "aria-checked": ticked === undefined ? null : String(ticked), ...more }, h("span", {}, words, about && h("small", {}, about)), ticked && icon("check"));
 
-  function plusMenu({ with: its }) {
+  function plusMenu({ with: its, plan }) {
     const tick = { role: "menuitemcheckbox" };
     return [
       item("Add files or photos", "bar-files", { about: "You can also paste them, or drop them here" }),
       item("Skills", "bar-menu", { "data-menu": "skills", about: "What Claude knows how to do. Or type /" }),
       item("Research", "bar-research", { ...tick, ticked: research, disabled: !its.search, about: its.search ? "Many searches, then a report with sources" : "It needs web search" }),
+      item("Plan first", "bar-plan", { ...tick, ticked: plan, about: "Claude looks around and shows a plan. It changes nothing before you say yes" }),
       item("Web search", "bar-flip", { ...tick, "data-name": "search", ticked: its.search, about: "Anthropic searches, so no site has to be open" }),
       item("Memory", "bar-flip", { ...tick, "data-name": "memory", ticked: its.memory, about: "Claude keeps notes about this project" }),
     ];
@@ -287,6 +289,7 @@ export function makeBar() {
     box.readOnly = !shell && sending;
     for (const one of [plus, fresh, model]) one.hidden = shell;
     tag.hidden = shell || !research;
+    planning.hidden = shell || !project.plan;
     plus.disabled = sending;
     fresh.disabled = project.state === "starting";
     const says = withSays(state.server.models, project.with);
@@ -325,6 +328,7 @@ export function makeBar() {
       "bar-files": () => (close(false), choose.click()),
       "bar-skill": ({ name }) => takeSkill(name),
       "bar-research": () => ((research = !research), close(false), update(), box.focus()),
+      "bar-plan": () => (close(false), act("choose", { plan: !chosen().plan }), box.focus()),
       "bar-flip": ({ name }) => act("choose", { [name]: !chosen().with[name] }),
       "bar-with": ({ field, value }) => act("choose", { [field]: value }),
     },

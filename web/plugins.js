@@ -4,7 +4,7 @@
 
 import { api } from "./api.js";
 import { act } from "./doing.js";
-import { h, icon, openDialog, toast } from "./dom.js";
+import { ask as askPerson, h, icon, openDialog, toast } from "./dom.js";
 import { waitBefore } from "./live.js";
 import { openPanel } from "./panel.js";
 import { forPlugin } from "./servers.js";
@@ -49,8 +49,22 @@ export function readMessage(data) {
   if (data.servers === true) return ["servers", null];
   if (Number.isSafeInteger(data.id) && data.request !== null && typeof data.request === "object" && ["string", "undefined"].includes(typeof data.server)) return ["request", data];
   if (typeof data.notify === "string" && data.notify.trim()) return ["notify", data.notify.slice(0, LONGEST_NOTE)];
+  if (typeof data.save === "string" && data.blob instanceof Blob) return ["save", { name: fileName(data.save), blob: data.blob }];
   if (typeof data.key === "string" && /^[1-9]$/.test(data.key)) return ["key", data.key];
   return null;
+}
+
+/** A name for a downloaded file: only the last part of a path, without letters that hide something. */
+export const fileName = (text) => text.split(/[/\\]/).pop().replace(/[\p{C}\u2028\u2029:*?"<>|]/gu, "").trim().slice(-120) || "file";
+
+/** Hands a file to the browser as a download. It never opens as a page, whatever is in it. */
+function download({ name, blob }) {
+  const url = URL.createObjectURL(blob.slice(0, blob.size, "application/octet-stream"));
+  const link = h("a", { href: url, download: name });
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
 /** The colours and sizes on screen: light or dark, and what the person's theme sets. */
@@ -146,6 +160,14 @@ export function createFrames(user, pressed, own, linked, changed) {
         if (!plugin.allowed.includes("notify") || performance.now() - me.noted < NOTE_EVERY) return;
         me.noted = performance.now();
         toast(`${plugin.name}: ${text}`);
+      },
+      async save(file) {
+        // Straight after a click it is what the person wanted. At any other time they are asked
+        const wanted = navigator.userActivation?.isActive && document.activeElement === frame;
+        if (me.asking && !wanted) return;
+        me.asking = true;
+        if (wanted || (await askPerson("Save a file?", `${plugin.name} has the file ${file.name} for you.`, [["No", false], ["Save", true, "main"]]))) download(file);
+        me.asking = false;
       },
       key: pressed,
     };

@@ -2,15 +2,27 @@
 
 import { h, icon, stateMark } from "/dom.js";
 import { chosen, isReady, state } from "./store.js";
-import { count, isOpen, isQuiet, markOf, needsLook, reachSays, tried, where, wordOf } from "./words.js";
+import { count, isOpen, isQuiet, markOf, markOfStep, needsLook, reachSays, stepsSay, tried, when, where, wordOf } from "./words.js";
 
 export const button = (words, what, more = {}) => h("button", { type: "button", class: "button small", "data-do": what, ...more }, words);
 
-export const head = () => [h("div", { class: "row" }, h("h1", {}, "AI Box"), button("Add a folder", "add", { disabled: !canAdd() }))];
+export const head = () => [h("div", { class: "row" }, h("h1", {}, "AI Box"), button("New project", "new", { disabled: !canAdd() }), button("Add a folder", "add", { disabled: !canAdd() }))];
 const canAdd = () => state.server?.installed && !state.server.ability?.problems?.length;
 
-export function projects() {
-  if (!state.projects.length) return [h("p", { class: "muted" }, "Claude works in a closed box that sees one project folder and nothing else on this server. Add a folder to begin.")];
+const FAILED = { copy: "The project could not be copied.", tools: "The box could not be built with these tools. It stays as it was.", update: "The update did not work. The box stays as it was." };
+
+/** What went on outside the chats, and went wrong. */
+function news() {
+  const { work, failed } = state.server;
+  if (work.kind === "copy") return h("p", { class: "muted", "data-key": "news", role: "status" }, "Copying the project. It comes into this list when it is there.");
+  if (!FAILED[failed?.kind] || state.read === failed.text) return null;
+  return h("div", { class: "message", "data-key": "news", role: "alert" }, h("p", {}, FAILED[failed.kind]), h("details", {}, h("summary", {}, "What it said"), h("pre", {}, failed.text)), h("div", { class: "row" }, button("OK", "read")));
+}
+
+export const projects = () => [news(), rows()];
+
+function rows() {
+  if (!state.projects.length) return [h("p", { class: "muted" }, "Claude works in a closed box that sees one project folder and nothing else on this server. Make a new project or add a folder to begin.")];
   return state.projects.map((project) => {
     const needs = project.state === "asks" || needsLook(project);
     return h(
@@ -27,20 +39,33 @@ export function plan() {
   if (!project || state.server.ability?.problems?.length) return [];
   const look = state.looks.get(project.id);
   const blind = state.blind.get(project.id);
-  if (!look) return [h("p", { class: blind ? "message" : "muted" }, blind ?? "Looking at the folder")];
-  const { blocked, reached } = tried(look.log);
-  const still = blocked.filter((one) => !isOpen(one.site, look.sites, look.always)).length;
   const part = (id, title, says, fill) => {
     const open = state.open === id;
     const row = h("button", { type: "button", class: "step", "data-key": id, "data-do": "open", "data-part": id, "aria-expanded": String(open) }, icon("play"), h("span", {}, title), h("em", {}, says));
     return [row, open && h("div", { class: "more", "data-key": `${id}-more` }, fill())];
   };
+  const past = state.chats.get(project.id)?.past ?? [];
+  const mine = [
+    project.steps.length > 0 && part("steps", "Claude's steps", stepsSay(project.steps), () => steps(project.steps)),
+    part("chats", "Earlier chats", past.length ? String(past.length) : "none", () => chats(past)),
+  ];
+  if (!look) return [mine, h("p", { class: blind ? "message" : "muted", "data-key": "blind" }, blind ?? "Looking at the folder")];
+  const { blocked, reached } = tried(look.log);
+  const still = blocked.filter((one) => !isOpen(one.site, look.sites, look.always)).length;
   return [
-    part("files", "Files", look.hidden.length ? `${count(look.files, "file")}, ${look.hidden.length} hidden` : count(look.files, "file"), () => files(look)),
+    mine,
+    part("files", "What Claude sees", look.hidden.length ? `${count(look.files, "file")}, ${look.hidden.length} hidden` : count(look.files, "file"), () => files(look)),
     part("sites", "Sites", reachSays(look.reach), () => sites(look)),
     part("blocked", "Blocked", still ? count(still, "site") : "nothing", () => stopped(look, blocked, reached)),
   ];
 }
+
+const steps = (all) => h("ol", { class: "steps" }, all.map((step) => h("li", { class: step.stage, "data-key": step.id }, stateMark(markOfStep(step.stage)), h("span", {}, step.text))));
+
+const chats = (past) =>
+  past.length
+    ? h("div", { class: "listed" }, [...past].sort((a, b) => b.used - a.used).map((one) => h("button", { type: "button", class: "agrow", "data-key": one.n, "data-do": "past", "data-n": one.n, "aria-current": state.view === "past" && state.old?.n === one.n ? "true" : null }, h("span", {}, h("b", {}, one.title || "A chat without words"), h("small", {}, when(one.used / 1000))))))
+    : h("p", {}, "When you start a new chat, the one before is kept here. You can read it and go on with it.");
 
 const names = (all) => h("div", { class: "names" }, all.map((name) => h("code", {}, name)));
 
@@ -90,7 +115,7 @@ export function foot() {
   const project = chosen();
   const item = (words, what, about, more = {}) => h("button", { type: "button", role: "menuitem", "data-do": what, ...more }, words, about && h("small", {}, about));
   const runs = project && !isQuiet(project);
-  const update = work.kind === "update" ? `Getting the newest Claude Code, step ${work.step || 1} of 3` : ability?.claude ? `Claude Code ${ability.claude}` : "";
+  const update = work.kind === "tools" ? `Building the box with the new tools, step ${work.step || 1} of 3` : work.kind === "update" ? `Getting the newest Claude Code, step ${work.step || 1} of 3` : ability?.claude ? `Claude Code ${ability.claude}` : "";
   return [
     h("span", { class: state.lost ? "bad" : "" }, state.lost ? "No connection. Claude keeps working there." : update),
     button("More", "menu", { "aria-expanded": String(state.menu), "aria-haspopup": "menu" }),
@@ -98,8 +123,9 @@ export function foot() {
       h(
         "div",
         { class: "menu", role: "menu" },
-        project && item("Delete the chats here", "forget", runs ? "End the chat first" : `Of ${project.name}. The folder stays`, { disabled: runs }),
+        project && item("Delete all chats here", "forget", runs ? "End the chat first" : `Of ${project.name}, the earlier ones too. The folder stays`, { disabled: runs }),
         project && item("Take off the list", "off", runs ? "End the chat first" : `Only ${project.name}. The folder stays`, { disabled: runs }),
+        ability?.built && item("Tools in the box", "tools", "A browser, other languages, databases"),
         ability?.built && item("Update", "update", ability.claude ? `Claude Code ${ability.claude} now` : "Get the newest Claude Code"),
         ability?.built && item("Sign in to Claude again", "sign-in", isReady() ? "Signed in" : "Not signed in"),
         item("Look at this server again", "check", ability?.engine ? `Boxes are made with ${ability.engine === "docker" ? "Docker" : "Podman"}` : ""),

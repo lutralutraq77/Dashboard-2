@@ -13,9 +13,9 @@ export const state = {
   server: null,
   projects: [],
   selected: "",
-  /** chat, or inside: the shell in a box. */
+  /** chat, past: an earlier chat, files, changes, or inside: the shell in a box. */
   view: "chat",
-  /** For each project that was on screen: { from, entries }. */
+  /** For each project that was on screen: { from, entries, past }. `past` are its earlier chats. */
   chats: new Map(),
   /** What Claude can see and reach in each project. */
   looks: new Map(),
@@ -25,7 +25,14 @@ export const state = {
   skills: new Map(),
   /** For each project the commands of its shell: { command, text, code }. */
   shells: new Map(),
-  /** The part on the left that is open: files, sites, blocked, or "". */
+  /** The earlier chat on screen: { id, n, title, from, entries }. */
+  old: null,
+  /** For each project what folder.js and changes.js show. */
+  folders: new Map(),
+  changes: new Map(),
+  /** What went wrong and was read already. */
+  read: "",
+  /** The part on the left that is open: steps, chats, files, sites, blocked, or "". */
   open: "sites",
   menu: false,
   /** Follow the chat to its end at the next drawing. */
@@ -83,6 +90,7 @@ export async function loadAll() {
     const last = state.shells.get(id)?.at(-1);
     if (last?.code === null && !busy) Object.assign(last, { code: -1, why: "Part of what it said was missed." });
   }
+  for (const f of again) f();
   const ids = state.projects.map((project) => project.id);
   if (!ids.includes(state.selected)) {
     // What needs the person comes first, then what was used last
@@ -105,6 +113,10 @@ async function loadChat(id) {
   state.toEnd ||= id === state.selected;
   draw();
 }
+
+/** What else is loaded again after a break, or when Claude has changed something. */
+const again = [];
+export const onAgain = (f) => again.push(f);
 
 const looking = new Map();
 /** Finds out what Claude can see and reach. Asked again meanwhile, it looks once more after that. */
@@ -141,25 +153,37 @@ export function take({ type, data }) {
 }
 
 const EVENTS = {
-  server: (server) => (state.server = server),
+  server(server) {
+    const was = state.server?.work.kind;
+    state.server = server;
+    // A copied project is in the list before its files are there
+    if (was !== "copy" || server.work.kind) return;
+    if (state.selected) look(state.selected);
+    for (const f of again) f();
+  },
   project(project) {
     const at = state.projects.findIndex((one) => one.id === project.id);
     const before = state.projects[at];
     if (at < 0) state.projects.push(project);
     else state.projects[at] = project;
-    if (project.id === state.selected && before?.state !== project.state) look(project.id);
+    if (project.id !== state.selected || before?.state === project.state) return;
+    look(project.id);
+    if (["open", "quiet", "asks"].includes(project.state)) for (const f of again) f();
   },
   gone({ id }) {
     state.projects = state.projects.filter((project) => project.id !== id);
-    for (const all of [state.chats, state.skills, state.looks, state.blind, state.shells]) all.delete(id);
+    for (const all of [state.chats, state.skills, state.looks, state.blind, state.shells, state.folders, state.changes]) all.delete(id);
     if (state.selected !== id) return;
     state.selected = "";
     if (state.projects.length) select(state.projects[0].id);
   },
   skills: ({ id, skills }) => state.skills.set(id, skills),
-  cleared({ id }) {
+  cleared({ id, again: isOld, past }) {
     // The numbers go on, and the first new entry says where
-    if (state.chats.has(id)) state.chats.set(id, { from: null, entries: [] });
+    if (state.chats.has(id)) state.chats.set(id, { from: null, entries: [], past });
+    if (state.old?.id === id) state.old = null;
+    if (id === state.selected && state.view === "past") state.view = "chat";
+    if (isOld) loadChat(id);
   },
   entry({ id, n, entry }) {
     const chat = state.chats.get(id);

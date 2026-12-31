@@ -18,3 +18,10 @@ export function format(text) {
 export const code = (name, text) => h("div", { class: "code" }, h("header", {}, h("span", {}, name), h("button", { class: "quiet", type: "button", "data-do": "copy" }, "Copy")), h("pre", { tabindex: "0" }, h("code", {}, text)));
 
 const words = (text) => inline(text).map((part) => (part.kind === "text" ? part.text : h(part.kind, {}, part.text)));
+
+/** The lines of a change, coloured by what happened to them. */
+export function changes(diff) {
+  const kind = (line) => ({ "+": "plus", "-": "minus", "@": "place" })[line[0]] ?? "";
+  const lines = diff.replace(/\n$/, "").split("\n").filter((line) => !line.startsWith("\\"));
+  return h("code", {}, lines.map((line) => h("span", { class: kind(line) }, line || " ")));
+}

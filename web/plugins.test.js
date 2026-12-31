@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { pluginTiles, readMessage } from "./plugins.js";
+import { fileName, pluginTiles, readMessage } from "./plugins.js";
 import { clean } from "./tiles/plugin/tile.js";
 
 test("only messages that make sense are taken from a plugin's page", () => {
@@ -15,6 +15,15 @@ test("only messages that make sense are taken from a plugin's page", () => {
   for (const odd of [null, undefined, "hello", 5, {}, { hello: "yes" }, { id: "7", request: {} }, { id: 7, request: "x" }, { id: 7, request: null }, { ...ask, server: { a: 1 } }, { servers: "yes" }, { key: "e" }, { key: "12" }, { notify: " " }, { notify: {} }]) {
     assert.equal(readMessage(odd), null, JSON.stringify(odd));
   }
+});
+
+test("a file to save keeps only its own name", () => {
+  const blob = new Blob(["x"]);
+  assert.deepEqual(readMessage({ save: "a/b/notes.md", blob }), ["save", { name: "notes.md", blob }]);
+  for (const odd of [{ save: "a" }, { save: "a", blob: "text" }, { save: 5, blob }]) assert.equal(readMessage(odd), null);
+  assert.equal(fileName("..\\..\\x\u202Egpj.exe"), "xgpj.exe");
+  assert.equal(fileName("folder/"), "file");
+  assert.equal(fileName(`${"a".repeat(300)}.txt`).length, 120);
 });
 
 test("tiles of plugins are offered like our own", () => {
