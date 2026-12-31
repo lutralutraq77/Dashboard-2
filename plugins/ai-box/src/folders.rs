@@ -34,6 +34,7 @@ pub fn in_words(kind: &str) -> Option<&'static str> {
         "letters" => {
             "Its name has a comma, a quote or a backslash, which ai-box can't handle safely."
         }
+        "outside" => "This project is not in the space of AI Box yet. Copy it there first.",
         "closed" => "Something in it can't be read, so it can't be checked for secrets.",
         _ => return None,
     })
@@ -89,29 +90,40 @@ pub fn real(home: &Path, given: &str) -> Result<PathBuf, Refusal> {
 }
 
 /// What the page shows of one folder in the home folder.
-pub fn list(home: &Path, given: &str) -> Result<Value, Refusal> {
+/// `space` is the folder with the projects of AI Box, which is not in the home folder.
+pub fn list(home: &Path, space: Option<&Path>, given: &str) -> Result<Value, Refusal> {
     let folder = real(home, given)?;
-    if !folder.starts_with(home) {
+    let space = space.filter(|space| folder.starts_with(space));
+    let top = space.unwrap_or(home);
+    if !folder.starts_with(top) {
         return Err(Refusal::new("Only folders in your home folder are listed.").field("path"));
     }
+    let why_not = |path: &Path| match space == Some(path) {
+        true => Some("This holds all projects. Pick one, or make a new one."),
+        false => too_much(home, path),
+    };
     let row = |path: PathBuf| {
         let name = path.file_name()?.to_str()?.to_string();
         let open = !name.starts_with('.');
         // Of the hidden ones, only those that people look for
-        (open || name == ".ssh").then(
-            || json!({ "name": name, "path": path, "no": too_much(home, &path), "open": open }),
-        )
+        (open || name == ".ssh")
+            .then(|| json!({ "name": name, "path": path, "no": why_not(&path), "open": open }))
     };
     let mut rows: Vec<Value> = below_it(&folder).filter_map(row).take(MOST).collect();
     rows.sort_by_key(|row| row["name"].as_str().unwrap_or_default().to_lowercase());
-    let above = (folder != home).then(|| folder.parent()).flatten();
-    let shown = match folder.strip_prefix(home) {
-        Ok(below) if below != Path::new("") => format!("~/{}", below.display()),
-        _ => "~".into(),
+    // From the space, the way back leads home
+    let above = match folder == top {
+        true => space.map(|_| home),
+        false => folder.parent(),
+    };
+    let first = if space.is_some() { "AI Box" } else { "~" };
+    let shown = match folder.strip_prefix(top) {
+        Ok(below) if below != Path::new("") => format!("{first}/{}", below.display()),
+        _ => first.into(),
     };
     Ok(
         json!({ "path": folder, "shown": shown, "above": above, "folders": rows,
-        "no": too_much(home, &folder) }),
+        "no": why_not(&folder), "inside": space.is_some() }),
     )
 }
 
@@ -163,12 +175,14 @@ mod tests {
         fs::create_dir(home.join("Code/.git")).unwrap();
         assert_eq!(why("Code"), "", "one project with others inside");
         assert!(in_words("personal").is_some() && in_words("new").is_none());
+        // Its own words, because the page then offers to copy it
+        assert!(in_words("outside").unwrap().contains("Copy it"));
     }
 
     #[test]
     fn the_list_shows_folders_only_and_stays_at_home() {
         let home = home();
-        let top = list(&home, "").unwrap();
+        let top = list(&home, None, "").unwrap();
         let names: Vec<_> = top["folders"]
             .as_array()
             .unwrap()
@@ -179,7 +193,7 @@ mod tests {
         assert_eq!((&top["shown"], &top["above"]), (&json!("~"), &Value::Null));
         assert_eq!(top["folders"][0]["open"], false);
         assert_eq!(top["folders"][1]["open"], true);
-        let code = list(&home, "~/Code").unwrap();
+        let code = list(&home, None, "~/Code").unwrap();
         assert_eq!(
             (&code["shown"], &code["above"]),
             (&json!("~/Code"), &json!(home))
@@ -190,8 +204,33 @@ mod tests {
             ("file", "no such"),
             ("nope", "no such"),
         ] {
-            let error = list(&home, path).unwrap_err().error;
+            let error = list(&home, None, path).unwrap_err().error;
             assert!(error.contains(why), "{path}: {error}");
         }
+    }
+
+    #[test]
+    fn the_space_of_ai_box_is_listed_too_but_nothing_around_it() {
+        let (home, around) = (home(), temp_dir());
+        let space = around.join("projects");
+        fs::create_dir_all(space.join("app/src")).unwrap();
+        let list = |path: &Path| list(&home, Some(&space), path.to_str().unwrap());
+        let top = list(&space).unwrap();
+        assert_eq!(top["folders"][0]["name"], "app");
+        assert_eq!(top["folders"][0]["no"], Value::Null);
+        assert_eq!(
+            (&top["shown"], &top["above"]),
+            (&json!("AI Box"), &json!(home))
+        );
+        assert!(top["no"].as_str().unwrap().contains("all projects"));
+        assert_eq!(top["inside"], true);
+        let app = list(&space.join("app")).unwrap();
+        assert_eq!(
+            (&app["shown"], &app["above"]),
+            (&json!("AI Box/app"), &json!(space))
+        );
+        assert_eq!(app["no"], Value::Null);
+        assert_eq!(list(&home).unwrap()["inside"], false);
+        assert!(list(&around).unwrap_err().error.contains("home folder"));
     }
 }

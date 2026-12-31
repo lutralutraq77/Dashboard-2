@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use crate::{
     boxes::{Boxes, only_people},
-    commands, folders,
+    commands,
     record::Choice,
 };
 
@@ -70,7 +70,7 @@ fn get(boxes: &Boxes, caller: &Caller, what: &str, request: &Value) -> Answer {
         "wait" => boxes.wait(id),
         "folders" => {
             only_people(caller, "choose a folder")?;
-            folders::list(&boxes.files.home, text(request, "path"))
+            boxes.folders(text(request, "path"))
         }
         "help" => Ok(commands::help()),
         _ => Err(Refusal::new(format!("There is no {what:?} to get."))),
@@ -126,6 +126,8 @@ pub fn act(boxes: &Arc<Boxes>, caller: &Caller, action: &str, request: &Value) -
     only_people(caller, "do that")?;
     match action {
         "add" => boxes.add_project(text(request, "path")),
+        "new" => boxes.new_project(text(request, "name")),
+        "move" => boxes.move_in(id),
         "off" => boxes.take_off(id),
         "forget" => boxes.forget(id),
         "seen" => boxes.seen(id),

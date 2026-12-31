@@ -5,7 +5,7 @@
 //   chat.js     the conversation, Claude's questions, the shell in a box
 //   bar.js      the bar under the chat: typing, files, skills, the model and its effort
 //   setup.js    what is missing on this server, building, signing in
-//   windows.js  choosing a folder
+//   windows.js  adding a project
 //   words.js    states and sites in words; read.js the text of answers; files.js sending
 //               files (all tested)
 //   patch.js    draws again without disturbing what is on the page
@@ -21,7 +21,7 @@ import { patch } from "./patch.js";
 import { redrawSignIn, setup, signInAgain } from "./setup.js";
 import * as side from "./side.js";
 import { act, chosen, draw, loadAll, look, onDraw, select, state, take, tell } from "./store.js";
-import { addFolder } from "./windows.js";
+import { addProject } from "./windows.js";
 import { headline, isQuiet, markOf, needsLook } from "./words.js";
 
 /** How near the end the chat has to be to follow new text. */
@@ -65,7 +65,7 @@ function paint() {
   if (follow && !missing) view.scrollTop = view.scrollHeight;
   drawn = place;
   state.toEnd = false;
-  bar.el.hidden = Boolean(missing) || !project || (kind === "chat" && needsLook(project));
+  bar.el.hidden = Boolean(missing) || !project || (kind === "chat" && (needsLook(project) || project.outside));
   if (!bar.el.hidden) {
     bar.keep(`${kind} ${project.id}`);
     bar.update();
@@ -75,7 +75,7 @@ function paint() {
 
 const over = (project) => [h("span", { class: `state ${markOf(project)}` }, stateMark(markOf(project))), h("b", { "aria-live": "polite" }, state.view === "inside" ? `Inside a box of ${project.name}` : headline(project)), h("span", { class: "gap" }), top(project)];
 
-const welcome = () => h("div", { class: "setup" }, h("h2", {}, "Everything is ready"), h("p", {}, "Add the folder of a project. Claude sees one project at a time, and nothing else."), h("div", { class: "row" }, side.button("Add a folder", "add", { class: "button main" })));
+const welcome = () => h("div", { class: "setup" }, h("h2", {}, "Everything is ready"), h("p", {}, "Add a project. Claude sees one project at a time, and nothing else."), h("div", { class: "row" }, side.button("Add a project", "add", { class: "button main" })));
 
 async function copy(text, button) {
   const words = button.textContent;
@@ -111,7 +111,7 @@ const sure = (title, text, yes, kind = "danger") => ask(title, text, [["No", nul
 const ACTIONS = {
   ...bar.actions,
   pick: ({ id }) => select(id),
-  add: addFolder,
+  add: addProject,
   open: ({ part }) => ((state.open = state.open === part ? "" : part), draw()),
   menu: () => ((state.menu = !state.menu), draw()),
   view: ({ view }) => ((state.view = view), draw(), setTimeout(() => bar.focus(), 30)),
@@ -148,6 +148,7 @@ const ACTIONS = {
   "cancel-login": () => tell({ do: "cancel-login" }),
   "sign-in": signInAgain,
   check: () => tell({ do: "check" }),
+  move: () => act("move"),
   forget: async () => {
     const { name } = chosen();
     if (await sure(`Delete the chats of ${name}?`, "What Claude remembers of this project goes away. The folder stays. Anthropic's copy follows your privacy settings.", "Delete")) act("forget");
@@ -157,7 +158,7 @@ const ACTIONS = {
     if (await sure(`Take ${name} off the list?`, "Its chats and its open sites go away. The folder stays.", "Take off")) act("off");
   },
   uninstall: async () => {
-    if (await sure("Remove AI Box from this server?", "The program, the sign-in and all chats go away. Your projects stay. Claude's sign-in still exists at Anthropic until you end it at claude.ai/settings/claude-code.", "Remove")) tell({ do: "uninstall" });
+    if (await sure("Remove AI Box from this server?", "The program, the sign-in and all chats go away. Your projects go to the folder ai-box-projects in your home folder. Claude's sign-in still exists at Anthropic until you end it at claude.ai/settings/claude-code.", "Remove")) tell({ do: "uninstall" });
   },
 };
 

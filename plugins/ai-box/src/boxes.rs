@@ -78,8 +78,10 @@ impl Chat {
 /// What this program is doing apart from the chats. One thing at a time.
 #[derive(Default)]
 struct Work {
-    /// `build`, `update`, `login` or `uninstall`. Empty: nothing.
+    /// `build`, `update`, `login`, `move` or `uninstall`. Empty: nothing.
     kind: &'static str,
+    /// The name of the project that is copied.
+    name: String,
     step: u8,
     /// Where to sign in.
     link: Option<String>,
@@ -110,6 +112,20 @@ impl State {
     fn project(&mut self, id: &str) -> Result<&mut Project, Refusal> {
         let found = self.projects.iter_mut().find(|project| project.id == id);
         found.ok_or_else(|| Refusal::new("There is no such project.").field("id"))
+    }
+
+    fn has(&self, path: &Path) -> bool {
+        self.projects.iter().any(|project| project.path == path)
+    }
+
+    /// The folder that holds all projects, if ai-box said so.
+    fn space(&self) -> Option<PathBuf> {
+        self.ability["projects"].as_str().map(PathBuf::from)
+    }
+
+    /// Whether a folder has to be copied before a box can use it.
+    fn is_outside(&self, path: &Path) -> bool {
+        self.space().is_some_and(|space| !path.starts_with(space))
     }
 
     /// Whether anything of this project holds a box open.
@@ -201,7 +217,7 @@ impl Boxes {
             "known": !state.ability.is_null(),
             "installed": self.outside.is_installed(),
             "ability": state.ability,
-            "work": { "kind": state.work.kind, "step": state.work.step, "link": state.work.link },
+            "work": { "kind": state.work.kind, "name": state.work.name, "step": state.work.step, "link": state.work.link },
             "failed": failed.map(|(kind, text)| json!({ "kind": kind, "text": text })),
             "home": self.files.home,
             "models": state.models,
@@ -257,8 +273,19 @@ impl Boxes {
     /// Asks ai-box how things are, and tells the page.
     pub fn check(&self) {
         let ability = self.ability();
-        self.state().ability = ability;
+        self.now_able(&mut self.state(), ability);
         self.tell_server();
+    }
+
+    /// Keeps the answer. Which projects are outside the space can change with it.
+    fn now_able(&self, state: &mut State, ability: Value) {
+        let before = state.space();
+        state.ability = ability;
+        if state.space() != before {
+            for project in &state.projects {
+                self.tell(state, &project.id);
+            }
+        }
     }
 
     fn ability(&self) -> Value {
@@ -351,15 +378,99 @@ impl Boxes {
 
     // Projects
 
-    pub fn add_project(&self, path: &str) -> Done {
+    pub fn folders(&self, path: &str) -> Done {
+        let space = self.state().space();
+        folders::list(&self.files.home, space.as_deref(), path)
+    }
+
+    /// Puts a folder on the list. One that is outside the space of AI Box is copied into it first,
+    /// which can take a while: the page hears when it is done.
+    pub fn add_project(self: &Arc<Self>, path: &str) -> Done {
         let path = folders::real(&self.files.home, path)?;
         if let Some(why) = folders::too_much(&self.files.home, &path) {
             return Err(Refusal::new(why).field("path"));
         }
-        let known = |state: &State| state.projects.iter().any(|project| project.path == path);
-        let twice = || Refusal::new("This folder is on the list already.").field("path");
-        if known(&self.state()) {
-            return Err(twice());
+        if !self.state().is_outside(&path) {
+            return self.add_folder(path);
+        }
+        if self.state().has(&path) {
+            return Err(on_the_list());
+        }
+        self.copy_in(path, |this, new| {
+            this.add_folder(new.clone()).map_err(|refusal| {
+                let place = new.display();
+                Refusal::new(format!(
+                    "{} The copy is in {place}, and you can add it from there.",
+                    refusal.error
+                ))
+            })
+        })
+    }
+
+    /// Makes an empty project and puts it on the list.
+    pub fn new_project(&self, name: &str) -> Done {
+        let name = name.trim();
+        // ai-box has the last word about names, but must not take one for an option
+        if name.is_empty() || name.starts_with('-') {
+            return Err(Refusal::new("Give the project a name.").field("name"));
+        }
+        let said = self.ask(&self.files.home, &["program", "new", name], "");
+        self.add_folder(placed(&said.map_err(|refusal| refusal.field("name"))?)?)
+    }
+
+    /// Copies a project that was on the list before AI Box had a space. Its chats come along, and its
+    /// old folder stays.
+    pub fn move_in(self: &Arc<Self>, id: &str) -> Done {
+        let path = {
+            let mut state = self.state();
+            if state.is_open(id) {
+                return Err(must_be_quiet());
+            }
+            state.project(id)?.path.clone()
+        };
+        if !self.state().is_outside(&path) {
+            return Err(Refusal::new(
+                "This project is in the space of AI Box already.",
+            ));
+        }
+        let id = id.to_string();
+        self.copy_in(path, move |this, new| {
+            let mut state = this.state();
+            let project = state.project(&id)?;
+            project.path = new;
+            this.save(project);
+            this.tell(&state, &id);
+            Ok(json!({}))
+        })
+    }
+
+    fn copy_in(
+        self: &Arc<Self>,
+        path: PathBuf,
+        then: impl FnOnce(&Self, PathBuf) -> Done + Send + 'static,
+    ) -> Done {
+        self.begin_work("move")?;
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        self.state().work.name = name.into_owned();
+        self.tell_server();
+        let this = self.clone();
+        thread::spawn(move || {
+            let said = this.outside.ask(&path, &["program", "move"], "", LONG);
+            let result = said.and_then(|said| match said.good {
+                true => placed(&said.out)
+                    .and_then(|new| then(&this, new))
+                    .map(|_| ())
+                    .map_err(|refusal| refusal.error),
+                false => Err(said.reason()),
+            });
+            this.end_work(result);
+        });
+        Ok(json!({ "copying": true }))
+    }
+
+    fn add_folder(&self, path: PathBuf) -> Done {
+        if self.state().has(&path) {
+            return Err(on_the_list());
         }
         let look = self.look_at(&path)?;
         // From now on only what the page shows is open
@@ -370,8 +481,8 @@ impl Boxes {
         self.ask(&path, &["program", "sites"], &list)?;
 
         let mut state = self.state();
-        if known(&state) {
-            return Err(twice());
+        if state.has(&path) {
+            return Err(on_the_list());
         }
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         let id = new_id(&name, |id| {
@@ -420,7 +531,9 @@ impl Boxes {
     /// Deletes what Claude remembers of a project, and what the page shows of it.
     pub fn forget(&self, id: &str) -> Done {
         let path = self.path(id)?;
-        if self.state().is_open(id) || self.look_at(&path)?["running"] == true {
+        // There is nothing to see of one that is outside. `forget` itself stops when a box is open
+        let outside = self.state().is_outside(&path);
+        if self.state().is_open(id) || !outside && self.look_at(&path)?["running"] == true {
             return Err(must_be_quiet());
         }
         self.ask(&path, &["forget", "--yes"], "")?;
@@ -1137,7 +1250,7 @@ impl Boxes {
             .err()
             .filter(|_| !work.cancelled)
             .map(|text| (work.kind, text));
-        state.ability = ability;
+        self.now_able(&mut state, ability);
         drop(state);
         self.tell_server();
     }
@@ -1326,6 +1439,18 @@ impl Boxes {
     }
 }
 
+/// Where ai-box says that a project is now.
+fn placed(said: &str) -> Result<PathBuf, Refusal> {
+    let said = serde_json::from_str::<Value>(said).unwrap_or_default();
+    let path = said["path"].as_str().map(PathBuf::from);
+    path.filter(|path| path.is_dir())
+        .ok_or_else(|| Refusal::new("The answer of ai-box could not be read."))
+}
+
+fn on_the_list() -> Refusal {
+    Refusal::new("This folder is on the list already.").field("path")
+}
+
 fn must_be_quiet() -> Refusal {
     Refusal::new("Claude is still running in this project.")
         .hint("End the chat first.")
@@ -1371,6 +1496,7 @@ fn summary(state: &State, project: &Project) -> Value {
         "used": project.used,
         "goes_on": project.session.is_some(),
         "git": project.git,
+        "outside": state.is_outside(&project.path),
         "with": project.with,
         "shell": state.shells.contains_key(&project.id),
         "shell_busy": state.shells.get(&project.id).is_some_and(Shell::is_busy),

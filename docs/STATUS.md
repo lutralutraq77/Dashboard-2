@@ -24,12 +24,20 @@ one or on both.
 
 ## Pieces of "AI Box as a plugin"
 
-0 of 3 done, 3 waiting to be merged. Finished means that everything the AI Box mock-up can do works on a page of the
-dashboard, with real boxes.
+3 of 3 done. Finished means that everything the AI Box mock-up can do works on a page of the dashboard, with real boxes.
 
-1. In progress, waiting to be merged: what the plugin needs from the program `ai-box`, in the repository claude-box.
-2. In progress, waiting to be merged after that: the plugin itself, `plugins/ai-box/`.
-3. In progress, waiting to be merged with it: the options of Claude's own chat bar, except voice.
+1. Done: what the plugin needs from the program `ai-box`, in the repository claude-box.
+2. Done: the plugin itself, `plugins/ai-box/`.
+3. Done: the options of Claude's own chat bar, except voice.
+
+## Pieces of "AI Box fully sandboxed"
+
+0 of 2 done, 2 waiting to be merged. Finished means that nothing Claude does in its boxes can fill up or slow down the
+rest of the server, and that the page shows the limits and leads you to them.
+
+1. In progress, waiting to be merged: a part of the disk for all projects, and limits on memory, processes and
+   processor time, in the program `ai-box` in the repository claude-box.
+2. In progress, waiting to be merged after that: the space on the page, new projects, and moving old ones in.
 
 ## Done
 
@@ -356,4 +364,5 @@ A comparison with the mock-up, page by page, and a list of what stays different.
 **The AI Box plugin.** Claude Code in a closed box, one for each project folder. The page shows what Claude can see
 and which sites are open, asks you when Claude wants another site, lists what was blocked, and lets you look inside.
 The bar under the chat has what Claude's own chat has: the model, its effort and its thinking, files and photos,
-skills, web search, research and memory. The walls are in the program `ai-box`, which has to be installed. Its `AGENTS.md` explains it.
+skills, web search, research and memory. All projects share one part of the disk and one memory limit, and the page
+shows how much is left. The walls are in the program `ai-box`, which has to be installed. Its `AGENTS.md` explains it.
