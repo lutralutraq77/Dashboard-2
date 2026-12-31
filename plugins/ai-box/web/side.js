@@ -2,12 +2,12 @@
 
 import { h, icon, stateMark } from "/dom.js";
 import { chosen, isReady, state } from "./store.js";
-import { count, isOpen, isQuiet, markOf, markOfStep, needsLook, reachSays, stepsSay, tried, when, where, wordOf } from "./words.js";
+import { count, isAlmostFull, isOpen, isQuiet, markOf, markOfStep, needsLook, reachSays, size, stepsSay, tried, when, where, wordOf } from "./words.js";
 
 export const button = (words, what, more = {}) => h("button", { type: "button", class: "button small", "data-do": what, ...more }, words);
 
 export const head = () => [h("div", { class: "row" }, h("h1", {}, "AI Box"), button("New project", "new", { disabled: !canAdd() }), button("Add a folder", "add", { disabled: !canAdd() }))];
-const canAdd = () => state.server?.installed && !state.server.ability?.problems?.length;
+const canAdd = () => state.server?.known && state.server.installed && !state.server.ability?.problems?.length;
 
 const FAILED = { copy: "The project could not be copied.", tools: "The box could not be built with these tools. It stays as it was.", update: "The update did not work. The box stays as it was." };
 
@@ -15,7 +15,11 @@ const FAILED = { copy: "The project could not be copied.", tools: "The box could
 function news() {
   const { work, failed } = state.server;
   if (work.kind === "copy") return h("p", { class: "muted", "data-key": "news", role: "status" }, "Copying the project. It comes into this list when it is there.");
-  if (!FAILED[failed?.kind] || state.read === failed.text) return null;
+  if (work.kind === "move") return h("p", { class: "muted", "data-key": "news", role: "status" }, `Copying ${work.name} into AI Box. A large project takes a few minutes.`);
+  if (!failed || state.read === failed.text) return null;
+  // These say what to do themselves
+  if (["move", "uninstall"].includes(failed.kind)) return h("div", { class: "message", "data-key": "news", role: "alert" }, h("p", {}, failed.text), h("div", { class: "row" }, button("OK", "read")));
+  if (!FAILED[failed.kind]) return null;
   return h("div", { class: "message", "data-key": "news", role: "alert" }, h("p", {}, FAILED[failed.kind]), h("details", {}, h("summary", {}, "What it said"), h("pre", {}, failed.text)), h("div", { class: "row" }, button("OK", "read")));
 }
 
@@ -36,7 +40,7 @@ function rows() {
 
 export function plan() {
   const project = chosen();
-  if (!project || state.server.ability?.problems?.length) return [];
+  if (!project || project.outside || state.server.ability?.problems?.length) return [];
   const look = state.looks.get(project.id);
   const blind = state.blind.get(project.id);
   const part = (id, title, says, fill) => {
@@ -54,7 +58,7 @@ export function plan() {
   const still = blocked.filter((one) => !isOpen(one.site, look.sites, look.always)).length;
   return [
     mine,
-    part("files", "What Claude sees", look.hidden.length ? `${count(look.files, "file")}, ${look.hidden.length} hidden` : count(look.files, "file"), () => files(look)),
+    part("files", "What Claude sees", `${count(look.files, "file")}, ${look.hidden.length ? `${look.hidden.length} hidden, ` : ""}${size(look.used)}`, () => files(look)),
     part("sites", "Sites", reachSays(look.reach), () => sites(look)),
     part("blocked", "Blocked", still ? count(still, "site") : "nothing", () => stopped(look, blocked, reached)),
   ];
@@ -76,6 +80,8 @@ const files = (look) => [
   h("p", {}, look.hidden.length ? `The other ${count(look.files - look.hidden.length, "file")} in this folder.` : "Every file in this folder."),
   h("p", {}, h("b", {}, "Not in the box at all")),
   h("p", {}, "Everything else on this server."),
+  h("p", {}, h("b", {}, "On the disk")),
+  h("p", {}, `${size(look.used)} with Claude's own files. ${size(look.free)} is left for all projects.`),
 ];
 
 /** One line with a switch. */
@@ -115,9 +121,13 @@ export function foot() {
   const project = chosen();
   const item = (words, what, about, more = {}) => h("button", { type: "button", role: "menuitem", "data-do": what, ...more }, words, about && h("small", {}, about));
   const runs = project && !isQuiet(project);
-  const update = work.kind === "tools" ? `Building the box with the new tools, step ${work.step || 1} of 3` : work.kind === "update" ? `Getting the newest Claude Code, step ${work.step || 1} of 3` : ability?.claude ? `Claude Code ${ability.claude}` : "";
+  const { space } = ability ?? {};
+  const free = space && (state.looks.get(project?.id)?.free ?? space.free);
+  const full = space && isAlmostFull({ ...space, free });
+  const left = space ? `${size(free)} of ${size(space.total)} free` : "";
+  const update = work.kind === "tools" ? `Building the box with the new tools, step ${work.step || 1} of 3` : work.kind === "update" ? `Getting the newest Claude Code, step ${work.step || 1} of 3` : full ? `Almost full: ${left}` : left;
   return [
-    h("span", { class: state.lost ? "bad" : "" }, state.lost ? "No connection. Claude keeps working there." : update),
+    h("span", { class: state.lost || full ? "bad" : "" }, state.lost ? "No connection. Claude keeps working there." : update),
     button("More", "menu", { "aria-expanded": String(state.menu), "aria-haspopup": "menu" }),
     state.menu &&
       h(
@@ -129,7 +139,7 @@ export function foot() {
         ability?.built && item("Update", "update", ability.claude ? `Claude Code ${ability.claude} now` : "Get the newest Claude Code"),
         ability?.built && item("Sign in to Claude again", "sign-in", isReady() ? "Signed in" : "Not signed in"),
         item("Look at this server again", "check", ability?.engine ? `Boxes are made with ${ability.engine === "docker" ? "Docker" : "Podman"}` : ""),
-        state.server.installed && item("Remove AI Box", "uninstall", "Your projects stay"),
+        state.server.installed && item("Remove AI Box", "uninstall", "Your projects go to your home folder"),
       ),
   ];
 }

@@ -441,6 +441,131 @@ fn folders_are_added_once_and_only_good_ones() {
 }
 
 #[test]
+fn a_folder_outside_the_space_is_copied_in_first() {
+    let server = Server::start();
+    assert_eq!(
+        server.site()["outside"],
+        false,
+        "nobody knows of a space yet"
+    );
+    let space = server.tools.join("space");
+    fs::create_dir(&space).unwrap();
+    server.good(json!({ "do": "check" }));
+    assert_eq!(server.site()["outside"], true);
+
+    // A new folder: it is on the list once it is copied
+    let home = &server.files.home;
+    fs::create_dir(home.join("shop")).unwrap();
+    fs::write(home.join("shop/code"), "x").unwrap();
+    fs::write(server.tools.join("slow"), "").unwrap();
+    let added = server.good(json!({ "do": "add", "path": "shop" }));
+    assert_eq!(added, json!({ "copying": true }));
+    let work = server.all()["server"]["work"].clone();
+    assert_eq!(
+        (&work["kind"], &work["name"]),
+        (&json!("move"), &json!("shop"))
+    );
+    let busy = server.bad(json!({ "do": "move", "id": "site" }));
+    assert!(busy.contains("busy"), "{busy}");
+    fs::write(server.tools.join("go"), "").unwrap();
+    wait_for("the copy", || server.all()["server"]["work"]["kind"] == "");
+    let shop = server.all()["projects"][1].clone();
+    assert_eq!(shop["path"], json!(space.join("shop")));
+    assert_eq!(shop["outside"], false);
+    assert_eq!(fs::read_to_string(space.join("shop/code")).unwrap(), "x");
+    assert!(home.join("shop/code").exists());
+
+    // The same folder again gets a name of its own. If it can't go on the list, we hear where it is
+    server.good(json!({ "do": "add", "path": "shop" }));
+    wait_for("the second copy", || {
+        server.all()["projects"][2]["path"] == json!(space.join("shop-2"))
+    });
+    wait_for("the end of it", || {
+        server.all()["server"]["work"]["kind"] == ""
+    });
+    fs::create_dir(home.join("odd")).unwrap();
+    fs::write(home.join("odd/refused"), "").unwrap();
+    server.good(json!({ "do": "add", "path": "odd" }));
+    wait_for("the refusal", || {
+        let failed = server.all()["server"]["failed"].clone();
+        let place = space.join("odd").display().to_string();
+        failed["kind"] == "move" && failed["text"].as_str().unwrap().contains(&place)
+    });
+
+    // One from before there was a space keeps its place on the list, and its chat
+    server.good(json!({ "do": "move", "id": "site" }));
+    wait_for("the move", || server.site()["outside"] == false);
+    assert_eq!(server.site()["path"], json!(space.join("site")));
+    wait_for("the end of it", || {
+        server.all()["server"]["work"]["kind"] == ""
+    });
+    let again = server.bad(json!({ "do": "move", "id": "site" }));
+    assert!(again.contains("already"), "{again}");
+    let saved = Server::open(&server.tools, &server.files).all();
+    assert_eq!(saved["projects"][0]["path"], json!(space.join("site")));
+}
+
+#[test]
+fn a_project_outside_the_space_can_go_without_moving() {
+    let server = Server::start();
+    let before = server.boxes.events.wait(0, Duration::ZERO)[0].seq;
+    fs::create_dir(server.tools.join("space")).unwrap();
+    server.good(json!({ "do": "check" }));
+    let news = server.boxes.events.wait(before, Duration::from_secs(1));
+    let told = news.iter().find(|event| event.kind == "project");
+    assert_eq!(told.unwrap().data["outside"], true, "the page hears of it");
+
+    let twice = server.bad(json!({ "do": "add", "path": "site" }));
+    assert!(twice.contains("on the list already"), "{twice}");
+    server.good(json!({ "do": "forget", "id": "site" }));
+    assert!(server.tools.join("forgotten").exists());
+    server.good(json!({ "do": "off", "id": "site" }));
+    assert_eq!(server.all()["projects"], json!([]));
+    assert!(server.files.home.join("site").is_dir());
+}
+
+#[test]
+fn a_new_project_is_empty_and_on_the_list() {
+    let server = Server::start();
+    fs::create_dir(server.tools.join("space")).unwrap();
+    server.good(json!({ "do": "check" }));
+    let made = server.good(json!({ "do": "new", "name": " blog " }));
+    assert_eq!(made["id"], "blog");
+    let path = server.tools.join("space/blog");
+    assert!(path.is_dir());
+    assert_eq!(server.all()["projects"][1]["path"], json!(path));
+    assert!(
+        server
+            .bad(json!({ "do": "new", "name": "blog" }))
+            .contains("already")
+    );
+    for name in ["", "  ", "-x"] {
+        assert!(
+            server
+                .bad(json!({ "do": "new", "name": name }))
+                .contains("a name")
+        );
+    }
+    let by = By {
+        kind: Kind::Agent,
+        name: "helper".into(),
+    };
+    let caller = Caller {
+        by,
+        ..Caller::person("alex")
+    };
+    for request in [
+        json!({ "do": "new", "name": "x" }),
+        json!({ "do": "move", "id": "blog" }),
+    ] {
+        let refused = Api(server.boxes.clone())
+            .answer(&caller, request)
+            .unwrap_err();
+        assert_eq!(refused.code.as_deref(), Some("only_people"));
+    }
+}
+
+#[test]
 fn what_claude_can_see_and_reach() {
     let server = Server::start();
     let change = |open: Value, close: Value| {
@@ -576,7 +701,7 @@ fn nothing_starts_before_everything_is_ready() {
     server.good(json!({ "do": "add", "path": "site" }));
     fs::write(
         server.tools.join("problem"),
-        r#"{"program":1,"problems":[{"kind":"snap","text":"Docker is a snap."}]}"#,
+        r#"{"program":2,"problems":[{"kind":"snap","text":"Docker is a snap."}]}"#,
     )
     .unwrap();
     server.good(json!({ "do": "check" }));
@@ -589,7 +714,7 @@ fn nothing_starts_before_everything_is_ready() {
     assert!(server.bad(start).contains("not signed in"));
 
     let kind = || server.all()["server"]["ability"]["problems"][0]["kind"].clone();
-    fs::write(server.tools.join("problem"), r#"{"program":2}"#).unwrap();
+    fs::write(server.tools.join("problem"), r#"{"program":1}"#).unwrap();
     server.good(json!({ "do": "check" }));
     assert_eq!(kind(), "version");
     fs::remove_file(server.tools.join("ai-box")).unwrap();

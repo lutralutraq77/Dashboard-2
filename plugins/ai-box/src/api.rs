@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use crate::{
     boxes::{Boxes, only_people},
-    commands, folders,
+    commands,
     record::Choice,
 };
 
@@ -73,7 +73,7 @@ fn get(boxes: &Arc<Boxes>, caller: &Caller, what: &str, request: &Value) -> Answ
         "files" | "file" | "piece" | "changes" | "diff" => boxes.read_desk(id, what, request),
         "folders" => {
             only_people(caller, "choose a folder")?;
-            folders::list(&boxes.files.home, text(request, "path"))
+            boxes.folders(text(request, "path"))
         }
         "remote" => {
             only_people(caller, "send commits")?;
@@ -154,6 +154,7 @@ pub fn act(boxes: &Arc<Boxes>, caller: &Caller, action: &str, request: &Value) -
     only_people(caller, "do that")?;
     match action {
         "add" => boxes.add_project(text(request, "path")),
+        "move" => boxes.move_in(id),
         "off" => boxes.take_off(id),
         "forget" => boxes.forget(id),
         "seen" => boxes.seen(id),
@@ -177,11 +178,7 @@ pub fn act(boxes: &Arc<Boxes>, caller: &Caller, action: &str, request: &Value) -
         "compare" => boxes.compare(id),
         "send" => boxes.send(id, text(request, "head"), text(request, "to")),
         "fetch" => boxes.fetch(id),
-        "new" => boxes.new_project(
-            text(request, "path"),
-            text(request, "name"),
-            text(request, "address"),
-        ),
+        "new" => boxes.new_project(text(request, "name"), text(request, "address")),
         "versions" => boxes.keep_versions(id),
         "shell" => boxes.shell(id, text(request, "text")),
         "close-shell" => boxes.close_shell(id),

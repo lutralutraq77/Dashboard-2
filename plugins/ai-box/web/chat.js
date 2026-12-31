@@ -71,13 +71,23 @@ export function chat() {
   const step = stepNow(project.steps);
   const look = state.looks.get(project.id);
   return [
-    !all.length && h("p", { class: "muted", "data-key": "none" }, `What shall Claude do in ${project.name}? It sees this folder and nothing else.`),
+    !all.length && !project.outside && h("p", { class: "muted", "data-key": "none" }, `What shall Claude do in ${project.name}? It sees this folder and nothing else.`),
     drawn,
     working && !(last?.tools && !last.tools.at(-1).done) && h("p", { class: "muted", "data-key": "busy" }, step ? `Claude is working: ${step} (${stepsSay(project.steps)})` : "Claude is working"),
     project.state === "behind" && h("p", { class: "muted", "data-key": "busy" }, "Claude's helpers are still working. Their answer comes here."),
     look?.elsewhere && h("p", { class: "muted", "data-key": "elsewhere" }, "ai-box also runs in this folder in a terminal."),
   ];
 }
+
+/** For a project from before AI Box had a space of its own. */
+const outside = () =>
+  h(
+    "div",
+    { class: "asks", "data-key": "outside" },
+    h("p", {}, h("b", {}, "This project has to move first")),
+    h("p", {}, "AI Box now has its own part of the disk, so that Claude can never fill up this server. A copy of the project goes there, with its chats. The old folder stays as it is."),
+    h("div", { class: "row" }, button("Copy it into AI Box", "move", { class: "button small main", disabled: state.server.work.kind !== "" })),
+  );
 
 /** What waits for the person. */
 export function waiting() {
@@ -95,6 +105,7 @@ export function waiting() {
       ),
     ];
   }
+  if (project.outside && isQuiet(project)) return [outside()];
   if (project.state !== "asks") return [];
   const its = state.chats.get(project.id);
   const at = its?.entries.findIndex((entry) => ((entry.kind === "ask" && !entry.answer) || (entry.kind === "plan" && entry.answer === null) || (entry.kind === "questions" && !entry.answers)) && !entry.over) ?? -1;
@@ -153,11 +164,11 @@ export function top(project) {
   const quiet = isQuiet(project);
   const held = needsLook(project);
   const isChat = state.view === "chat";
-  const views = VIEWS.filter(([view]) => view !== "inside" || !held);
+  const views = project.outside ? [] : VIEWS.filter(([view]) => view !== "inside" || !held);
   return [
     state.view === "inside" && project.shell && button("Close this box", "close-shell"),
     isChat && !held && quiet && project.goes_on && button("Go on", "goon", { title: "Open the box again with the last chat" }),
     isChat && !quiet && button("End chat", "end", { disabled: project.state === "ending" }),
-    h("div", { class: "views", role: "group", "aria-label": "What to look at" }, views.map(([view, words]) => button(words, "view", { "data-view": view, "data-key": view, "aria-pressed": String(state.view === view || (view === "chat" && state.view === "past")) }))),
+    views.length > 0 && h("div", { class: "views", role: "group", "aria-label": "What to look at" }, views.map(([view, words]) => button(words, "view", { "data-view": view, "data-key": view, "aria-pressed": String(state.view === view || (view === "chat" && state.view === "past")) }))),
   ];
 }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { answersOf, blocks, changeSays, count, headline, isOpen, markOf, markOfStep, modelOf, nameFrom, placeOf, reachSays, size, skillsLike, slashed, steppingStones, stepNow, stepsSay, tried, trouble, when, where, withSays, wordOf } from "./words.js";
+import { answersOf, blocks, changeSays, count, fileSize, headline, isAlmostFull, isOpen, markOf, markOfStep, modelOf, nameFrom, placeOf, reachSays, size, skillsLike, slashed, steppingStones, stepNow, stepsSay, tried, trouble, when, where, withSays, wordOf } from "./words.js";
 
 const project = (state, git = []) => ({ name: "webshop", state, git });
 
@@ -73,6 +73,24 @@ test("what can be reached in one line", () => {
   assert.equal(reachSays(reach(true, [], true)), "all open");
 });
 
+test("limits come with a size that fits this server", () => {
+  const its = trouble({ kind: "limits", text: "" }, "alex", 30);
+  assert.equal(its.code, "ai-box limits 30");
+  assert.match(its.text, /30 is the disk space/);
+  const none = trouble({ kind: "limits", text: "" }, "alex", null);
+  assert.equal(none.code, undefined);
+  assert.match(none.title, /too full/);
+  // A space that is there but not open must never get a new size
+  assert.equal(trouble({ kind: "unmounted", text: "" }, "alex", 30).code, "ai-box limits");
+});
+
+test("sizes are easy to read, and a space that is nearly full stands out", () => {
+  const gb = 2 ** 30;
+  assert.deepEqual([0, 1, 20 * 2 ** 20, gb / 2, 9.94 * gb, 50 * gb].map(size), ["0 MB", "1 MB", "20 MB", "0.5 GB", "9.9 GB", "50 GB"]);
+  assert.equal(isAlmostFull({ total: 100, free: 4 }), true);
+  assert.equal(isAlmostFull({ total: 100, free: 5 }), false);
+});
+
 test("each trouble says what to do", () => {
   assert.match(trouble({ kind: "snap", text: "" }, "alex").text, /snap/);
   assert.match(trouble({ kind: "snap", text: "" }, "alex").code, /podman/);
@@ -139,7 +157,7 @@ test("a changed file says what happened to it", () => {
 });
 
 test("sizes are short", () => {
-  assert.deepEqual([0, 1023, 1024, 1536, 20_000, 5 * 1024 ** 2, 3 * 1024 ** 4].map(size), ["0 bytes", "1,023 bytes", "1 KB", "1.5 KB", "20 KB", "5 MB", "3,072 GB"]);
+  assert.deepEqual([0, 1023, 1024, 1536, 20_000, 5 * 1024 ** 2, 3 * 1024 ** 4].map(fileSize), ["0 bytes", "1,023 bytes", "1 KB", "1.5 KB", "20 KB", "5 MB", "3,072 GB"]);
 });
 
 test("an address says its place, and the name of the project", () => {

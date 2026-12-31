@@ -12,11 +12,18 @@ case "$1 $2" in
 "program state")
   [ -e "$here/problem" ] && { cat "$here/problem"; exit; }
   yes() { [ -e "$here/$1" ] && echo true || echo false; }
-  say '{"program":1,"signed_in":'"$(yes token)"',"engine":"podman","built":'"$(yes built)"',"claude":"2.1.0","problems":[]}' ;;
+  say '{"program":2,"signed_in":'"$(yes token)"',"engine":"podman","built":'"$(yes built)"',"claude":"2.1.0",'"$([ -e "$here/space" ] && echo '"projects":"'"$here"'/space","space":{"total":53687091200,"free":32000000000,"memory":8589934592},')"'"problems":[]}' ;;
+"program move" | "program new")
+  to="$here/space/${3:-${PWD##*/}}"
+  [ -e "$to" ] && { [ "$2" = new ] && fail "There is a project with this name already."; to="$to-2"; }
+  [ -e "$here/slow" ] && until [ -e "$here/go" ]; do sleep 0.02; done
+  if [ "$2" = new ]; then mkdir "$to"; else cp -r . "$to"; fi
+  say '{"path":"'"$to"'"}' ;;
 "program look")
+  [ -e "$here/space" ] && [[ "$PWD" != "$here/space/"* ]] && { say '{"problem":{"kind":"outside","text":"Copy it there first."}}'; exit; }
   [ -e refused ] && { say '{"problem":{"kind":"letters","text":"x"}}'; exit; }
   password=null; [ -e password ] && password='"There is a password in .git/config."'
-  say '{"problem":null,"files":3,"hidden":[".env"],"password":'"$password"',"always":["api.anthropic.com"],"sites":'"$(json sites)"',"running":'"$([ -e "$here/open" ] && echo true || echo false)"',"log":[["blocked","evil.example:443","not on the list"]],"git_changed":'"$(json git)"'}' ;;
+  say '{"problem":null,"files":3,"used":220000000,"free":32000000000,"hidden":[".env"],"password":'"$password"',"always":["api.anthropic.com"],"sites":'"$(json sites)"',"running":'"$([ -e "$here/open" ] && echo true || echo false)"',"log":[["blocked","evil.example:443","not on the list"]],"git_changed":'"$(json git)"'}' ;;
 "program sites")
   list="$(cat)"; [[ "$list" == *refuse.example* ]] && fail "Not a site's name: refuse.example"
   printf '%s' "$list" >"$here/sites"; [ -z "$list" ] || echo >>"$here/sites" ;;

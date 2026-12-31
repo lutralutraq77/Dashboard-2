@@ -7,7 +7,7 @@ import { LARGEST_ADDED, asBefore, isOther, putIn, takeOut } from "./files.js";
 import { button } from "./side.js";
 import { act, chosen, draw, inWords, onAgain, state } from "./store.js";
 import { askLine, sure } from "./windows.js";
-import { size, steppingStones } from "./words.js";
+import { fileSize, steppingStones } from "./words.js";
 
 /** What Claude reads at the start of every chat. */
 const INSTRUCTIONS = "CLAUDE.md";
@@ -123,7 +123,7 @@ async function add(files) {
   const { path } = its;
   try {
     for (const file of files) {
-      if (file.size > LARGEST_ADDED) toast(`${file.name} is larger than ${size(LARGEST_ADDED)}, so it was left out.`);
+      if (file.size > LARGEST_ADDED) toast(`${file.name} is larger than ${fileSize(LARGEST_ADDED)}, so it was left out.`);
       else await put(id, join(path, file.name), file, its);
     }
   } catch (error) {
@@ -220,7 +220,7 @@ function editor(its) {
       now && now.kind !== "hidden" && button("Delete", "file-off"),
       // Last, so that no other button moves under the pointer when it goes
       isText && now && unsaved && button("Undo my changes", "file-undo"),
-      h("span", { class: "muted" }, its.busy || (now?.kind === "hidden" ? "" : now ? size(now.size) : "New, not saved yet")),
+      h("span", { class: "muted" }, its.busy || (now?.kind === "hidden" ? "" : now ? fileSize(now.size) : "New, not saved yet")),
     ),
     file.path === INSTRUCTIONS && h("p", { class: "muted", "data-key": "about" }, "Claude reads this at the start of every chat in this project: what it is about, how to test it, and what you want done your way."),
     why && h("p", { "data-key": "why" }, why),
@@ -235,7 +235,7 @@ function folder(its) {
     const to = join(path, one.name);
     const isHidden = list.hidden.includes(to);
     const about = isHidden ? "hidden from Claude" : one.link ? "a link" : "";
-    return h("button", { type: "button", class: "agrow", "data-key": to, "data-do": one.dir ? "folder" : "file", "data-path": to }, icon(one.dir ? "share" : "file"), h("span", {}, h("b", {}, one.name), about && h("small", {}, about)), !one.dir && !isHidden && h("em", {}, size(one.size)));
+    return h("button", { type: "button", class: "agrow", "data-key": to, "data-do": one.dir ? "folder" : "file", "data-path": to }, icon(one.dir ? "share" : "file"), h("span", {}, h("b", {}, one.name), about && h("small", {}, about)), !one.dir && !isHidden && h("em", {}, fileSize(one.size)));
   };
   return [
     h("div", { class: "row tools", "data-key": "tools" }, !path && button("Project instructions", "file", { "data-path": INSTRUCTIONS }), button("New file", "file-new"), button("New folder", "folder-new"), button("Add files", "files-add", { disabled: Boolean(its.busy) }), path && button("Delete this folder", "file-off"), its.busy && h("span", { class: "muted" }, its.busy)),

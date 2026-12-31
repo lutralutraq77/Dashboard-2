@@ -166,7 +166,8 @@ const EVENTS = {
     const before = state.projects[at];
     if (at < 0) state.projects.push(project);
     else state.projects[at] = project;
-    if (project.id !== state.selected || before?.state === project.state) return;
+    const moved = before?.path !== project.path || before?.outside !== project.outside;
+    if (project.id !== state.selected || (!moved && before.state === project.state)) return;
     look(project.id);
     if (["open", "quiet", "asks"].includes(project.state)) for (const f of again) f();
   },

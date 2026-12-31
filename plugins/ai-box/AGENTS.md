@@ -17,6 +17,11 @@ The question goes to the page, and the answer of a person goes to `ai-box`, neve
 What it keeps is in `~/.local/state/mainlib/ai-box/`: the projects and their last chat. The sign-in, the sites and
 Claude's own memory of a project belong to `ai-box`.
 
+All projects live in one space, a part of the disk that `ai-box limits` sets apart. `ai-box program state` says where it
+is (`projects`) and how full (`space`). A folder from elsewhere is copied in with `ai-box program move`, and the old
+one stays. A project that was on the list before there was a space is `outside`: the page offers to move it, and
+`ai-box` starts no box for it until then.
+
 ## Where things are
 
 | File | What is in it |

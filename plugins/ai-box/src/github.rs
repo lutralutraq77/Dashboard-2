@@ -14,7 +14,6 @@ use serde_json::{Value, json};
 use crate::{
     boxes::{Boxes, Done},
     chat::line,
-    folders,
     settings::{LARGEST_PACK, SHORT, TO_SYNC},
     uploads::base64,
 };
@@ -567,28 +566,37 @@ impl Boxes {
     }
 
     /// Makes a new project: an empty folder that keeps versions, or a copy of what is at an address.
-    pub fn new_project(self: &Arc<Self>, parent: &str, name: &str, from: &str) -> Done {
+    pub fn new_project(self: &Arc<Self>, name: &str, from: &str) -> Done {
         let from = match from.trim().is_empty() {
             true => String::new(),
             false => address(from)?,
         };
-        let path = folders::new(&self.files.home, parent, name)?;
         if from.is_empty() {
-            return self.make_project(&path, "main", "");
+            return self.make_project(&self.new_folder(name)?, "main", "");
         }
         self.is_ready(&self.state())?;
         self.begin_work("copy")?;
+        // First, so that a wrong name is heard of right away
+        let path = match self.new_folder(name) {
+            Ok(path) => path,
+            Err(refusal) => {
+                self.end_work(Ok(()));
+                return Err(refusal);
+            }
+        };
         let this = self.clone();
         thread::spawn(move || {
             let result = this.copy_project(&path, &from);
+            // Goes only when it is still empty
+            let _ = fs::remove_dir(&path);
             this.end_work(result);
         });
         Ok(json!({}))
     }
 
+    /// Makes the empty folder of a new project one that git knows, and puts it on the list.
     fn make_project(&self, path: &Path, branch: &str, from: &str) -> Done {
         let words = |why: String| Refusal::new(format!("The project could not be made: {why}"));
-        fs::create_dir(path).map_err(|e| words(e.to_string()))?;
         let start = format!("--initial-branch={branch}");
         let mut made = self.git(path, &["init", "--quiet", &start]);
         if made.is_ok() && !from.is_empty() {
@@ -596,7 +604,7 @@ impl Boxes {
         }
         let added = made
             .map_err(words)
-            .and_then(|_| self.add_project(&path.to_string_lossy()));
+            .and_then(|_| self.add_folder(path.to_path_buf()));
         if added.is_err() {
             // Nobody has seen it yet, and there is nothing in it but what was just made
             let _ = fs::remove_dir_all(path);
@@ -605,7 +613,7 @@ impl Boxes {
     }
 
     fn copy_project(self: &Arc<Self>, path: &Path, from: &str) -> Result<(), String> {
-        // First everything that can go wrong with the address, before there is a folder
+        // First everything that can go wrong with the address, while the folder is empty
         let waiting = Between {
             boxes: self,
             folder: self.files.git(".new"),

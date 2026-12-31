@@ -2,8 +2,9 @@
 
 use std::time::Duration;
 
-/// The oldest `ai-box program` that this plugin understands, and the only one so far.
-pub const PROGRAM: u64 = 1;
+/// The version of `ai-box program` that this plugin understands. From 2 on, AI Box has limits and a
+/// space of its own.
+pub const PROGRAM: u64 = 2;
 /// A question to ai-box. The dashboard waits 20 seconds for an answer.
 pub const SHORT: Duration = Duration::from_secs(16);
 /// Building the box, or getting a new Claude Code.

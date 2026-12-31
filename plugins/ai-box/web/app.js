@@ -63,7 +63,7 @@ function paint() {
   for (const one of page.querySelectorAll("input:is(.switch, .tick)")) one.checked = one.hasAttribute("checked");
 
   const missing = setup();
-  const kind = missing ? "setup" : !project ? "none" : state.view;
+  const kind = missing ? "setup" : !project ? "none" : project.outside ? "chat" : state.view;
   const place = `${kind} ${state.selected} ${kind === "past" ? state.old?.n : ""}`;
   const { view } = parts;
   const follows = FOLLOWS.includes(kind);
@@ -77,7 +77,7 @@ function paint() {
   else if (follows && follow && !missing) view.scrollTop = view.scrollHeight;
   drawn = place;
   state.toEnd = false;
-  bar.el.hidden = Boolean(missing) || !project || !follows || (kind === "chat" && needsLook(project));
+  bar.el.hidden = Boolean(missing) || !project || !follows || (kind === "chat" && (needsLook(project) || project.outside));
   if (!bar.el.hidden) {
     bar.keep(`${kind} ${project.id}`);
     bar.update();
@@ -195,6 +195,7 @@ const ACTIONS = {
   "cancel-login": () => tell({ do: "cancel-login" }),
   "sign-in": signInAgain,
   check: () => tell({ do: "check" }),
+  move: () => act("move"),
   forget: async () => {
     const { name } = chosen();
     if (await sure(`Delete all chats of ${name}?`, "All of them, the earlier ones too, and what Claude remembers of this project. The folder stays. Anthropic's copy follows your privacy settings.", "Delete")) act("forget");
@@ -204,7 +205,7 @@ const ACTIONS = {
     if (await sure(`Take ${name} off the list?`, "Its chats and its open sites go away. The folder stays.", "Take off")) act("off");
   },
   uninstall: async () => {
-    if (await sure("Remove AI Box from this server?", "The program, the sign-in and all chats go away. Your projects stay. Claude's sign-in still exists at Anthropic until you end it at claude.ai/settings/claude-code.", "Remove")) tell({ do: "uninstall" });
+    if (await sure("Remove AI Box from this server?", "The program, the sign-in and all chats go away. Your projects go to the folder ai-box-projects in your home folder. Claude's sign-in still exists at Anthropic until you end it at claude.ai/settings/claude-code.", "Remove")) tell({ do: "uninstall" });
   },
 };
 

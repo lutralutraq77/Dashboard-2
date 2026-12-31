@@ -260,7 +260,7 @@ fn agents_send_nothing() {
         json!({ "do": "compare" }),
         json!({ "do": "send", "head": "x" }),
         json!({ "do": "fetch" }),
-        json!({ "do": "new", "path": "~", "name": "x" }),
+        json!({ "do": "new", "name": "x" }),
     ] {
         let mut request = request;
         request["id"] = json!("site");
@@ -275,10 +275,18 @@ fn agents_send_nothing() {
 fn a_new_project_is_empty_or_a_copy() {
     let server = Server::start();
     server.far();
-    let new = |name: &str, address: &str| json!({ "do": "new", "path": "~", "name": name, "address": address });
+    let space = server.tools.join("space");
+    fs::create_dir(&space).unwrap();
+    server.good(json!({ "do": "check" }));
+    let new = |name: &str, address: &str| json!({ "do": "new", "name": name, "address": address });
     assert_eq!(server.good(new("Fresh", ""))["id"], "fresh");
-    assert!(server.files.home.join("Fresh/.git").is_dir());
+    assert!(space.join("Fresh/.git").is_dir());
     assert!(server.bad(new("Fresh", "")).contains("already"));
+
+    // A wrong name is heard of before anything is copied
+    assert!(server.bad(new("Fresh", ADDRESS)).contains("already"));
+    assert_eq!(server.all()["server"]["work"]["kind"], "");
+    assert_eq!(server.all()["server"]["failed"], Value::Null);
 
     // Nothing is left of a copy that did not work
     server.good(new("Lost", "https://git.example/no/where"));
@@ -292,14 +300,14 @@ fn a_new_project_is_empty_or_a_copy() {
             .contains("no such repository"),
         "{failed}"
     );
-    assert!(!server.files.home.join("Lost").exists());
+    assert!(!space.join("Lost").exists());
 
     server.somebody("kim");
     server.good(new("Copy", ADDRESS));
     wait_for("the end", || server.all()["server"]["work"]["kind"] == "");
     assert_eq!(server.all()["server"]["failed"], Value::Null);
     assert_eq!(
-        fs::read_to_string(server.files.home.join("Copy/kim")).unwrap(),
+        fs::read_to_string(space.join("Copy/kim")).unwrap(),
         "from Kim\n"
     );
     let all = server.all();
@@ -312,8 +320,5 @@ fn a_new_project_is_empty_or_a_copy() {
     assert_eq!(copy["remote"], ADDRESS);
     server.good(json!({ "do": "off", "id": "copy" }));
     assert!(!server.files.git("copy").exists());
-    assert!(
-        server.files.home.join("Copy/kim").exists(),
-        "the folder stays"
-    );
+    assert!(space.join("Copy/kim").exists(), "the folder stays");
 }

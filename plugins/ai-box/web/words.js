@@ -74,7 +74,7 @@ export function reachSays(reach) {
 }
 
 /** What is wrong with this server, as a title, words, and a command that helps. */
-export function trouble({ kind, text }, user) {
+export function trouble({ kind, text }, user, suggested) {
   const again = "Then press Look again.";
   switch (kind) {
     case "missing":
@@ -82,6 +82,13 @@ export function trouble({ kind, text }, user) {
     case "version":
     case "outdated":
       return { title: "AI Box needs an update", text: `${text} In the folder that ai-box was installed from, type this. ${again}`, code: "git pull\nbash install.sh" };
+    case "limits":
+      if (!suggested) return { title: "The disk of this server is too full", text: "AI Box needs at least 5 GB for itself, and 5 GB has to stay free beside it. Make room, then press Look again." };
+      return { title: "AI Box needs limits first", text: `Claude's boxes get a part of the disk for themselves, and a limit on memory, so that they can never fill up this server. In a terminal on this server, type this. ${suggested} is the disk space in GB, and you can pick another number. sudo asks for your password. ${again}`, code: `ai-box limits ${suggested}` };
+    case "unmounted":
+      return { title: "The disk space of AI Box isn't there", text: `Your projects are in it, and it did not open when this server started. In a terminal on this server, type this. sudo asks for your password. ${again}`, code: "ai-box limits" };
+    case "unlimited":
+      return { title: "This server can't limit a box", text };
     case "none":
       return { title: "Podman is missing", text: `Podman makes the closed boxes. Type this on your server. ${again}`, code: "sudo apt install podman" };
     case "old":
@@ -94,6 +101,16 @@ export function trouble({ kind, text }, user) {
       return { title: "AI Box can't start a box", text };
   }
 }
+
+/** A size in words, such as 1.5 GB. */
+export function size(bytes) {
+  const gb = bytes / 2 ** 30;
+  if (gb < 0.1) return `${Math.ceil(bytes / 2 ** 20)} MB`;
+  return `${gb < 10 ? gb.toFixed(1) : Math.round(gb)} GB`;
+}
+
+/** Whether so little is left that Claude will soon be stuck. */
+export const isAlmostFull = ({ total, free }) => free < total / 20;
 
 const LEVELS = { low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max" };
 export const levelOf = (effort) => LEVELS[effort] ?? "Default";
@@ -143,8 +160,9 @@ export const markOfStep = (stage) => ({ done: "done", now: "running" })[stage] ?
 /** What a file that is not as in the last commit says about itself. */
 export const changeSays = ({ state, old }) => ({ new: "new", gone: "deleted", moved: `was ${old}`, clash: "holds both sides" })[state] ?? "";
 
+/** The size of one file, such as 1.5 KB. */
 const UNITS = ["bytes", "KB", "MB", "GB"];
-export function size(bytes) {
+export function fileSize(bytes) {
   const step = Math.min(UNITS.length - 1, Math.floor(Math.log(Math.max(bytes, 1)) / Math.log(1024)));
   const n = bytes / 1024 ** step;
   return `${n.toLocaleString("en", { maximumFractionDigits: step && n < 10 ? 1 : 0 })} ${UNITS[step]}`;
