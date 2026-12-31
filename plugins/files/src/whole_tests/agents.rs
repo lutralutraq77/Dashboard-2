@@ -1,0 +1,281 @@
+//! Agents only see what was opened to them, and change nothing without a yes.
+
+use std::os::unix::fs::symlink;
+
+use super::*;
+
+fn open_to(place: &Place, path: &str, may: Value) {
+    place.ask(json!({ "do": "access", "path": path, "may": may }));
+}
+
+#[track_caller]
+fn no(answer: Answer) -> String {
+    answer.unwrap_err().error
+}
+
+#[test]
+fn nothing_is_open_until_a_person_opens_it() {
+    let place = Place::new();
+    place.put("open/a.txt", "a");
+    place.put("closed/b.txt", "b");
+    for words in [
+        &["list", "~"][..],
+        &["read", "~/open/a.txt"],
+        &["find", "a", "~"],
+        &["trash", "~/open/a.txt"],
+    ] {
+        assert!(
+            no(place.agent("tidy", words)).contains("is not open to agents"),
+            "{words:?}"
+        );
+    }
+    open_to(&place, "~/open", json!("look"));
+    let list = place.agent("tidy", &["list", "~/open"]).unwrap();
+    assert_eq!(list["items"][0]["name"], "a.txt");
+    assert_eq!(
+        place.agent("tidy", &["read", "~/open/a.txt"]).unwrap()["text"],
+        "a"
+    );
+    assert_eq!(
+        place.agent("tidy", &["find", "A", "~/open"]).unwrap()["found"][0]["path"],
+        "~/open/a.txt"
+    );
+    assert_eq!(
+        no(place.agent("tidy", &["trash", "~/open/a.txt"])),
+        "Agents may only look in ~/open."
+    );
+    // No way out: by a link, by .. or by the name of a folder beside it
+    symlink("../closed", place.path("open/way")).unwrap();
+    symlink("../closed/b.txt", place.path("open/file")).unwrap();
+    place.put("open2/c.txt", "c");
+    for path in [
+        "~/open/way",
+        "~/open/way/b.txt",
+        "~/open/file",
+        "~/open/../closed/b.txt",
+        "~/open2/c.txt",
+    ] {
+        for verb in ["list", "read"] {
+            place.agent("tidy", &[verb, path]).unwrap_err();
+        }
+    }
+    assert_eq!(
+        place.agent("tidy", &["find", "b", "~/open"]).unwrap()["found"],
+        json!([])
+    );
+    // What is closed sounds the same whether it is there or not
+    let there = no(place.agent("tidy", &["read", "~/closed/b.txt"]));
+    let not = no(place.agent("tidy", &["read", "~/closed/x.txt"]));
+    assert_eq!(there.replace("b.txt", "x.txt"), not);
+    open_to(&place, "~/open", Value::Null);
+    place.agent("tidy", &["list", "~/open"]).unwrap_err();
+}
+
+#[test]
+fn some_places_stay_closed_whatever_was_opened() {
+    let place = Place::new();
+    place.put("a.txt", "a");
+    open_to(&place, "~", json!("change"));
+    for path in [
+        "~/.local/state/mainlib",
+        "~/.local/state/mainlib/files/state.json",
+    ] {
+        place.agent("tidy", &["list", path]).unwrap_err();
+        place.agent("tidy", &["read", path]).unwrap_err();
+        assert!(
+            place
+                .refused(json!({ "do": "access", "path": "~/.local/state/mainlib", "may": "look" }))
+                .contains("always stays closed")
+        );
+    }
+    // Nor can they be moved with what is around them, to be read there
+    for words in [
+        &["move", "~/.local", "~/x"][..],
+        &["copy", "~/.local", "~/x"],
+        &["trash", "~/.local"],
+    ] {
+        place.dir("x");
+        assert!(
+            no(place.agent("tidy", words)).contains("not open"),
+            "{words:?}"
+        );
+    }
+    let list = place.agent("tidy", &["list", "~/.local/state"]).unwrap();
+    assert_eq!(list["items"], json!([]));
+    let site = place.text("site");
+    assert!(no(place.agent("tidy", &["copy", "~/a.txt", &site])).contains("not open"));
+}
+
+#[test]
+fn an_agent_asks_and_the_person_answers() {
+    let place = Place::new();
+    place.put("open/a.txt", "a");
+    place.dir("open/to");
+    open_to(&place, "~/open", json!("ask"));
+    let asked = place
+        .agent("tidy", &["move", "~/open/a.txt", "~/open/to"])
+        .unwrap();
+    assert_eq!(asked["state"], "waits for your person");
+    assert!(place.has("open/a.txt"));
+    let asks = place.ask(json!({ "get": "start" }))["asks"].clone();
+    assert_eq!(
+        (&asks[0]["agent"], &asks[0]["why"]),
+        (&json!("tidy"), &json!("To tidy up"))
+    );
+    assert_eq!(asks[0]["title"], "move a.txt to ~/open/to");
+    assert_eq!(asks[0]["rows"][0]["note"], "~/open to ~/open/to");
+    let id = asked["id"].as_str().unwrap();
+    assert_eq!(
+        place.agent("tidy", &["asked", id]).unwrap()["state"],
+        "waits for your person"
+    );
+    place.agent("other", &["asked", id]).unwrap_err();
+    let done = place.ask(json!({ "do": "answer", "id": id, "yes": true }));
+    assert_eq!(done["words"], "tidy: Moved a.txt to ~/open/to");
+    assert!(place.has("open/to/a.txt"));
+    assert_eq!(
+        place.agent("tidy", &["asked", id]).unwrap()["state"],
+        "done"
+    );
+    assert!(
+        place
+            .refused(json!({ "do": "answer", "id": id, "yes": true }))
+            .contains("answered already")
+    );
+
+    let asked = place.agent("tidy", &["trash", "~/open/to/a.txt"]).unwrap();
+    let no = place.ask(json!({ "do": "answer", "id": asked["id"], "yes": false }));
+    assert_eq!(no["words"], "tidy was told no. Nothing changed.");
+    assert!(place.has("open/to/a.txt"));
+}
+
+#[test]
+fn a_yes_is_only_for_what_the_agent_saw() {
+    let place = Place::new();
+    place.put("open/a.txt", "a");
+    open_to(&place, "~/open", json!("ask"));
+    let asked = place
+        .agent("tidy", &["write", "~/open/a.txt", "new"])
+        .unwrap();
+    let ask = &place.ask(json!({ "get": "start" }))["asks"][0];
+    assert_eq!(
+        (&ask["before"], &ask["after"]),
+        (&json!("a"), &json!("new"))
+    );
+    std::thread::sleep(Duration::from_millis(20));
+    fs::write(place.path("open/a.txt"), "important").unwrap();
+    let yes = |id: &Value| json!({ "do": "answer", "id": id, "yes": true });
+    assert!(
+        place
+            .refused(yes(&asked["id"]))
+            .contains("Something changed since")
+    );
+    assert_eq!(place.read("open/a.txt"), "important");
+    // Closing the folder takes the question's ground away
+    let asked = place.agent("tidy", &["trash", "~/open/a.txt"]).unwrap();
+    open_to(&place, "~/open", Value::Null);
+    assert!(place.refused(yes(&asked["id"])).contains("not open"));
+    assert!(place.has("open/a.txt"));
+}
+
+#[test]
+fn an_agent_that_may_change_undoes_only_its_own() {
+    let place = Place::new();
+    place.put("open/a.txt", "a");
+    open_to(&place, "~/open", json!("change"));
+    let written = place
+        .agent("tidy", &["write", "~/open/new.txt", "some", "text"])
+        .unwrap();
+    assert_eq!(
+        (&written["state"], &written["words"]),
+        (&json!("done"), &json!("tidy: Made new.txt"))
+    );
+    assert_eq!(place.read("open/new.txt"), "some text");
+    place
+        .agent("tidy", &["write", "~/open/a.txt", "b"])
+        .unwrap();
+    place.ask(json!({ "do": "make", "folder": "~", "name": "mine", "kind": "file" }));
+    assert!(no(place.agent("other", &["undo"])).contains("has changed nothing"));
+    place.agent("tidy", &["undo"]).unwrap();
+    assert_eq!(place.read("open/a.txt"), "a");
+    // A person can take back everything, newest first
+    assert_eq!(place.undo()["words"], "Made mine");
+    assert_eq!(place.undo()["words"], "tidy: Made new.txt");
+    assert!(!place.has("open/new.txt"));
+}
+
+#[test]
+fn a_narrower_folder_counts_more() {
+    let place = Place::new();
+    place.put("open/private/a.txt", "a");
+    place.dir("open/to");
+    open_to(&place, "~/open", json!("change"));
+    open_to(&place, "~/open/private", json!("look"));
+    place
+        .agent("tidy", &["trash", "~/open/private/a.txt"])
+        .unwrap_err();
+    // Also not together with the folder around it
+    place
+        .agent("tidy", &["trash", "~/open/private"])
+        .unwrap_err();
+    place
+        .agent("tidy", &["copy", "~/open/private/a.txt", "~/open/to"])
+        .unwrap();
+    assert!(place.has("open/to/a.txt"));
+}
+
+#[test]
+fn a_person_can_try_the_commands() {
+    let place = Place::new();
+    place.put("open/a.txt", "a");
+    let tries = |words: &[&str]| {
+        ask(
+            &place.keeper,
+            json!({ "get": "try", "command": { "words": words } }),
+        )
+    };
+    assert!(
+        !tries(&["help"]).unwrap()["commands"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    assert!(no(tries(&["list", "~/open"])).contains("not open"));
+    open_to(&place, "~/open", json!("change"));
+    assert_eq!(
+        tries(&["trash", "~/open/a.txt"]).unwrap()["state"],
+        "would be done at once"
+    );
+    open_to(&place, "~/open", json!("ask"));
+    assert_eq!(
+        tries(&["trash", "~/open/a.txt"]).unwrap()["state"],
+        "would wait for your person"
+    );
+    assert!(place.has("open/a.txt"));
+    assert_eq!(no(tries(&["fly"])), "I do not know that command.");
+    assert_eq!(
+        no(tries(&["move", "~/open/a.txt"])),
+        "Something is missing."
+    );
+    assert_eq!(place.ask(json!({ "get": "start" }))["asks"], json!([]));
+}
+
+#[test]
+fn an_agent_only_has_its_commands() {
+    let place = Place::new();
+    let by = By {
+        kind: Kind::Agent,
+        name: "tidy".into(),
+    };
+    let caller = Caller {
+        user: "alex".into(),
+        by,
+        via: None,
+    };
+    for request in [
+        json!({ "get": "list", "path": "~" }),
+        json!({ "do": "access", "path": "~", "may": "change" }),
+    ] {
+        assert!(no(answer(&place.keeper, &caller, &request)).contains("uses the commands"));
+    }
+}

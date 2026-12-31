@@ -761,6 +761,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "mainlib-files"
+version = "0.1.0"
+dependencies = [
+ "mainlib",
+ "nix",
+ "plugin-kit",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "mainlib-workflow"
 version = "0.1.0"
 dependencies = [
