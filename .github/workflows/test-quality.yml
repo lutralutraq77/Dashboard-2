@@ -19,6 +19,8 @@ jobs:
       - run: bash scripts/test-guard.sh "origin/${{ github.base_ref }}"
   mutation:
     runs-on: ubuntu-latest
+    env:
+      CARGO_MUTANTS_JOBS: 4 # one after the other, a large change takes longer than the six hours GitHub allows
     steps:
       - uses: actions/checkout@v7
         with:
