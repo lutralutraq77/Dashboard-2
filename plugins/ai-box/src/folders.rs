@@ -175,6 +175,8 @@ mod tests {
         fs::create_dir(home.join("Code/.git")).unwrap();
         assert_eq!(why("Code"), "", "one project with others inside");
         assert!(in_words("personal").is_some() && in_words("new").is_none());
+        // Its own words, because the page then offers to copy it
+        assert!(in_words("outside").unwrap().contains("Copy it"));
     }
 
     #[test]
