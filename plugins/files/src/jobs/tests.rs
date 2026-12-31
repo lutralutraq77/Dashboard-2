@@ -327,3 +327,49 @@ fn newest_event(keeper: &Keeper) -> u64 {
     // A number from the future is answered with the newest one
     keeper.events.wait(u64::MAX, Duration::ZERO)[0].seq
 }
+
+#[test]
+fn long_lists_of_names_are_cut() {
+    let names: Vec<_> = (1..=10).map(|n| n.to_string()).collect();
+    assert_eq!(some(&names[..2]), "1, 2");
+    assert_eq!(some(&names[..8]), "1, 2, 3, 4, 5, 6, 7, 8");
+    assert_eq!(some(&names[..9]), "1, 2, 3, 4, 5, 6, 7, 8 and 1 more");
+    assert_eq!(some(&names), "1, 2, 3, 4, 5, 6, 7, 8 and 2 more");
+}
+
+#[test]
+fn a_copy_can_be_paused_and_stopped_until_things_get_their_names() {
+    let test = with(vec![job("1", Stage::Running, 9, false)]);
+    let keeper = &test.keeper;
+    let stage = || keeper.jobs.with("1", |job| job.stage).unwrap();
+    keeper.steer("1", "go").unwrap();
+    assert_eq!(stage(), Stage::Running, "it was not paused");
+    for from in [Stage::Running, Stage::Queued] {
+        keeper.jobs.set("1", |job| job.stage = from).unwrap();
+        keeper.steer("1", "pause").unwrap();
+        assert_eq!(stage(), Stage::Paused);
+        // Between two pieces it waits here, and then for its turn
+        let waits = keeper.clone();
+        let waits = thread::spawn(move || waits.go_on("1").is_ok());
+        thread::sleep(Duration::from_millis(60));
+        assert!(!waits.is_finished());
+        keeper.steer("1", "go").unwrap();
+        assert!(waits.join().unwrap());
+        assert_eq!(stage(), Stage::Running);
+    }
+    keeper
+        .jobs
+        .set("1", |job| job.stage = Stage::Placing)
+        .unwrap();
+    for how in ["pause", "stop"] {
+        keeper.steer("1", how).unwrap();
+        assert!(stage() == Stage::Placing && !keeper.jobs.is_stopped("1"));
+    }
+    keeper.steer("1", "jump").unwrap_err();
+    keeper
+        .jobs
+        .set("1", |job| job.stage = Stage::Running)
+        .unwrap();
+    keeper.steer("1", "stop").unwrap();
+    assert!(keeper.go_on("1").is_err());
+}

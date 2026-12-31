@@ -271,4 +271,28 @@ mod tests {
         assert_eq!(end[4..6], [45, 3]);
         assert_eq!(end[8..10], [0x08, 0x08]);
     }
+
+    #[test]
+    fn every_day_has_its_date() {
+        let mut date = (1980, 1, 1);
+        for day in 3652..3652 + 128 * 366 {
+            let (year, month, of_month) = date;
+            let expected = match year <= 2107 {
+                true => ((year - 1980) << 9 | month << 5 | of_month, 12 << 11),
+                false => (33, 0),
+            };
+            assert_eq!(dos(day * 86400 + 12 * 3600), expected, "{date:?}");
+            let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+            let long = match month {
+                2 => 28 + u16::from(leap),
+                4 | 6 | 9 | 11 => 30,
+                _ => 31,
+            };
+            date = match (of_month == long, month) {
+                (false, _) => (year, month, of_month + 1),
+                (true, 12) => (year + 1, 1, 1),
+                (true, _) => (year, month + 1, 1),
+            };
+        }
+    }
 }

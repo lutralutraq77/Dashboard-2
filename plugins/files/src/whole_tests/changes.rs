@@ -240,3 +240,15 @@ fn only_the_last_twenty_changes_are_remembered() {
     );
     assert!(place.has("4") && !place.has("5"));
 }
+
+#[test]
+fn a_path_through_a_link_means_the_real_folder() {
+    let place = Place::new();
+    place.put("real/a.txt", "a");
+    std::os::unix::fs::symlink("real", place.path("way")).unwrap();
+    place.ask(json!({ "do": "rename", "path": "~/way/a.txt", "name": "b.txt" }));
+    assert_eq!(place.read("real/b.txt"), "a");
+    // The link itself, not what it leads to
+    place.ask(json!({ "do": "trash", "paths": ["~/way"] }));
+    assert!(!place.has("way") && place.has("real/b.txt"));
+}

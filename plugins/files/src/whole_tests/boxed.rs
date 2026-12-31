@@ -143,3 +143,19 @@ fn without_ai_box_the_page_is_told() {
     let refusal = ask(&place.keeper, json!({ "get": "projects" })).unwrap_err();
     assert_eq!(refusal.code.as_deref(), Some("no_box"));
 }
+
+#[test]
+fn new_files_with_the_name_of_a_secret_stay_out_too() {
+    let place = Place::new();
+    let make = |folder: &str, name: &str, kind: &str| json!({ "do": "make", "folder": folder, "name": name, "kind": kind });
+    let site = place.text("site");
+    assert!(
+        place
+            .refused(make(&site, ".env", "file"))
+            .contains("AI Box")
+    );
+    place.ask(make(&site, "app.js", "file"));
+    place.ask(make("~", ".env", "file"));
+    place.ask(make("~", "docs", "folder"));
+    assert!(place.has("site/app.js") && place.has(".env") && place.has("docs"));
+}

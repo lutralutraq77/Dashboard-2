@@ -30,6 +30,8 @@ fn nothing_is_open_until_a_person_opens_it() {
         );
     }
     open_to(&place, "~/open", json!("look"));
+    let gone = no(place.agent("tidy", &["read", "~/open/x.txt"]));
+    assert!(gone.contains("There is no"), "{gone}");
     let list = place.agent("tidy", &["list", "~/open"]).unwrap();
     assert_eq!(list["items"][0]["name"], "a.txt");
     assert_eq!(

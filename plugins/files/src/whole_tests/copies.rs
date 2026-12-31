@@ -364,13 +364,11 @@ fn a_closed_folder_is_copied_moved_and_taken_back() {
 #[test]
 fn the_tile_says_how_far_a_copy_is() {
     let mut place = Place::new();
-    let order = Order::new(
-        Who::Person,
-        &[place.path("a.txt")],
-        &place.path("to"),
-        true,
-        Same::Both,
-    );
+    let order = |moves: bool| {
+        let paths = [place.path("a.txt")];
+        Order::new(Who::Person, &paths, &place.path("to"), moves, Same::Both)
+    };
+    let (order, copy) = (order(true), order(false));
     for (stage, status) in [
         ("queued", "queued"),
         ("paused", "blocked"),
@@ -384,4 +382,37 @@ fn the_tile_says_how_far_a_copy_is() {
             json!({ "title": "Moving a.txt", "status": status, "progress": 0, "text": "" })
         );
     }
+    interrupted(&place, &copy, "queued", json!({}));
+    place.again();
+    let tile = place.ask(json!({ "tile": "copies", "settings": {} }));
+    assert_eq!(tile["title"], "Copying a.txt");
+}
+
+#[test]
+fn a_move_that_was_nearly_done_only_takes_the_rest_away() {
+    let mut place = Place::new();
+    let other = Other::new();
+    place.put("a.txt", "a");
+    place.put("b.txt", "b");
+    let paths = [place.path("a.txt"), place.path("b.txt")];
+    let entries = Source::open(&paths)
+        .unwrap()
+        .list(&|| true)
+        .unwrap()
+        .entries;
+    let placed = |name: &str| {
+        fs::write(other.0.join(name), "").unwrap();
+        json!({ "path": other.0.join(name), "id": [1, 1], "replaced": null })
+    };
+    let placed = json!([placed("a.txt"), placed("b.txt")]);
+    let order = Order::new(Who::Person, &paths, &other.0, true, Same::Both);
+    interrupted(&place, &order, "placing", json!({ "placed": placed }));
+    let state = place.path(".local/state/mainlib/files");
+    fs::write(state.join("list-7.json"), json!(entries).to_string()).unwrap();
+    // The first original went before the program ended
+    fs::remove_file(place.path("a.txt")).unwrap();
+    place.again();
+    place.keeper.resume();
+    place.quiet();
+    assert!(!place.has("b.txt"));
 }

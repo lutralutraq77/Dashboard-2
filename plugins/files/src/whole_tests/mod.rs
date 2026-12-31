@@ -392,3 +392,32 @@ fn owners_have_names() {
     // One that has none, and it is remembered apart from a group with that number
     assert_eq!(place.keeper.person(4_000_111), "4000111");
 }
+
+#[test]
+fn a_text_can_be_edited_if_nothing_in_it_would_get_lost() {
+    let place = Place::new();
+    let edit = |name: &str, text: &str| {
+        place.put(name, text);
+        let one = place.ask(json!({ "get": "one", "path": format!("~/{name}") }));
+        (one["edit"].clone(), one["cut"].clone())
+    };
+    let (yes, no) = (json!(true), json!(false));
+    assert_eq!(edit("a.txt", "one\ntwo\n"), (yes.clone(), no.clone()));
+    assert_eq!(edit("b.txt", "one\r\ntwo\n"), (no.clone(), no.clone()));
+    assert_eq!(edit("c.svg", "<svg/>"), (no.clone(), no.clone()));
+    let long = "one\n".repeat(120_000);
+    assert_eq!(edit("d.txt", &long), (no, yes));
+}
+
+#[test]
+fn a_link_says_what_it_leads_to() {
+    let place = Place::new();
+    place.put("odd/file.txt", "x");
+    std::os::unix::fs::symlink("file.txt", place.path("odd/way")).unwrap();
+    std::os::unix::fs::symlink("/dev/null", place.path("odd/null")).unwrap();
+    let list = place.ask(json!({ "get": "list", "path": "~/odd" }));
+    let rows = list["rows"].as_array().unwrap();
+    let kind = |name: &str| rows.iter().find(|row| row[0] == name).unwrap()[1].clone();
+    assert_eq!((kind("file.txt"), kind("way")), (json!("f"), json!("F")));
+    assert_ne!(kind("null"), "D");
+}

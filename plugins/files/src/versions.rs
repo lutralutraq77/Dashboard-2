@@ -233,4 +233,17 @@ mod tests {
         let many = |file: &Path| versions.list(file).as_array().unwrap().len();
         assert_eq!((many(young), many(old)), (1, 0));
     }
+
+    #[test]
+    fn only_so_many_files_have_versions() {
+        let store = Store::open(&temp_dir()).unwrap();
+        let versions = Versions::open(&store);
+        for n in 0..=MOST {
+            let file = PathBuf::from(format!("/a/{n}"));
+            versions.keep(&file, b"", 0).unwrap();
+        }
+        let has = |n: usize| versions.list(Path::new(&format!("/a/{n}"))) != json!([]);
+        assert!(!has(0));
+        assert!((1..=MOST).all(has));
+    }
 }

@@ -557,4 +557,28 @@ mod tests {
         let good = staging.put(1, OsStr::new("a.txt"), Same::Both, &trash);
         assert!(good.unwrap().is_some());
     }
+
+    #[test]
+    fn two_files_at_once_do_not_get_mixed_up() {
+        let (home, _) = start();
+        let staging = Staging::open(&home.join("to"), "j9", None).unwrap();
+        staging.make(&entry(0, "", What::Folder, 0)).unwrap();
+        let files = ["a", "b"].map(|name| entry(0, name, What::File, 2));
+        let other = entry(1, "", What::File, 2);
+        let all = [&files[0], &files[1], &other];
+        for (at, letter) in [(0, "x"), (1, "y")] {
+            for (n, file) in all.iter().enumerate() {
+                staging
+                    .write(file, at, format!("{letter}{n}").as_bytes())
+                    .unwrap();
+            }
+        }
+        for (n, file) in all.iter().enumerate() {
+            staging.write(file, 1, n.to_string().as_bytes()).unwrap();
+            assert!(staging.finish(file, 2, OsStr::new("a.txt")).unwrap());
+            let mut crc = Crc::default();
+            crc.add(format!("x{n}").as_bytes());
+            assert_eq!(staging.number(file).unwrap(), crc.number());
+        }
+    }
 }
