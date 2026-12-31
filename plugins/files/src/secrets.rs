@@ -5,8 +5,9 @@
 use std::{ffi::OsStr, io::Read, os::unix::ffi::OsStrExt};
 
 use nix::errno::Errno;
+use plugin_kit::Refusal;
 
-use crate::folder::{Folder, Kind};
+use crate::folder::{Folder, Kind, words};
 
 /// Endings of examples and public keys, which hold no secret.
 const HARMLESS: [&[u8]; 4] = [b".example", b".sample", b".template", b".pub"];
@@ -72,6 +73,31 @@ pub fn stays_out(folder: &Folder, name: &OsStr) -> bool {
         Ok(Kind::Folder) => false,
         Ok(Kind::File) => is_file(folder, name),
         _ => true,
+    }
+}
+
+/// The words for something that stays out.
+pub fn refusal(name: &OsStr) -> Refusal {
+    Refusal::new(format!(
+        "{} looks like it holds a password or key, so it stays out of AI Box.",
+        crate::paths::shown(name)
+    ))
+    .hint("Claude could read it if a chat is running.")
+    .code("secret")
+}
+
+/// Refuses something that will be called `name` in AI Box if it, or anything in it, has to stay out.
+pub fn check(folder: &Folder, now: &OsStr, name: &OsStr) -> Result<(), Refusal> {
+    let data = folder.look(now).map_err(|e| words(e, now))?;
+    let mut out = Vec::new();
+    match data.kind {
+        Kind::File if !is_file_as(folder, now, name) => {}
+        Kind::Folder => find(folder, now, 1, &mut out).map_err(|e| words(e, now))?,
+        _ => out.push(crate::paths::shown(name)),
+    }
+    match out.first() {
+        Some(first) => Err(refusal(OsStr::new(first))),
+        None => Ok(()),
     }
 }
 

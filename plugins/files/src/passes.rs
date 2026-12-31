@@ -25,6 +25,8 @@ use crate::{
 
 /// A pass that nobody used for this long ends.
 const KEPT: u64 = 7 * 24 * 3600 * 1000;
+/// One that no copy began with ends sooner: the page asked for it, and the copy was refused.
+const UNUSED: u64 = 3600 * 1000;
 const MOST: usize = 50;
 /// Letters of a list in one answer.
 const LIST: usize = 3 * 1024 * 1024;
@@ -51,6 +53,9 @@ struct Pass {
     server: String,
     what: For,
     used: u64,
+    /// Whether a copy began with it.
+    #[serde(default)]
+    begun: bool,
     /// What has its name already. An answer can get lost, and the question comes again.
     #[serde(default)]
     placed: HashMap<usize, Option<Placed>>,
@@ -92,6 +97,12 @@ impl Passes {
     fn add(&self, server: &str, what: For) -> Result<String, Refusal> {
         let id = secret().map_err(|e| Refusal::new(format!("No pass could be made: {e}.")))?;
         let mut all = lock(&self.all);
+        all.retain(|pass| pass.begun || pass.used + UNUSED > now());
+        if all.len() >= MOST
+            && let Some(oldest) = all.iter().position(|pass| !pass.begun)
+        {
+            all.remove(oldest);
+        }
         if all.len() >= MOST {
             return Err(Refusal::new("Too many copies between the servers at once."));
         }
@@ -100,6 +111,7 @@ impl Passes {
             server: server.into(),
             what,
             used: now(),
+            begun: false,
             placed: HashMap::new(),
         });
         self.store.save("passes.json", &*all);
@@ -111,7 +123,12 @@ impl Passes {
         let pass = all.iter_mut().find(|p| p.id == id && p.server == server);
         let pass = pass.ok_or_else(unknown)?;
         pass.used = now();
-        Ok(pass.clone())
+        let is_first = !std::mem::replace(&mut pass.begun, true);
+        let pass = pass.clone();
+        if is_first {
+            self.store.save("passes.json", &*all);
+        }
+        Ok(pass)
     }
 
     fn end(&self, id: &str) {

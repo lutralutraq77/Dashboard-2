@@ -353,7 +353,7 @@ impl Keeper {
             "trash": self.trash.list().len(),
             "undo": undo.map(|last| json!({ "words": last.words, "when": last.when })),
             "open": state.open,
-            "asks": state.asks.iter().map(|ask| ask.show(self)).collect::<Vec<_>>(),
+            "asks": state.asks.iter().map(|ask| ask.show(self, false)).collect::<Vec<_>>(),
             "jobs": self.jobs.show(),
             "days": crate::trash::KEPT_DAYS,
         }))

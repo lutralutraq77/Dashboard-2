@@ -113,6 +113,7 @@ fn show(keeper: &Arc<Keeper>, what: &str, request: &Value) -> Answer {
         },
         "version" => keeper.old_version(path, text(request, "id")),
         "trash" => keeper.show_trash(),
+        "ask" => keeper.show_ask(text(request, "id")),
         "projects" => keeper.show_projects(),
         "stays-out" => keeper.stays_out(&get::<Vec<String>>(request, "paths")?),
         "download" => keeper.download_piece(text(request, "id"), get(request, "at")?),
@@ -149,7 +150,7 @@ fn act(keeper: &Arc<Keeper>, caller: &Caller, what: &str, request: &Value) -> An
         "trash" => keeper.to_trash(me, &paths_of(keeper, request, false)?),
         "restore" => keeper.restore(&trashed()?),
         "erase" => keeper.erase(&trashed()?),
-        "undo" => keeper.undo(me),
+        "undo" => keeper.undo(),
         "carry" => carry(keeper, request),
         "box" => {
             let from = may_get::<Option<Far>>(request, "from")?;

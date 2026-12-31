@@ -55,9 +55,15 @@ pub struct Store {
 
 impl Store {
     pub fn open(home: &Path) -> io::Result<Self> {
+        let store = Self::at(home);
+        make_folder(&store.folder)?;
+        Ok(store)
+    }
+
+    /// The same without making its folder.
+    pub fn at(home: &Path) -> Self {
         let folder = home.join(".local/state/mainlib/files");
-        make_folder(&folder)?;
-        Ok(Self { folder })
+        Self { folder }
     }
 
     pub fn save(&self, name: &str, value: &impl Serialize) {

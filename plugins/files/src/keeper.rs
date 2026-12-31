@@ -42,10 +42,6 @@ pub enum Who {
 }
 
 impl Who {
-    pub fn is_person(&self) -> bool {
-        *self == Self::Person
-    }
-
     /// In front of what was done: `tidy: Moved a.txt`.
     pub fn before(&self, words: String) -> String {
         match self {

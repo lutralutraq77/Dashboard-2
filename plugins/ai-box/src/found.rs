@@ -46,6 +46,9 @@ impl Boxes {
             return;
         };
         let folders = folders_in(&space);
+        if space.is_dir() {
+            self.forget_gone(&space);
+        }
         // Looked at after the folders: a copy that starts now is not among them
         if self.state().is_working() {
             return;
@@ -57,6 +60,23 @@ impl Boxes {
             }
             // One that AI Box refuses can still be added by hand, and then the page says why
             let _ = self.add_folder(folder);
+        }
+    }
+
+    /// A folder that was taken off and is gone now can come back as another project. Without the
+    /// space, which is a disk of its own, nothing is gone.
+    fn forget_gone(&self, space: &Path) {
+        let mut off = self.taken_off();
+        let before = off.len();
+        off.retain(|one| !one.starts_with(space) || one.is_dir());
+        if off.len() < before {
+            self.save_off(&off);
+        }
+    }
+
+    fn save_off(&self, off: &[PathBuf]) {
+        if let Err(error) = save(&self.files.taken_off(), &off) {
+            eprintln!("{}: {error}", self.files.taken_off().display());
         }
     }
 
@@ -73,10 +93,8 @@ impl Boxes {
         if is_off {
             off.push(folder.to_path_buf());
         }
-        if off != before
-            && let Err(error) = save(&self.files.taken_off(), &off)
-        {
-            eprintln!("{}: {error}", self.files.taken_off().display());
+        if off != before {
+            self.save_off(&off);
         }
     }
 }

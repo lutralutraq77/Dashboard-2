@@ -127,13 +127,19 @@ pub fn room(path: &Path) -> Option<Room> {
     })
 }
 
-/// The top folder of the disk that something is on. `path` is a real one.
+/// The top folder of the disk that something is on, as far as things can move there without a copy.
+/// `path` is a real one.
 pub fn top_of(path: &Path) -> PathBuf {
+    top_among(path, &mounts())
+}
+
+fn top_among(path: &Path, mounts: &[Mount]) -> PathBuf {
     let device = |path: &Path| fs::symlink_metadata(path).map(|data| data.dev()).ok();
     let own = device(path);
     let mut top = path;
     while let Some(up) = top.parent() {
-        if device(up) != own {
+        // The same disk can be mounted in several places
+        if device(up) != own || mounts.iter().any(|mount| mount.at == top) {
             break;
         }
         top = up;
@@ -194,6 +200,12 @@ broken line";
         assert!(room.size > 0 && room.free <= room.size);
         assert_eq!(super::room(Path::new("/not/there")), None);
         assert_eq!(top_of(Path::new("/")), Path::new("/"));
+        // A folder of the same disk that is mounted once more is a place of its own
+        let deep = crate::testing::temp_dir().join("a/b");
+        crate::testing::make_dir(&deep);
+        let line = format!("30 22 8:2 /x {} rw - ext4 /dev/sda2 rw", deep.display());
+        assert_eq!(top_among(&deep, &parse(&line)), deep);
+        assert!(deep.starts_with(top_among(&deep, &[])) && top_among(&deep, &[]) != deep);
         assert_eq!(top_of(Path::new("/proc/self/task")), Path::new("/proc"));
     }
 }

@@ -106,11 +106,41 @@ impl Step {
         }
     }
 
+    /// Every place that taking it back would change, for what an agent may do there.
+    fn places(&self) -> Vec<&Path> {
+        match self {
+            Self::Moved { from, to, .. } | Self::Carried { from, to, .. } => vec![to, from],
+            Self::Made { path, .. } | Self::Rights { path, .. } | Self::Saved { path, .. } => {
+                vec![path]
+            }
+            Self::Trashed { from, .. } => vec![from],
+            Self::Far { from, .. } => vec![from],
+        }
+    }
+
     fn born(&self) -> Option<u64> {
         let data = self.now()?.symlink_metadata().ok()?;
         let born = data.created().ok()?.duration_since(UNIX_EPOCH).ok()?;
         u64::try_from(born.as_nanos()).ok()
     }
+}
+
+impl Change {
+    /// The places of all steps, each once.
+    pub fn places(&self) -> Vec<String> {
+        let places = self.steps.iter().flat_map(Step::places);
+        let mut all: Vec<String> = places.map(|path| to_text(path.as_os_str())).collect();
+        all.sort();
+        all.dedup();
+        all
+    }
+}
+
+fn nothing(who: &Who) -> Refusal {
+    Refusal::new(match who {
+        Who::Person => "There is nothing to undo.",
+        Who::Agent(_) => "This agent has changed nothing that can be undone.",
+    })
 }
 
 fn changed(path: &Path) -> Refusal {
@@ -165,31 +195,49 @@ impl Keeper {
         Some(id)
     }
 
-    /// Takes back the newest change. An agent only gets its own.
-    pub fn undo(self: &Arc<Self>, who: &Who) -> Answer {
-        let mine = |change: &Change| who.is_person() || change.who == *who;
+    /// The newest change of an agent.
+    pub fn last_of(&self, who: &Who) -> Result<Change, Refusal> {
+        let state = self.state();
+        let last = state.undo.iter().rfind(|change| change.who == *who);
+        last.cloned().ok_or_else(|| nothing(who))
+    }
+
+    /// Takes back the newest change of all.
+    pub fn undo(self: &Arc<Self>) -> Answer {
+        self.undo_what(&Who::Person, |_| true)
+    }
+
+    /// Takes back one change of an agent.
+    pub fn undo_one(self: &Arc<Self>, who: &Who, id: &str) -> Answer {
+        self.undo_what(who, |change| change.who == *who && change.id == id)
+    }
+
+    fn undo_what(self: &Arc<Self>, who: &Who, mine: impl Fn(&Change) -> bool) -> Answer {
         let take = |state: &mut State| {
-            let at = state.undo.iter().rposition(mine)?;
+            let at = state.undo.iter().rposition(&mine)?;
             Some(state.undo.remove(at))
         };
         // It is off the list even if it fails, or it would block the ones before it for ever
-        let change = self.change(take).ok_or_else(|| {
-            Refusal::new(match who {
-                Who::Person => "There is nothing to undo.",
-                Who::Agent(_) => "This agent has changed nothing that can be undone.",
-            })
-        })?;
+        let change = self.change(take).ok_or_else(|| nothing(who))?;
         for (n, step) in change.steps.iter().enumerate() {
             self.can(step)?;
             if change.born.get(n).is_some_and(|born| *born != step.born()) {
                 return Err(changed(step.now().unwrap_or(Path::new("/"))));
             }
         }
-        let mut back = Vec::new();
+        let mut back = Vec::<(PathBuf, PathBuf, Vec<String>)>::new();
         let mut far = Vec::new();
         for step in change.steps.iter().rev() {
             match step {
-                Step::Carried { from, to, .. } => back.push((to.clone(), from.clone())),
+                Step::Carried { from, to, .. } => back.push((to.clone(), from.clone(), vec![])),
+                // What it took the place of can only come back after it is gone
+                Step::Trashed { at, from } if back.iter().any(|(now, ..)| now == from) => {
+                    for (now, _, then) in &mut back {
+                        if now == from {
+                            then.push(to_text(at.as_os_str()));
+                        }
+                    }
+                }
                 Step::Far {
                     server,
                     from,
@@ -206,8 +254,8 @@ impl Keeper {
             }
         }
         // What went to another disk comes back like any other copy, as long as that takes
-        for (now, from) in back {
-            self.begin(Order::back(who.clone(), now, &from))?;
+        for (now, from, then) in back {
+            self.begin(Order::back(who.clone(), now, &from, then))?;
         }
         self.tell();
         Ok(json!({ "words": change.words, "far": far }))

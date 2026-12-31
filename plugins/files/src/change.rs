@@ -13,7 +13,7 @@ use plugin_kit::{Answer, Refusal};
 use serde_json::{Value, json};
 
 use crate::{
-    folder::{Folder, Kind, words, words_io},
+    folder::{Folder, words, words_io},
     keeper::{Keeper, Who, count, count_paths, new_id},
     look::{LONGEST_TEXT, read_text},
     paths::{name_of, new_name, shown, to_text},
@@ -33,15 +33,6 @@ pub fn done(words: &str, undo: Option<String>, more: Value) -> Value {
     answer
 }
 
-fn holds_secret(name: &OsStr) -> Refusal {
-    Refusal::new(format!(
-        "{} looks like it holds a password or key, so it stays out of AI Box.",
-        shown(name)
-    ))
-    .hint("Claude could read it if a chat is running.")
-    .code("secret")
-}
-
 impl Keeper {
     /// Refuses a secret or a link on its way into AI Box. `now` is where it is, `name` what it will be
     /// called in the folder `to`.
@@ -54,20 +45,7 @@ impl Keeper {
         if !self.is_boxed(to) {
             return Ok(());
         }
-        let (folder, old) = now;
-        let data = folder.look(old).map_err(|e| words(e, old))?;
-        let mut out = Vec::new();
-        match data.kind {
-            Kind::File if !secrets::is_file_as(folder, old, name) => {}
-            Kind::Folder => {
-                secrets::find(folder, old, 1, &mut out).map_err(|e| words(e, old))?;
-            }
-            _ => out.push(shown(name)),
-        }
-        match out.first() {
-            Some(first) => Err(holds_secret(OsStr::new(first))),
-            None => Ok(()),
-        }
+        secrets::check(&now.0, &now.1, name)
     }
 
     fn must_open(&self, folder: &Folder) -> Result<(), Refusal> {
@@ -84,6 +62,20 @@ impl Keeper {
             if let Some(new) = moved(star, from, to) {
                 *star = new;
                 any = true;
+            }
+        }
+        // What agents may do with it stays the same, also when it lies in another open folder now
+        let mut open = std::mem::take(&mut state.open);
+        for one in &mut open {
+            if let Some(new) = moved(&one.path, from, to) {
+                one.path = new;
+                any = true;
+            }
+        }
+        for one in open {
+            match state.open.iter_mut().find(|other| other.path == one.path) {
+                Some(other) => other.may = other.may.min(one.may),
+                None => state.open.push(one),
             }
         }
         if any {
@@ -106,7 +98,7 @@ impl Keeper {
             return Err(words(Errno::EEXIST, &name).field("name"));
         }
         if self.is_boxed(&folder.path) && !is_folder && secrets::is(&name, text.as_bytes()) {
-            return Err(holds_secret(&name));
+            return Err(secrets::refusal(&name));
         }
         if folder.path == self.space.join("projects") {
             return Err(Refusal::new("Only projects belong in here.")
@@ -196,7 +188,7 @@ impl Keeper {
             return Err(Refusal::new("This text is too long to save here."));
         }
         if self.is_boxed(path) && secrets::is(&name, text.as_bytes()) {
-            return Err(holds_secret(&name));
+            return Err(secrets::refusal(&name));
         }
         let version = self.versions.keep(path, &before, data.time())?;
         let mark = self.write_over(path, text.as_bytes())?;

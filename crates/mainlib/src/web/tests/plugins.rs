@@ -306,3 +306,21 @@ async fn a_download_ends_with_the_session() {
     // What was on its way still comes
     assert!(to_bytes(body, 1 << 20).await.is_err());
 }
+
+#[tokio::test]
+async fn a_download_keeps_the_session_awake() {
+    let site = with_notes();
+    let alex = site.cookie("alex").await;
+    let path = "/api/plugins/notes/download";
+    let give = json!({ "request": { "do": "give", "size": 10 } });
+    let (_, answer) = ask(&site, &alex, path, give).await;
+    let address = format!("{path}/{}", answer["download"].as_str().unwrap());
+    let seen = || site.app.sessions.list("alex")[0].seen;
+    let token = alex.split_once('=').unwrap().1;
+    let config = site.app.config.current();
+    let before = now() - 40;
+    site.app.sessions.check(token, before, &config, true);
+    assert_eq!(seen(), before);
+    assert!(fetch(&site, &alex, &address).await.1.is_some());
+    assert!(seen() > before);
+}

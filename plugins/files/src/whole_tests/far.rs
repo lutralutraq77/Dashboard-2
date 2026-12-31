@@ -288,3 +288,28 @@ fn a_pass_opens_only_what_it_was_made_for() {
 fn base(text: &str) -> String {
     plugin_kit::base64::encode(text.as_bytes())
 }
+
+#[test]
+fn passes_that_nobody_used_do_not_stand_in_the_way() {
+    let two = Two::new(0);
+    two.nas.put("a.txt", "a");
+    let pass = || two.pass(json!({ "do": "pass", "paths": ["~/a.txt"] }));
+    let use_it = |pass: &Value| {
+        let part = json!({ "do": "move-part", "pass": pass["pass"], "op": "list", "from": 0 });
+        answer(&two.nas.keeper, &via(Kind::Plugin, false), &part)
+    };
+    let used = pass().unwrap();
+    use_it(&used).unwrap();
+    let first = pass().unwrap();
+    // The page asked for them, and then the copies were refused
+    for _ in 0..60 {
+        pass().unwrap();
+    }
+    use_it(&used).unwrap();
+    use_it(&first).unwrap_err();
+    // Those of running copies are not taken away
+    for _ in 0..49 {
+        use_it(&pass().unwrap()).unwrap();
+    }
+    assert!(pass().unwrap_err().error.contains("Too many copies"));
+}

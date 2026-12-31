@@ -178,9 +178,11 @@ impl Source {
             };
             let same = self.is_same(entry);
             let done = if same { remove() } else { Err(Errno::EBUSY) };
-            let gone = self
-                .place(entry.of, &entry.below)
-                .is_ok_and(|(f, n)| !f.has(&n));
+            // With the folder around it, if this was asked twice because the answer got lost
+            let gone = match self.place(entry.of, &entry.below) {
+                Ok((folder, name)) => !folder.has(&name),
+                Err(error) => error == Errno::ENOENT,
+            };
             if done.is_err() && !gone {
                 stayed.push(shown(&self.name(entry)));
             }
@@ -344,5 +346,15 @@ mod tests {
         assert!(top.join("a/one").exists() && top.join("a/deep/new").exists());
         assert!(!top.join("b").exists() && !top.join("a/deep/two\n").exists());
         assert!(!top.join("a/link").is_symlink());
+    }
+
+    #[test]
+    fn asking_twice_to_take_away_is_no_trouble() {
+        let top = start();
+        fs::remove_file(top.join("a/pipe")).unwrap();
+        let source = Source::open(&[top.join("a")]).unwrap();
+        let list = source.list(&|| true).unwrap();
+        assert!(source.remove(&list.entries).is_empty());
+        assert!(source.remove(&list.entries).is_empty());
     }
 }

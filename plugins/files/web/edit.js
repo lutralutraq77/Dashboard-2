@@ -1,6 +1,6 @@
 // Editing a text: the lines, the changes, and what happens when someone else changed the file.
 
-import { change, leave, pick } from "./doing.js";
+import { change, choice, leave, pick } from "./doing.js";
 import { button, h, openDialog, tell, toast, wrong } from "./pieces.js";
 import { ask, draw, loadOne, refresh, say, v } from "./store.js";
 import { differ, nameOf, parent, pathOf, serverOf, shown, when } from "./words.js";
@@ -124,6 +124,10 @@ export async function lookAtOld(at, version, canWrite) {
   }
   async function use(shut) {
     shut();
+    if (v.edit?.at === at && v.edit.text !== v.edit.seen) {
+      const said = await choice("What you typed is not saved", `${shown(nameOf(at))} is open, with changes that would be gone.`, [["Go on editing", null], ["Use the old version", "old", "main"]]);
+      if (!said) return;
+    }
     const answer = await change(id, { do: "save", path, text: old.text, mark: present.mark }, { quiet: true });
     if (answer?.conflict) return toast("Someone changed the file just now. Look at the old version again.");
     if (!answer) return;

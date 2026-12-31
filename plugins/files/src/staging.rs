@@ -18,7 +18,7 @@ use crate::{
     folder::{Data, Folder, Kind, words, words_io},
     paths::{as_text, as_text_if, from_text},
     secrets,
-    trash::{Trash, place},
+    trash::{Trash, open_up, place},
     tree::{Entry, PIECE, What, down},
 };
 
@@ -119,6 +119,9 @@ impl Staging {
     }
 
     pub fn make(&self, entry: &Entry) -> Result<(), Refusal> {
+        if self.clean && matches!(entry.what, What::Link(_)) {
+            return Err(secrets::refusal(&entry.name()));
+        }
         let make = || {
             let (folder, name) = self.at(entry)?;
             let done = match &entry.what {
@@ -129,7 +132,10 @@ impl Staging {
                     .map(|_| ()),
             };
             match done {
-                // From before this program started again
+                // From before this program started again, and perhaps finished already
+                Err(Errno::EEXIST) if entry.what == What::Folder => {
+                    folder.set_mode(&name, rights(entry.mode, self.share) | 0o700)
+                }
                 Err(Errno::EEXIST) => Ok(()),
                 done => done,
             }
@@ -156,7 +162,14 @@ impl Staging {
             let get = || {
                 let (folder, name) = self.at(entry)?;
                 match folder.create(&name, 0o600) {
-                    Err(Errno::EEXIST) => folder.append(&name),
+                    Err(Errno::EEXIST) => match folder.append(&name) {
+                        // Finished before, as one that nobody may change
+                        Err(Errno::EACCES) => {
+                            folder.set_mode(&name, 0o600)?;
+                            folder.append(&name)
+                        }
+                        done => done,
+                    },
                     done => done,
                 }
             };
@@ -182,6 +195,11 @@ impl Staging {
                 file.set_len(size).map_err(to_errno)?;
                 unistd::fsync(file)?;
             }
+            // Something inside a folder is called there what it is called here
+            let name = match entry.below.is_empty() {
+                true => name,
+                false => staged.as_os_str(),
+            };
             if self.clean && secrets::is_file_as(&folder, &staged, name) {
                 folder.remove_file(&staged)?;
                 return Ok(false);
@@ -241,6 +259,10 @@ impl Staging {
         trash: &Trash,
     ) -> Result<Option<Placed>, Refusal> {
         let staged = OsString::from(of.to_string());
+        if self.clean {
+            // The other server sent it, so this looks at what is really there
+            secrets::check(&self.half, &staged, name)?;
+        }
         put(&self.half, &staged, &self.target, name, same, trash)
     }
 
@@ -250,7 +272,11 @@ impl Staging {
 
     /// Takes the hidden folder away, with everything that did not get a name.
     pub fn clear(&self) {
-        let _ = self.around.remove(&self.name);
+        if self.around.remove(&self.name).is_err() {
+            // Folders that were finished can be closed for changes
+            open_up(&self.around, &self.name);
+            let _ = self.around.remove(&self.name);
+        }
         self.target.sync();
     }
 }
@@ -487,5 +513,48 @@ mod tests {
         let to = Folder::open(&home.join("to")).unwrap();
         set_rights(&to, OsStr::new("1"), 0o750).unwrap();
         assert_eq!(mode("1"), 0o2750, "it still passes on its group");
+    }
+
+    #[test]
+    fn a_finished_file_can_be_finished_and_written_again() {
+        let (home, _) = start();
+        let staging = Staging::open(&home.join("to"), "j5", None).unwrap();
+        let file = Entry {
+            mode: 0o444,
+            ..entry(0, "", What::File, 3)
+        };
+        for text in [b"one", b"two"] {
+            staging.write(&file, 0, text).unwrap();
+            // The answer to the first got lost
+            assert!(staging.finish(&file, 3, OsStr::new("a")).unwrap());
+            assert!(staging.finish(&file, 3, OsStr::new("a")).unwrap());
+        }
+        let half = home.join("to").join(half_name("j5")).join("0");
+        assert_eq!(fs::read(&half).unwrap(), b"two");
+        assert_eq!(fs::metadata(half).unwrap().mode() & 0o777, 0o444);
+    }
+
+    #[test]
+    fn a_false_name_does_not_get_a_secret_into_ai_box() {
+        let (home, trash) = start();
+        let aside = home.join("aside");
+        let staging = Staging::open(&home.join("to"), "j6", Some(&aside)).unwrap();
+        let link = entry(0, "", What::Link("/etc".into()), 0);
+        assert!(staging.make(&link).is_err());
+        // Finished under a harmless name, or not at all
+        let file = entry(1, "", What::File, 1);
+        staging.write(&file, 0, b"x").unwrap();
+        assert!(staging.finish(&file, 1, OsStr::new("a.txt")).unwrap());
+        staging.make(&entry(2, "", What::Folder, 0)).unwrap();
+        let inside = entry(2, ".env", What::File, 1);
+        staging.write(&inside, 0, b"x").unwrap();
+        for (of, name) in [(1, ".env"), (2, "app")] {
+            let said = staging.put(of, OsStr::new(name), Same::Both, &trash);
+            assert_eq!(said.unwrap_err().code.as_deref(), Some("secret"));
+        }
+        assert!(!staging.finish(&inside, 1, OsStr::new("a.txt")).unwrap());
+        assert_eq!(fs::read_dir(home.join("to")).unwrap().count(), 0);
+        let good = staging.put(1, OsStr::new("a.txt"), Same::Both, &trash);
+        assert!(good.unwrap().is_some());
     }
 }

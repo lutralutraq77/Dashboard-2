@@ -126,9 +126,10 @@ async fn pass_pieces(
 ) -> Result<(), String> {
     let mut at = 0;
     while at < ticket.size {
-        // Rights can end while it goes on
+        // Rights can end while it goes on. Someone who takes a large file is there for as long as that
+        // takes, or it would end with the time after which a quiet page signs out
         let config = app.config.current();
-        let session = app.sessions.check(&ticket.session, now(), &config, false);
+        let session = app.sessions.check(&ticket.session, now(), &config, true);
         let session = session.ok_or("the session ended")?;
         let request = json!({ "get": "download", "id": ticket.file, "at": at });
         let server = ticket.server.as_deref();

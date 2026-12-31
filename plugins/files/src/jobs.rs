@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use crate::{
     change::done,
     crc::Crc,
-    folder::words,
+    folder::{OTHER_DISK, words},
     keeper::{Keeper, Who, count, lock, new_id},
     paths::{from_text, name_of, shown, to_text},
     secrets,
@@ -64,6 +64,9 @@ pub struct Order {
     pub names: Option<Vec<String>>,
     /// Takes back a move, so it is not noted again.
     pub is_back: bool,
+    /// What lies in the Trash and comes back after that, because it had this place before.
+    #[serde(default)]
+    pub then: Vec<String>,
 }
 
 impl Order {
@@ -78,15 +81,17 @@ impl Order {
             to_far: None,
             names: None,
             is_back: false,
+            then: Vec::new(),
         }
     }
 
     /// Moves something back to where it was.
-    pub fn back(who: Who, now: PathBuf, from: &Path) -> Self {
+    pub fn back(who: Who, now: PathBuf, from: &Path, then: Vec<String>) -> Self {
         let folder = from.parent().unwrap_or(Path::new("/"));
         Self {
             names: Some(vec![to_text(name_of(from))]),
             is_back: true,
+            then,
             ..Self::new(who, &[now], folder, true, Same::Both)
         }
     }
@@ -290,8 +295,10 @@ impl Keeper {
                     return Err(Refusal::new(why));
                 }
             }
-            if self.is_one_disk(&order)? {
-                return self.rename_all(&order);
+            if self.is_one_disk(&order)?
+                && let Some(answer) = self.rename_all(&order)
+            {
+                return answer;
             }
         }
         let id = new_id();
@@ -392,14 +399,12 @@ impl Keeper {
 
     fn is_one_disk(&self, order: &Order) -> Result<bool, Refusal> {
         let target = self.open_folder(&order.target())?;
-        let disk = target
-            .own()
-            .map_err(|e| words(e, name_of(&target.path)))?
-            .dev;
+        let (disk, mount) = target.disk().map_err(|e| words(e, name_of(&target.path)))?;
         for path in order.here() {
             let (folder, name) = self.around(&path)?;
             let data = folder.look(&name).map_err(|e| words(e, &name))?;
-            if data.dev != disk {
+            let around = folder.disk().map_err(|e| words(e, &name))?;
+            if data.dev != disk || around.1 != mount {
                 return Ok(false);
             }
         }
@@ -419,8 +424,16 @@ impl Keeper {
         }
     }
 
-    /// A move on one disk.
-    fn rename_all(&self, order: &Order) -> Answer {
+    /// A move on one disk. Gives nothing if it turns out that this needs a copy.
+    fn rename_all(&self, order: &Order) -> Option<Answer> {
+        match self.rename_each(order) {
+            // Some disks have parts between which nothing can move, and do not say so
+            Err(refusal) if refusal.code.as_deref() == Some(OTHER_DISK) => None,
+            answer => Some(answer),
+        }
+    }
+
+    fn rename_each(&self, order: &Order) -> Answer {
         let target = self.open_folder(&order.target())?;
         let mut steps = Vec::new();
         let mut names = Vec::new();
@@ -440,8 +453,11 @@ impl Keeper {
                     names.push(name);
                 }
                 Ok(None) => {}
-                Err(refusal) => {
-                    // Another disk can hide behind the same number, such as a part of Btrfs
+                Err(mut refusal) => {
+                    // Only a move that did nothing yet can start again as a copy
+                    if !names.is_empty() {
+                        refusal.code = None;
+                    }
                     trouble = Some(refusal);
                     break;
                 }
@@ -452,7 +468,12 @@ impl Keeper {
             .who
             .before(format!("Moved {what} to {}", self.to_words(order)));
         let undo = match order.is_back {
-            true => None,
+            true => {
+                if trouble.is_none() {
+                    self.put_back(order);
+                }
+                None
+            }
             false => self.note(&order.who, &words, steps),
         };
         self.tell();
@@ -460,6 +481,16 @@ impl Keeper {
             Some(refusal) => Err(refusal),
             None if names.is_empty() => Ok(done("Everything was there already.", None, json!({}))),
             None => Ok(done(&words, undo, json!({}))),
+        }
+    }
+
+    /// After a move was taken back: what it had replaced gets its place again.
+    fn put_back(&self, order: &Order) {
+        for at in &order.then {
+            if let Err(refusal) = self.restore_one(&PathBuf::from(from_text(at))) {
+                // It is still in the Trash, where the person can see it
+                eprintln!("{at}: {}", refusal.error);
+            }
         }
     }
 
@@ -831,6 +862,9 @@ impl Keeper {
             );
         }
         let words = order.who.before(words);
+        if order.is_back && stayed.is_empty() {
+            self.put_back(order);
+        }
         let undo = match order.is_back || !stayed.is_empty() {
             true => None,
             false => self.note(&order.who, &words, steps),

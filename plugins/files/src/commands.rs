@@ -61,7 +61,13 @@ impl Keeper {
                 self.find_for_agent(command.word(1, usage)?, command.word(2, usage)?)
             }
             "asked" => self.asked(agent, command.word(1, "asked ID")?),
-            "undo" => self.undo(&Who::Agent(agent.into())),
+            "undo" => {
+                // The folders can be closed by now, so this is asked for like any other change
+                let last = self.last_of(&Who::Agent(agent.into()))?;
+                let paths = last.places();
+                let (id, words) = (last.id, last.words);
+                self.want(agent, Want::Undo { id, words, paths }, command.why())
+            }
             _ => self.want(agent, self.wanted(verb, command)?, command.why()),
         }
     }

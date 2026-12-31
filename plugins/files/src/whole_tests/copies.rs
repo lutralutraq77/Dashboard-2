@@ -296,3 +296,67 @@ fn what_cannot_be_copied_is_named() {
             .contains("gone")
     );
 }
+
+#[test]
+fn a_move_that_replaced_something_on_another_disk_can_be_taken_back() {
+    let place = Place::new();
+    let other = Other::new();
+    place.put("a.txt", "new");
+    fs::write(other.0.join("a.txt"), "old").unwrap();
+    let to = other.0.to_str().unwrap();
+    place.ask(carry(&["~/a.txt"], to, true, "replace"));
+    let read = || fs::read_to_string(other.0.join("a.txt")).unwrap_or_default();
+    assert_eq!(read(), "new");
+    // It is in the Trash of that disk, and the page shows it
+    let trash = place.ask(json!({ "get": "trash" }));
+    assert!(trash.to_string().contains(to), "{trash}");
+    place.undo();
+    place.quiet();
+    assert_eq!((place.read("a.txt"), read()), ("new".into(), "old".into()));
+    assert_eq!(fs::read_dir(&other.0).unwrap().count(), 1);
+}
+
+#[test]
+fn a_closed_folder_is_copied_moved_and_taken_back() {
+    let place = Place::new();
+    let other = Other::new();
+    place.put("closed/in/x.txt", "x");
+    place.dir("to");
+    let close = |bits: u32| {
+        let folder = place.path("closed");
+        for one in [folder.join("in"), folder] {
+            fs::set_permissions(one, fs::Permissions::from_mode(bits)).unwrap();
+        }
+    };
+    close(0o555);
+    place.ask(carry(&["~/closed"], "~/to", false, "both"));
+    place.quiet();
+    assert_eq!(place.read("to/closed/in/x.txt"), "x");
+    assert_eq!(mode(&place.path("to/closed")), 0o555);
+    assert!(place.half().is_empty());
+    // To the Trash and back as well
+    place.undo();
+    assert!(!place.has("to/closed"));
+    place.ask(carry(&["~/closed"], "~/to", true, "both"));
+    assert_eq!(mode(&place.path("to/closed")), 0o555);
+    place.undo();
+    assert_eq!(place.read("closed/in/x.txt"), "x");
+    // One that is stopped leaves nothing behind, also after its folders were finished
+    let staging = Staging::open(&other.0, "8", None).unwrap();
+    let list = Source::open(&[place.path("closed")]).unwrap();
+    let entries = list.list(&|| true).unwrap().entries;
+    entries[..2].iter().for_each(|e| staging.make(e).unwrap());
+    let half = staging
+        .write(&entries[2], 0, b"x")
+        .and_then(|()| staging.finish(&entries[2], 1, OsStr::new("x.txt")));
+    assert!(half.unwrap());
+    staging.finish_folder(&entries[1]).unwrap();
+    staging.finish_folder(&entries[0]).unwrap();
+    // It begins again after a restart
+    staging.make(&entries[0]).unwrap();
+    assert_eq!(mode(&other.0.join(".mainlib-files-8/0")), 0o755);
+    staging.finish_folder(&entries[0]).unwrap();
+    staging.clear();
+    assert_eq!(fs::read_dir(&other.0).unwrap().count(), 0);
+    close(0o755);
+}

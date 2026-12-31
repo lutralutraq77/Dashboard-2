@@ -185,7 +185,15 @@ export async function rights(at) {
 
 // Agents
 /** What an agent asks for, with everything it would touch. */
-export function lookAt(item, allow, decline) {
+export async function lookAt(item, allow, decline) {
+  if (item.texts) {
+    // Long texts only come when someone wants to see them
+    try {
+      item = { ...item, ...(await ask(item.server, { get: "ask", id: item.id })) };
+    } catch (error) {
+      return wrong(error);
+    }
+  }
   openDialog(`${item.agent} asks to ${item.title}`, (shut) => [
     item.why && h("p", {}, `“${item.why}”`),
     h("ul", { class: "fi-moves" }, item.rows.map(({ name, note }) => h("li", {}, name, h("small", { class: "muted" }, note)))),

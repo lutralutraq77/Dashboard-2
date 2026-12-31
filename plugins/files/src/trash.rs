@@ -16,8 +16,8 @@ use plugin_kit::Refusal;
 use crate::{
     disks::{disks, mounts, top_of},
     folder::{Data, Folder, words, words_io},
-    paths::{name_of, numbered},
-    store,
+    paths::{from_text, name_of, numbered, to_text},
+    store::{self, Store},
 };
 
 const FILES: &str = "files";
@@ -34,7 +34,11 @@ pub struct Trash {
     user: u32,
     /// The part of the disk for AI Box. Its top belongs to root, and no box sees its folder `homes`.
     space: PathBuf,
+    /// Where the list of the others is kept that this plugin used.
+    store: Store,
 }
+
+const USED: &str = "trashes.json";
 
 /// One thing in the Trash.
 #[derive(Clone, Debug)]
@@ -110,6 +114,7 @@ impl Trash {
         Self {
             home: home.into(),
             space: space.into(),
+            store: Store::at(home),
             user: nix::unistd::geteuid().as_raw(),
         }
     }
@@ -123,9 +128,9 @@ impl Trash {
         let own = self.own();
         let _ = store::make_folder(&own);
         let own = Folder::open(&own);
-        let here = folder.own().map_err(|e| words(e, name_of(&folder.path)))?;
+        let here = folder.disk().map_err(|e| words(e, name_of(&folder.path)))?;
         if let Ok(own) = own
-            && own.own().is_ok_and(|data| data.dev == here.dev)
+            && own.disk().is_ok_and(|disk| disk == here)
         {
             return Ok(own);
         }
@@ -150,7 +155,12 @@ impl Trash {
                 false => Err(Errno::EACCES),
             }
         };
-        open().map_err(|_| {
+        // One that could not be found again would swallow things
+        let known = |trash: Folder| match self.remember(&trash.path) {
+            true => Ok(trash),
+            false => Err(Errno::EIO),
+        };
+        open().and_then(known).map_err(|_| {
             let (top, user) = (top.display(), self.user);
             let slash = if top.to_string().ends_with('/') { "" } else { "/" };
             Refusal::new("This disk has no Trash that you may use, so nothing was deleted.").hint(
@@ -215,6 +225,24 @@ impl Trash {
         Err(words(Errno::EEXIST, name))
     }
 
+    /// The others that this plugin used, also on disks that are not found by themselves.
+    fn used(&self) -> Vec<PathBuf> {
+        let used: Vec<String> = self.store.load(USED);
+        used.iter().map(|path| from_text(path).into()).collect()
+    }
+
+    /// Keeps where a Trash is. Says whether it will be found from now on.
+    fn remember(&self, place: &Path) -> bool {
+        let used = self.used();
+        if used.iter().any(|one| one == place) {
+            return true;
+        }
+        let all = used.iter().map(PathBuf::as_path).chain([place]);
+        let all: Vec<String> = all.map(|path| to_text(path.as_os_str())).collect();
+        self.store.save(USED, &all);
+        self.used().iter().any(|one| one == place)
+    }
+
     /// Every Trash of this person that is there now.
     fn places(&self) -> Vec<Folder> {
         let boxes = self.space.join(format!("homes/.Trash-{}", self.user));
@@ -223,6 +251,9 @@ impl Trash {
             all.push(top.join(format!(".Trash/{}", self.user)));
             all.push(top.join(format!(".Trash-{}", self.user)));
         }
+        all.extend(self.used());
+        all.sort();
+        all.dedup();
         let mine = |place: &Folder| place.own().is_ok_and(|data| data.owner == self.user);
         all.iter()
             .filter_map(|place| Folder::open(place).ok())
@@ -328,7 +359,7 @@ impl Trash {
 }
 
 /// Folders without the right to write keep what is in them, also from their owner.
-fn open_up(folder: &Folder, name: &OsStr) {
+pub fn open_up(folder: &Folder, name: &OsStr) {
     let Ok(data) = folder.look(name) else { return };
     if !data.is_folder() {
         return;

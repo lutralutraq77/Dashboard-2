@@ -12,7 +12,7 @@ use crate::{
     folder::{Folder, words},
     jobs::Order,
     keeper::{Keeper, Who, new_id},
-    look::read_text,
+    look::{LONGEST_TEXT, read_text},
     paths::{as_text, from_text, name_of, shown, to_text},
     staging::Same,
     store::now,
@@ -57,6 +57,12 @@ pub enum Want {
         path: PathBuf,
         text: String,
     },
+    /// Takes back a change of the same agent.
+    Undo {
+        id: String,
+        words: String,
+        paths: Vec<String>,
+    },
 }
 
 /// Something that waits for a yes.
@@ -87,7 +93,9 @@ fn paths_of(texts: &[String]) -> Vec<PathBuf> {
 impl Want {
     fn paths(&self) -> Vec<PathBuf> {
         match self {
-            Self::Carry { paths, .. } | Self::Trash { paths } => paths_of(paths),
+            Self::Carry { paths, .. } | Self::Trash { paths } | Self::Undo { paths, .. } => {
+                paths_of(paths)
+            }
             Self::Write { path, .. } => vec![path.clone()],
         }
     }
@@ -103,7 +111,8 @@ fn mark(path: &Path) -> String {
 }
 
 impl Ask {
-    pub fn show(&self, keeper: &Keeper) -> Value {
+    /// For the page. The texts of a file are long, so they only come `with_texts`.
+    pub fn show(&self, keeper: &Keeper, with_texts: bool) -> Value {
         let paths = self.want.paths();
         let what = match paths.len() {
             1 => shown(name_of(&paths[0])),
@@ -134,12 +143,23 @@ impl Ask {
                 paths.iter().map(|path| row(path, None)).collect(),
             ),
             Want::Write { path, text } => {
-                let before = keeper
-                    .text(&to_text(path.as_os_str()))
-                    .map(|text| text["text"].clone());
-                answer["after"] = text.as_str().into();
-                answer["before"] = before.unwrap_or("".into());
+                answer["texts"] = true.into();
+                if with_texts {
+                    let before = keeper
+                        .text(&to_text(path.as_os_str()))
+                        .map(|text| text["text"].clone());
+                    answer["after"] = text.as_str().into();
+                    answer["before"] = before.unwrap_or("".into());
+                }
                 (format!("write {what}"), vec![row(path, None)])
+            }
+            Want::Undo { words, .. } => {
+                let own = format!("{}: ", self.agent);
+                let words = words.strip_prefix(&own).unwrap_or(words);
+                (
+                    format!("take back: {words}"),
+                    paths.iter().map(|path| row(path, None)).collect(),
+                )
             }
         };
         answer["title"] = title.into();
@@ -278,7 +298,7 @@ impl Keeper {
                         "Too many of your questions wait for an answer already.",
                     ));
                 }
-                self.events.push("ask", ask.show(self));
+                self.events.push("ask", ask.show(self, false));
                 Ok(json!({ "state": "waits for your person", "id": id,
                     "hint": format!("Look what came of it with: files asked {id}") }))
             }
@@ -305,7 +325,10 @@ impl Keeper {
     fn level_of(&self, want: &Want) -> Result<May, Refusal> {
         let mut level = May::Change;
         for path in want.paths() {
-            let whole = matches!(want, Want::Carry { moves: true, .. } | Want::Trash { .. });
+            let whole = matches!(
+                want,
+                Want::Carry { moves: true, .. } | Want::Trash { .. } | Want::Undo { .. }
+            );
             // To copy something, looking at it is enough
             level = level.min(match want {
                 Want::Carry { moves: false, .. } => {
@@ -323,6 +346,14 @@ impl Keeper {
 
     /// Refuses at once what would fail anyway, instead of after the person said yes.
     fn could(&self, want: &Want) -> Result<(), Refusal> {
+        match want {
+            // It looks at every step itself, before it takes the first
+            Want::Undo { .. } => return Ok(()),
+            Want::Write { text, .. } if text.len() as u64 > LONGEST_TEXT => {
+                return Err(Refusal::new("This text is too long to save here."));
+            }
+            _ => {}
+        }
         for path in want.paths() {
             let (folder, name) = self.around(&path)?;
             match want {
@@ -348,6 +379,7 @@ impl Keeper {
                 self.begin(Order::new(who, &paths_of(paths), &to, *moves, Same::Both))
             }
             Want::Trash { paths } => self.to_trash(&who, &paths_of(paths)),
+            Want::Undo { id, .. } => self.undo_one(&who, id),
             Want::Write { path, text } => {
                 let (folder, name) = self.around(path)?;
                 match folder.has(&name) {
@@ -392,7 +424,7 @@ impl Keeper {
             Ok(done) => {
                 let words = done["words"].as_str().unwrap_or("It goes on by itself.");
                 self.said(&ask, "done", words);
-                let undo = done["words"].is_string();
+                let undo = done["words"].is_string() && !matches!(ask.want, Want::Undo { .. });
                 Ok(json!({ "words": done["words"], "undo": undo }))
             }
             Err(refusal) => {
@@ -416,6 +448,13 @@ impl Keeper {
             let over = all.said.len().saturating_sub(MOST_ANSWERS);
             all.said.drain(..over);
         });
+    }
+
+    /// All of a question, with the texts, for the person who opens it.
+    pub fn show_ask(&self, id: &str) -> Answer {
+        let ask = self.state().asks.iter().find(|ask| ask.id == id).cloned();
+        let ask = ask.ok_or_else(|| Refusal::new("This question was answered already."))?;
+        Ok(ask.show(self, true))
     }
 
     /// What came of a question, for the agent that asked.

@@ -157,7 +157,10 @@ fn a_yes_is_only_for_what_the_agent_saw() {
     let asked = place
         .agent("tidy", &["write", "~/open/a.txt", "new"])
         .unwrap();
+    // The texts can be long, so they only come for the one that is opened
     let ask = &place.ask(json!({ "get": "start" }))["asks"][0];
+    assert_eq!((&ask["texts"], &ask["after"]), (&json!(true), &Value::Null));
+    let ask = &place.ask(json!({ "get": "ask", "id": asked["id"] }));
     assert_eq!(
         (&ask["before"], &ask["after"]),
         (&json!("a"), &json!("new"))
@@ -278,4 +281,59 @@ fn an_agent_only_has_its_commands() {
     ] {
         assert!(no(answer(&place.keeper, &caller, &request)).contains("uses the commands"));
     }
+}
+
+#[test]
+fn a_narrower_folder_stays_narrower_under_another_name() {
+    let place = Place::new();
+    place.put("open/private/a.txt", "a");
+    place.put("wide/x", "");
+    open_to(&place, "~/open", json!("change"));
+    open_to(&place, "~/open/private", json!("look"));
+    place.ask(json!({ "do": "rename", "path": "~/open/private", "name": "mine" }));
+    let trash = |path: &str| place.agent("tidy", &["trash", path]);
+    assert!(no(trash("~/open/mine/a.txt")).contains("only look"));
+    // Also after a move, and when it comes back
+    open_to(&place, "~/wide", json!("change"));
+    place.ask(json!({ "do": "carry", "paths": ["~/open/mine"], "to": "~/wide", "move": true, "same": "both" }));
+    assert!(no(trash("~/wide/mine/a.txt")).contains("only look"));
+    place.undo();
+    assert!(no(trash("~/open/mine/a.txt")).contains("only look"));
+}
+
+#[test]
+fn an_agent_undoes_only_where_it_may_still_change() {
+    let place = Place::new();
+    open_to(&place, "~", json!("change"));
+    let write = |name: &str| place.agent("tidy", &["write", name, "text"]).unwrap();
+    for name in ["~/one.txt", "~/two.txt", "~/three.txt"] {
+        write(name);
+    }
+    open_to(&place, "~", json!("look"));
+    assert!(no(place.agent("tidy", &["undo"])).contains("only look"));
+    open_to(&place, "~", Value::Null);
+    assert!(no(place.agent("tidy", &["undo"])).contains("not open"));
+    assert!(place.has("three.txt"));
+    open_to(&place, "~", json!("ask"));
+    let asked = place.agent("tidy", &["undo"]).unwrap();
+    assert_eq!(asked["state"], "waits for your person");
+    let ask = &place.ask(json!({ "get": "start" }))["asks"][0];
+    assert_eq!(ask["title"], "take back: Made three.txt");
+    assert_eq!(ask["rows"][0]["name"], "three.txt");
+    assert!(place.has("three.txt"));
+    let done = place.ask(json!({ "do": "answer", "id": asked["id"], "yes": true }));
+    assert_eq!(done["undo"], false);
+    assert!(!place.has("three.txt") && place.has("two.txt"));
+}
+
+#[test]
+fn a_text_of_an_agent_has_an_end() {
+    let place = Place::new();
+    open_to(&place, "~", json!("ask"));
+    let long = "x".repeat(400 * 1024 + 1);
+    let answer = place.agent("tidy", &["write", "~/a.txt", &long]);
+    assert!(no(answer).contains("too long"));
+    place
+        .agent("tidy", &["write", "~/a.txt", &long[1..]])
+        .unwrap();
 }

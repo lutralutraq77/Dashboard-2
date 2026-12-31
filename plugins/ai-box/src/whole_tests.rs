@@ -573,6 +573,46 @@ fn projects_made_elsewhere_come_on_the_list_by_themselves() {
 }
 
 #[test]
+fn a_name_can_be_used_again_after_its_folder_is_gone() {
+    let server = Server::start();
+    let space = server.tools.join("space");
+    fs::create_dir(&space).unwrap();
+    server.good(json!({ "do": "check" }));
+    let ids = || -> Vec<String> {
+        server.boxes.find_new();
+        let all = server.boxes.all();
+        let projects = all["projects"].as_array().unwrap().iter();
+        projects.map(|p| p["id"].as_str().unwrap().into()).collect()
+    };
+    let before = ids();
+    for made_here in [false, true] {
+        match made_here {
+            true => drop(server.good(json!({ "do": "new", "name": "blog" }))),
+            false => fs::create_dir(space.join("blog")).unwrap(),
+        }
+        assert!(ids().contains(&"blog".into()));
+        server.good(json!({ "do": "off", "id": "blog" }));
+        assert_eq!(ids(), before);
+        fs::remove_dir_all(space.join("blog")).unwrap();
+        assert_eq!(ids(), before);
+        // Another project with that name, made elsewhere
+        fs::create_dir(space.join("blog")).unwrap();
+        assert!(ids().contains(&"blog".into()), "{made_here}");
+        server.good(json!({ "do": "off", "id": "blog" }));
+        fs::remove_dir_all(space.join("blog")).unwrap();
+        ids();
+    }
+    // Without its disk, what was taken off is not forgotten
+    fs::create_dir(space.join("blog")).unwrap();
+    ids();
+    server.good(json!({ "do": "off", "id": "blog" }));
+    fs::rename(&space, server.tools.join("away")).unwrap();
+    ids();
+    fs::rename(server.tools.join("away"), &space).unwrap();
+    assert_eq!(ids(), before);
+}
+
+#[test]
 fn a_folder_that_is_still_being_made_waits() {
     let server = Server::start();
     fs::create_dir(server.tools.join("space")).unwrap();

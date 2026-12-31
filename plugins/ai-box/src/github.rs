@@ -598,7 +598,10 @@ impl Boxes {
             false => address(from)?,
         };
         if from.is_empty() {
-            return self.make_project(&self.new_folder(name)?, "main", "");
+            let path = self.new_folder(name)?;
+            let made = self.make_project(&path, "main", "");
+            self.making.lock().remove(&path);
+            return made;
         }
         self.is_ready(&self.state())?;
         self.begin_work("copy")?;
@@ -615,6 +618,7 @@ impl Boxes {
             let result = this.copy_project(&path, &from);
             // Goes only when it is still empty
             let _ = fs::remove_dir(&path);
+            this.making.lock().remove(&path);
             this.end_work(result);
         });
         Ok(json!({}))

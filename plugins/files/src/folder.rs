@@ -5,7 +5,7 @@ use std::{
     ffi::{OsStr, OsString},
     fs::File,
     os::{
-        fd::OwnedFd,
+        fd::{AsRawFd, OwnedFd},
         unix::ffi::{OsStrExt, OsStringExt},
     },
     path::{Component, Path, PathBuf},
@@ -156,6 +156,16 @@ impl Folder {
         Ok(Data::new(&stat::fstat(&self.fd)?))
     }
 
+    /// The disk that this is on, and the place where it is mounted. Only between folders that have both
+    /// in common can something get another place without being copied.
+    pub fn disk(&self) -> Result<(u64, u64)> {
+        let about = format!("/proc/self/fdinfo/{}", self.fd.as_raw_fd());
+        let about = std::fs::read_to_string(about).unwrap_or_default();
+        let mount = about.lines().find_map(|line| line.strip_prefix("mnt_id:"));
+        let mount = mount.and_then(|number| number.trim().parse().ok());
+        Ok((self.own()?.dev, mount.unwrap_or(0)))
+    }
+
     /// Something in here itself, also when it is a link.
     pub fn look(&self, name: &OsStr) -> Result<Data> {
         plain(name)?;
@@ -267,6 +277,30 @@ impl Folder {
 
     /// Gives something another name or place on the same disk. Never over something that is there.
     pub fn rename(&self, name: &OsStr, to: &Self, new: &OsStr) -> Result<()> {
+        match self.rename_now(name, to, new) {
+            Err(Errno::EACCES) => self.rename_closed(name, to, new),
+            done => done,
+        }
+    }
+
+    /// A folder that its owner closed for changes. Linux writes in it when it gets another place, so it
+    /// is open for that moment.
+    fn rename_closed(&self, name: &OsStr, to: &Self, new: &OsStr) -> Result<()> {
+        let data = self.look(name)?;
+        let is_closed = data.is_folder() && data.mode & 0o200 == 0;
+        if !is_closed || self.set_mode(name, data.mode | 0o200).is_err() {
+            return Err(Errno::EACCES);
+        }
+        let done = self.rename_now(name, to, new);
+        let (folder, name) = match done {
+            Ok(()) => (to, new),
+            Err(_) => (self, name),
+        };
+        let _ = folder.set_mode(name, data.mode);
+        done
+    }
+
+    fn rename_now(&self, name: &OsStr, to: &Self, new: &OsStr) -> Result<()> {
         plain(name)?;
         plain(new)?;
         let flags = RenameFlags::RENAME_NOREPLACE;
@@ -364,6 +398,9 @@ fn plain(name: &OsStr) -> Result<()> {
     if bad { Err(Errno::EINVAL) } else { Ok(()) }
 }
 
+/// The code of a refusal when a move needs a copy.
+pub const OTHER_DISK: &str = "other_disk";
+
 /// What Linux said, in plain words. `name` is what it was about.
 pub fn words(error: Errno, name: &OsStr) -> Refusal {
     // While something is copied it has no name yet
@@ -409,9 +446,17 @@ pub fn words(error: Errno, name: &OsStr) -> Refusal {
             format!("This disk does not take the name {name}."),
             "Leave out letters such as : ? * and \".",
         ),
+        Errno::EXDEV => (
+            format!("{name} is on another disk, so it cannot just get a new place."),
+            "Copy it there first.",
+        ),
         other => (format!("{name}: {}.", other.desc()), "Try again."),
     };
     let refusal = Refusal::new(text);
+    let refusal = match error {
+        Errno::EXDEV => refusal.code(OTHER_DISK),
+        _ => refusal,
+    };
     if hint.is_empty() {
         refusal
     } else {
