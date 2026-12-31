@@ -4,6 +4,7 @@
 use std::{
     collections::HashSet,
     ffi::OsStr,
+    iter,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
@@ -180,14 +181,12 @@ impl Out {
 /// Names for the chosen things in the .zip, each only once.
 fn tops(source: &Source) -> Vec<String> {
     let mut seen = HashSet::new();
+    // With that many names to try, one of them is free
+    let numbers = 2..source.items().len() as u32 + 2;
     let free = |(_, name): &(Folder, std::ffi::OsString)| {
-        let mut new = shown(name);
-        let mut n = 2;
-        while !seen.insert(new.clone()) {
-            new = shown(&numbered(name, n));
-            n += 1;
-        }
-        new
+        let more = numbers.clone().map(|n| shown(&numbered(name, n)));
+        let mut all = iter::once(shown(name)).chain(more);
+        all.find(|new| seen.insert(new.clone())).unwrap_or_default()
     };
     source.items().iter().map(free).collect()
 }
