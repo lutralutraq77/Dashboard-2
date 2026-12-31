@@ -61,7 +61,7 @@ pub fn answer(boxes: &Arc<Boxes>, caller: &Caller, request: &Value) -> Answer {
     }
 }
 
-fn get(boxes: &Boxes, caller: &Caller, what: &str, request: &Value) -> Answer {
+fn get(boxes: &Arc<Boxes>, caller: &Caller, what: &str, request: &Value) -> Answer {
     let id = text(request, "id");
     match what {
         "all" => Ok(boxes.all()),
@@ -69,9 +69,14 @@ fn get(boxes: &Boxes, caller: &Caller, what: &str, request: &Value) -> Answer {
         "past" => boxes.past(id, number(request, "chat")?),
         "look" => boxes.look(id),
         "wait" => boxes.wait(id),
+        "files" | "file" | "piece" | "changes" | "diff" => boxes.read_desk(id, what, request),
         "folders" => {
             only_people(caller, "choose a folder")?;
             folders::list(&boxes.files.home, text(request, "path"))
+        }
+        "remote" => {
+            only_people(caller, "send commits")?;
+            boxes.remote_in_project(id)
         }
         "help" => Ok(commands::help()),
         _ => Err(Refusal::new(format!("There is no {what:?} to get."))),
@@ -163,6 +168,20 @@ pub fn act(boxes: &Arc<Boxes>, caller: &Caller, action: &str, request: &Value) -
             boxes.answer_plan(id, entry(request)?, yes, text(request, "text"))
         }
         "reply" => boxes.answer_questions(id, entry(request)?, &words(&request["answers"])),
+        "write" | "part" | "put" | "folder" | "remove" | "back" => {
+            boxes.use_desk(id, action, request)
+        }
+        "commit" => boxes.commit(id, &words(&request["paths"]), text(request, "text")),
+        "remote" => boxes.set_remote(id, text(request, "address")),
+        "compare" => boxes.compare(id),
+        "send" => boxes.send(id, text(request, "head"), text(request, "to")),
+        "fetch" => boxes.fetch(id),
+        "new" => boxes.new_project(
+            text(request, "path"),
+            text(request, "name"),
+            text(request, "address"),
+        ),
+        "versions" => boxes.keep_versions(id),
         "shell" => boxes.shell(id, text(request, "text")),
         "close-shell" => boxes.close_shell(id),
         "check" => {

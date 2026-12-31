@@ -15,6 +15,14 @@ pub const TO_CLOSE: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 15
 /// A shell that nobody uses is closed after this.
 pub const SHELL_IDLE: Duration = Duration::from_secs(15 * 60);
 
+/// The same for the box that shows files and changes.
+pub const DESK_IDLE: Duration = Duration::from_secs(5 * 60);
+
+/// How long a box may take to pack commits, or to take them in.
+pub const TO_SYNC: Duration = Duration::from_secs(10 * 60);
+/// Most bytes of commits that go in or out at once.
+pub const LARGEST_PACK: u64 = 500 * 1024 * 1024;
+
 /// Longest line that is read from Claude, in bytes.
 pub const LINE: u64 = 16 * 1024 * 1024;
 /// Longest text that is kept of one entry in a chat, in bytes.
@@ -72,7 +80,9 @@ pub const MOST_WAITING: usize = 60 * 1024 * 1024;
 /// What Claude is told about where it is.
 pub const ABOUT: &str = "You run in AI Box, a closed box on the user's server. You see only this project's \
     folder. The user watches this chat on a web page and cannot see a terminal. Files that hold secrets look \
-    empty to you on purpose: say so if you need one, and do not try to get around it. Only a few sites are open. \
+    empty to you on purpose: say so if you need one, and do not try to get around it, and never commit such \
+    a file, because it would lose what is in it. The user can open the files of the project on the page, also \
+    pictures. Only a few sites are open. \
     When a site is refused (error 403 from the proxy), use the tool ask_for_site with the site's name and one \
     short sentence about what you need it for. Only the user can open it. If they say no, go on without it and \
     do not ask for it again. Addresses in the user's home network and on this server always stay closed. The user \

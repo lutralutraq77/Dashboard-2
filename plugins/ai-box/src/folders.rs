@@ -88,6 +88,34 @@ pub fn real(home: &Path, given: &str) -> Result<PathBuf, Refusal> {
     real.ok_or_else(|| Refusal::new("There is no such folder.").field("path"))
 }
 
+/// Where a new project will be. Its folder is not there yet.
+pub fn new(home: &Path, parent: &str, name: &str) -> Result<PathBuf, Refusal> {
+    let name = name.trim();
+    let bad = name.is_empty()
+        || name.len() > 100
+        || name.starts_with(['.', '-', '~'])
+        || name.contains(['/', '\\', ',', '"', ':'])
+        || name.chars().any(char::is_control);
+    if bad {
+        return Err(Refusal::new("A folder can't have this name.")
+            .field("name")
+            .hint("Use letters and numbers, such as my-site."));
+    }
+    let parent = real(home, parent)?;
+    if parent != home && !parent.starts_with(home) {
+        return Err(Refusal::new("Pick a folder in your home folder.").field("path"));
+    }
+    // What is in a hidden folder can't become a project either
+    let path = parent.join(name);
+    if let Some(why) = too_much(home, &path) {
+        return Err(Refusal::new(why).field("path"));
+    }
+    match path.symlink_metadata() {
+        Ok(_) => Err(Refusal::new("There is something with this name already.").field("name")),
+        Err(_) => Ok(path),
+    }
+}
+
 /// What the page shows of one folder in the home folder.
 pub fn list(home: &Path, given: &str) -> Result<Value, Refusal> {
     let folder = real(home, given)?;
@@ -137,6 +165,31 @@ mod tests {
         symlink("/etc", home.join("link")).unwrap();
         fs::write(home.join("file"), "").unwrap();
         home
+    }
+
+    #[test]
+    fn a_new_project_gets_a_folder_of_its_own() {
+        let home = home();
+        assert_eq!(
+            new(&home, "~/Code", " my site ").unwrap(),
+            home.join("Code/my site")
+        );
+        for name in [
+            "",
+            "a",
+            ".x",
+            "-x",
+            "a/b",
+            "..",
+            "a,b",
+            "a\nb",
+            &"x".repeat(101),
+        ] {
+            assert!(new(&home, "Code", name).is_err(), "{name}");
+        }
+        for parent in ["/", "/tmp", "nowhere", ".ssh", ".config"] {
+            assert!(new(&home, parent, "fine").is_err(), "{parent}");
+        }
     }
 
     #[test]

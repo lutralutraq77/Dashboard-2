@@ -206,6 +206,44 @@ impl Outside {
         Ok(Running { child, unit })
     }
 
+    /// Runs the person's own git, with their settings. Never in a folder that a box could have
+    /// changed: git runs what the settings in there name. `protocols` are the ways it may reach
+    /// anything else.
+    pub fn git(
+        &self,
+        home: &Path,
+        folder: &Path,
+        protocols: &str,
+        args: &[&str],
+    ) -> Result<String, String> {
+        let mut command = Command::new(self.find("git").ok_or("git is not installed.")?);
+        for (name, _) in env::vars_os() {
+            if name.to_string_lossy().starts_with("GIT_") {
+                command.env_remove(name);
+            }
+        }
+        let output = command
+            .args(args)
+            .current_dir(folder)
+            .env("HOME", home)
+            .env("GIT_ALLOW_PROTOCOL", protocols)
+            // Nobody sits at this terminal, so a question would wait for ever
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .env_remove("DISPLAY")
+            .env("PATH", &self.path)
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|e| e.to_string())?;
+        match output.status.success() {
+            true => Ok(String::from_utf8_lossy(&output.stdout).into_owned()),
+            // What matters can be in any line of it
+            false => Err(crate::chat::line(
+                &String::from_utf8_lossy(&output.stderr),
+                1000,
+            )),
+        }
+    }
+
     /// Runs ai-box to its end, or until it took too long.
     pub fn ask(
         &self,

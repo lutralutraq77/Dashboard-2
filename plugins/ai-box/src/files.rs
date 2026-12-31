@@ -83,6 +83,11 @@ impl Files {
         self.chats(id).join(format!("{n}.json"))
     }
 
+    /// Where commits wait between the box and the other side.
+    pub fn git(&self, id: &str) -> PathBuf {
+        self.state.join("git").join(format!("{id}.git"))
+    }
+
     pub fn models(&self) -> PathBuf {
         self.state.join("models.json")
     }

@@ -12,7 +12,7 @@ use crate::{
 };
 
 /// Each command: how to write it, and what it does.
-const COMMANDS: [(&str, &str); 14] = [
+const COMMANDS: [(&str, &str); 18] = [
     ("help", "List every command"),
     ("state", "The projects, and whether AI Box works"),
     (
@@ -47,6 +47,16 @@ const COMMANDS: [(&str, &str); 14] = [
     ),
     ("stop PROJECT", "Stop what Claude is doing now"),
     ("end PROJECT", "End the chat and close its box"),
+    (
+        "files PROJECT [PATH]",
+        "What is in the project, or in one of its folders.",
+    ),
+    ("file PROJECT PATH", "One file"),
+    (
+        "changes PROJECT",
+        "The files that changed since the last commit, and the last commits",
+    ),
+    ("diff PROJECT PATH", "What changed in one file"),
     (
         "sites PROJECT",
         "The sites that are open. Only a person can change them",
@@ -84,7 +94,10 @@ pub fn run(boxes: &Arc<Boxes>, caller: &Caller, text: &str) -> Answer {
         .find(|usage| first(usage).0 == word)
         .ok_or_else(unknown)?;
     let wants = usage.contains("PROJECT");
-    let takes_text = usage.contains("TEXT") || usage.contains("VALUE") || usage.contains("NUMBER");
+    let takes_text = usage.contains("TEXT")
+        || usage.contains("VALUE")
+        || usage.contains("NUMBER")
+        || usage.contains("PATH");
     if wants == id.is_empty() || !takes_text && !rest.is_empty() {
         return Err(Refusal::new("The command was not understood.").hint(format!("Write: {usage}")));
     }
@@ -99,6 +112,12 @@ pub fn run(boxes: &Arc<Boxes>, caller: &Caller, text: &str) -> Answer {
             let request = json!({ "get": "past", "id": id, "chat": n });
             answer(boxes, caller, &request)
         }
+        "changes" => get(word),
+        "files" | "file" | "diff" => answer(
+            boxes,
+            caller,
+            &json!({ "get": word, "id": id, "path": rest }),
+        ),
         "choose" => {
             let (name, value) = first(rest);
             let value = match (name, value.trim()) {

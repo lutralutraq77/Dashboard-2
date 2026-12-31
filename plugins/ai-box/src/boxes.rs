@@ -17,8 +17,10 @@ use serde_json::{Value, json};
 
 use crate::{
     chat::{self, Heard, Question},
+    desk::Desk,
     files::{Files, load, now, save},
     folders,
+    github::Sync,
     options::{Models, With},
     outside::{Outside, Running, Stopper, reason, writer},
     past,
@@ -106,6 +108,10 @@ pub(crate) struct State {
     /// Chats that are on their way.
     starting: HashSet<String>,
     shells: HashMap<String, Shell>,
+    /// What is being sent or fetched, or was last.
+    pub(crate) syncs: HashMap<String, Sync>,
+    /// Boxes that show files and changes. They close by themselves.
+    pub(crate) desks: HashMap<String, Arc<Desk>>,
     /// What ai-box said about this server. Null until it was asked.
     ability: Value,
     work: Work,
@@ -127,7 +133,7 @@ impl State {
     }
 
     /// Whether anything of this project holds a box open.
-    fn is_open(&self, id: &str) -> bool {
+    pub(crate) fn is_open(&self, id: &str) -> bool {
         self.chats.contains_key(id) || self.starting.contains(id) || self.shells.contains_key(id)
     }
 }
@@ -185,6 +191,15 @@ impl Boxes {
             sites: Mutex::new(()),
             uploads: Mutex::default(),
         })
+    }
+
+    pub(crate) fn outside(&self) -> &Outside {
+        &self.outside
+    }
+
+    /// The person's own git. See `Outside::git`.
+    pub(crate) fn git(&self, folder: &Path, args: &[&str]) -> Result<String, String> {
+        self.outside.git(&self.files.home, folder, "none", args)
     }
 
     pub(crate) fn state(&self) -> MutexGuard<'_, State> {
@@ -324,11 +339,11 @@ impl Boxes {
         }
     }
 
-    fn path(&self, id: &str) -> Result<PathBuf, Refusal> {
+    pub(crate) fn path(&self, id: &str) -> Result<PathBuf, Refusal> {
         Ok(self.state().project(id)?.path.clone())
     }
 
-    fn look_at(&self, folder: &Path) -> Done {
+    pub(crate) fn look_at(&self, folder: &Path) -> Done {
         let said = self.ask(folder, &["program", "look"], "")?;
         let look: Value = serde_json::from_str(&said)
             .map_err(|_| Refusal::new("The answer of ai-box could not be read."))?;
@@ -349,7 +364,8 @@ impl Boxes {
         look["reach"] = sites::sorted(&listed(&look["sites"]));
         let state = self.state();
         // Somebody typed ai-box in a terminal
-        look["elsewhere"] = json!(look["running"] == true && !state.is_open(id));
+        look["elsewhere"] =
+            json!(look["running"] == true && !state.is_open(id) && !state.desks.contains_key(id));
         Ok(look)
     }
 
@@ -408,6 +424,7 @@ impl Boxes {
             next: 0,
             steps: Vec::new(),
             plan: false,
+            remote: String::new(),
             git: listed(&look["git_changed"]).into_iter().collect(),
             with: With::default(),
             skills: Vec::new(),
@@ -433,6 +450,8 @@ impl Boxes {
             return Err(must_be_quiet());
         }
         self.drop_past(state.project(id)?);
+        state.syncs.remove(id);
+        let _ = fs::remove_dir_all(self.files.git(id));
         fs::remove_file(self.files.project(id))
             .map_err(|e| Refusal::new(format!("The project could not be taken off: {e}.")))?;
         state.projects.retain(|project| project.id != id);
@@ -443,7 +462,11 @@ impl Boxes {
     /// Deletes what Claude remembers of a project, and what the page shows of it.
     pub fn forget(&self, id: &str) -> Done {
         let path = self.path(id)?;
-        if self.state().is_open(id) || self.look_at(&path)?["running"] == true {
+        if self.state().is_open(id) {
+            return Err(must_be_quiet());
+        }
+        self.close_desk(id);
+        if self.look_at(&path)?["running"] == true {
             return Err(must_be_quiet());
         }
         self.ask(&path, &["forget", "--yes"], "")?;
@@ -531,7 +554,7 @@ impl Boxes {
     // Chats
 
     /// Whether a chat can start, and what to do first if not.
-    fn is_ready(&self, state: &State) -> Result<(), Refusal> {
+    pub(crate) fn is_ready(&self, state: &State) -> Result<(), Refusal> {
         if let Some(problem) = state.ability["problems"].get(0) {
             let text = problem["text"].as_str().unwrap_or_default();
             return Err(Refusal::new(text).code("problem"));
@@ -1193,7 +1216,7 @@ impl Boxes {
     // AI Box itself
 
     /// Takes the one place for work, if nothing else has it.
-    fn begin_work(&self, kind: &'static str) -> Result<(), Refusal> {
+    pub(crate) fn begin_work(&self, kind: &'static str) -> Result<(), Refusal> {
         let mut state = self.state();
         if !state.work.kind.is_empty() {
             return Err(
@@ -1210,7 +1233,7 @@ impl Boxes {
         Ok(())
     }
 
-    fn end_work(&self, result: Result<(), String>) {
+    pub(crate) fn end_work(&self, result: Result<(), String>) {
         // Before the work ends, so that the page never shows the old state as the new one
         let ability = self.ability();
         let mut state = self.state();
@@ -1387,6 +1410,10 @@ impl Boxes {
                 .code("running"));
         }
         self.begin_work("uninstall")?;
+        let desks: Vec<String> = self.state().desks.keys().cloned().collect();
+        for id in desks {
+            self.close_desk(&id);
+        }
         let this = self.clone();
         thread::spawn(move || {
             let home = &this.files.home;
@@ -1400,6 +1427,7 @@ impl Boxes {
                 for mut project in std::mem::take(&mut state.projects) {
                     let _ = fs::remove_file(this.files.project(&project.id));
                     this.drop_past(&mut project);
+                    let _ = fs::remove_dir_all(this.files.git(&project.id));
                     this.events.push("gone", json!({ "id": project.id }));
                 }
             }
@@ -1467,6 +1495,8 @@ fn summary(state: &State, project: &Project) -> Value {
         "git": project.git,
         "with": project.with,
         "plan": project.plan,
+        "remote": project.remote,
+        "sync": state.syncs.get(&project.id),
         "steps": project.steps,
         "shell": state.shells.contains_key(&project.id),
         "shell_busy": state.shells.get(&project.id).is_some_and(Shell::is_busy),

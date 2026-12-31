@@ -129,6 +129,9 @@ pub struct Project {
     /// Claude shows a plan before it changes anything.
     #[serde(default)]
     pub plan: bool,
+    /// Where commits are sent to and fetched from. Only a person says it.
+    #[serde(default)]
+    pub remote: String,
     /// git settings that changed during a chat, and that nobody has looked at.
     #[serde(default)]
     pub git: Vec<String>,
@@ -270,6 +273,7 @@ mod tests {
             next: 0,
             steps: Vec::new(),
             plan: false,
+            remote: String::new(),
             git: Vec::new(),
             with: With::default(),
             skills: Vec::new(),
