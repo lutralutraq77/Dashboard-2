@@ -2,15 +2,21 @@
 
 import { h, icon, stateMark } from "/dom.js";
 import { chosen, isReady, state } from "./store.js";
-import { count, isOpen, isQuiet, markOf, needsLook, reachSays, tried, where, wordOf } from "./words.js";
+import { count, isAlmostFull, isOpen, isQuiet, markOf, needsLook, reachSays, size, tried, where, wordOf } from "./words.js";
 
 export const button = (words, what, more = {}) => h("button", { type: "button", class: "button small", "data-do": what, ...more }, words);
 
-export const head = () => [h("div", { class: "row" }, h("h1", {}, "AI Box"), button("Add a folder", "add", { disabled: !canAdd() }))];
-const canAdd = () => state.server?.installed && !state.server.ability?.problems?.length;
+export const head = () => [h("div", { class: "row" }, h("h1", {}, "AI Box"), button("Add a project", "add", { disabled: !canAdd() })), copying()];
+/** What happens to a project that is copied, and why it did not work. */
+function copying() {
+  const { work, failed } = state.server;
+  if (work.kind === "move") return h("p", { class: "muted", "data-key": "copying", role: "status" }, `Copying ${work.name} into AI Box. A large project takes a few minutes.`);
+  return ["move", "uninstall"].includes(failed?.kind) && h("p", { class: "message", "data-key": "copying" }, failed.text);
+}
+const canAdd = () => state.server?.known && state.server.installed && !state.server.ability?.problems?.length;
 
 export function projects() {
-  if (!state.projects.length) return [h("p", { class: "muted" }, "Claude works in a closed box that sees one project folder and nothing else on this server. Add a folder to begin.")];
+  if (!state.projects.length) return [h("p", { class: "muted" }, "Claude works in a closed box that sees one project folder and nothing else on this server. Add a project to begin.")];
   return state.projects.map((project) => {
     const needs = project.state === "asks" || needsLook(project);
     return h(
@@ -24,7 +30,7 @@ export function projects() {
 
 export function plan() {
   const project = chosen();
-  if (!project || state.server.ability?.problems?.length) return [];
+  if (!project || project.outside || state.server.ability?.problems?.length) return [];
   const look = state.looks.get(project.id);
   const blind = state.blind.get(project.id);
   if (!look) return [h("p", { class: blind ? "message" : "muted" }, blind ?? "Looking at the folder")];
@@ -36,7 +42,7 @@ export function plan() {
     return [row, open && h("div", { class: "more", "data-key": `${id}-more` }, fill())];
   };
   return [
-    part("files", "Files", look.hidden.length ? `${count(look.files, "file")}, ${look.hidden.length} hidden` : count(look.files, "file"), () => files(look)),
+    part("files", "Files", `${count(look.files, "file")}, ${look.hidden.length ? `${look.hidden.length} hidden, ` : ""}${size(look.used)}`, () => files(look)),
     part("sites", "Sites", reachSays(look.reach), () => sites(look)),
     part("blocked", "Blocked", still ? count(still, "site") : "nothing", () => stopped(look, blocked, reached)),
   ];
@@ -51,6 +57,8 @@ const files = (look) => [
   h("p", {}, look.hidden.length ? `The other ${count(look.files - look.hidden.length, "file")} in this folder.` : "Every file in this folder."),
   h("p", {}, h("b", {}, "Not in the box at all")),
   h("p", {}, "Everything else on this server."),
+  h("p", {}, h("b", {}, "On the disk")),
+  h("p", {}, `${size(look.used)} with Claude's own files. ${size(look.free)} is left for all projects.`),
 ];
 
 /** One line with a switch. */
@@ -90,9 +98,13 @@ export function foot() {
   const project = chosen();
   const item = (words, what, about, more = {}) => h("button", { type: "button", role: "menuitem", "data-do": what, ...more }, words, about && h("small", {}, about));
   const runs = project && !isQuiet(project);
-  const update = work.kind === "update" ? `Getting the newest Claude Code, step ${work.step || 1} of 3` : ability?.claude ? `Claude Code ${ability.claude}` : "";
+  const { space } = ability ?? {};
+  const free = space && (state.looks.get(project?.id)?.free ?? space.free);
+  const full = space && isAlmostFull({ ...space, free });
+  const left = space ? `${size(free)} of ${size(space.total)} free` : "";
+  const update = work.kind === "update" ? `Getting the newest Claude Code, step ${work.step || 1} of 3` : full ? `Almost full: ${left}` : left;
   return [
-    h("span", { class: state.lost ? "bad" : "" }, state.lost ? "No connection. Claude keeps working there." : update),
+    h("span", { class: state.lost || full ? "bad" : "" }, state.lost ? "No connection. Claude keeps working there." : update),
     button("More", "menu", { "aria-expanded": String(state.menu), "aria-haspopup": "menu" }),
     state.menu &&
       h(
@@ -103,7 +115,7 @@ export function foot() {
         ability?.built && item("Update", "update", ability.claude ? `Claude Code ${ability.claude} now` : "Get the newest Claude Code"),
         ability?.built && item("Sign in to Claude again", "sign-in", isReady() ? "Signed in" : "Not signed in"),
         item("Look at this server again", "check", ability?.engine ? `Boxes are made with ${ability.engine === "docker" ? "Docker" : "Podman"}` : ""),
-        state.server.installed && item("Remove AI Box", "uninstall", "Your projects stay"),
+        state.server.installed && item("Remove AI Box", "uninstall", "Your projects go to your home folder"),
       ),
   ];
 }

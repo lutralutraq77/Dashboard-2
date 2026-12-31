@@ -147,7 +147,8 @@ const EVENTS = {
     const before = state.projects[at];
     if (at < 0) state.projects.push(project);
     else state.projects[at] = project;
-    if (project.id === state.selected && before?.state !== project.state) look(project.id);
+    const moved = before?.path !== project.path || before?.outside !== project.outside;
+    if (project.id === state.selected && (moved || before.state !== project.state)) look(project.id);
   },
   gone({ id }) {
     state.projects = state.projects.filter((project) => project.id !== id);

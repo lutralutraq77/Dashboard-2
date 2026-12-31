@@ -17,11 +17,11 @@ const failure = (kind) => {
 /** What has to be done before a chat can start. Null when everything is ready. */
 export function setup() {
   const { ability, known, work } = state.server;
-  if (work.kind === "uninstall") return part("Removing AI Box", h("p", { class: "muted" }, "Your projects stay."));
+  if (work.kind === "uninstall") return part("Removing AI Box", h("p", { class: "muted" }, "Your projects are copied to your home folder."));
   if (!known) return part("Looking at this server", h("p", { class: "muted" }, "This takes a few seconds."));
   if (isReady() && work.kind !== "build") return null;
   if (ability.problems?.length) {
-    const its = trouble(ability.problems[0], state.user);
+    const its = trouble(ability.problems[0], state.user, ability.suggested);
     return part(its.title, h("p", {}, its.text), its.code && code("On your server", its.code), h("div", { class: "row" }, button("Look again", "check", { class: "button main" })));
   }
   if (work.kind === "build") return part("Building the box", h("p", { class: "muted" }, "Once only. It takes a few minutes, and goes on when you close this page."), h("div", {}, STEPS.map((words, at) => stage(words, at + 1, work.step || 1))));

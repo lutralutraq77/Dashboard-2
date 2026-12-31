@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { blocks, count, headline, isOpen, markOf, modelOf, reachSays, skillsLike, slashed, tried, trouble, where, withSays, wordOf } from "./words.js";
+import { blocks, count, headline, isAlmostFull, isOpen, markOf, modelOf, reachSays, size, skillsLike, slashed, tried, trouble, where, withSays, wordOf } from "./words.js";
 
 const project = (state, git = []) => ({ name: "webshop", state, git });
 
@@ -71,6 +71,24 @@ test("what can be reached in one line", () => {
   assert.equal(reachSays(reach(false, [])), "closed");
   assert.equal(reachSays(reach(true, ["a.example"])), "2 open");
   assert.equal(reachSays(reach(true, [], true)), "all open");
+});
+
+test("limits come with a size that fits this server", () => {
+  const its = trouble({ kind: "limits", text: "" }, "alex", 30);
+  assert.equal(its.code, "ai-box limits 30");
+  assert.match(its.text, /30 is the disk space/);
+  const none = trouble({ kind: "limits", text: "" }, "alex", null);
+  assert.equal(none.code, undefined);
+  assert.match(none.title, /too full/);
+  // A space that is there but not open must never get a new size
+  assert.equal(trouble({ kind: "unmounted", text: "" }, "alex", 30).code, "ai-box limits");
+});
+
+test("sizes are easy to read, and a space that is nearly full stands out", () => {
+  const gb = 2 ** 30;
+  assert.deepEqual([0, 1, 20 * 2 ** 20, gb / 2, 9.94 * gb, 50 * gb].map(size), ["0 MB", "1 MB", "20 MB", "0.5 GB", "9.9 GB", "50 GB"]);
+  assert.equal(isAlmostFull({ total: 100, free: 4 }), true);
+  assert.equal(isAlmostFull({ total: 100, free: 5 }), false);
 });
 
 test("each trouble says what to do", () => {
