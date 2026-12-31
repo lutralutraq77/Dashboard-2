@@ -1,4 +1,4 @@
-//! What the plugin keeps for itself in the home folder: the list of projects and their last chat.
+//! What the plugin keeps for itself in the home folder: the list of projects and their chats.
 //! Claude cannot reach it: a box holds one project folder and nothing else.
 
 use std::{
@@ -72,6 +72,20 @@ impl Files {
 
     pub fn project(&self, id: &str) -> PathBuf {
         self.projects().join(format!("{id}.json"))
+    }
+
+    /// The earlier chats of a project.
+    pub fn chats(&self, id: &str) -> PathBuf {
+        self.state.join("chats").join(id)
+    }
+
+    pub fn chat(&self, id: &str, n: u64) -> PathBuf {
+        self.chats(id).join(format!("{n}.json"))
+    }
+
+    /// Where commits wait between the box and the other side.
+    pub fn git(&self, id: &str) -> PathBuf {
+        self.state.join("git").join(format!("{id}.git"))
     }
 
     pub fn models(&self) -> PathBuf {

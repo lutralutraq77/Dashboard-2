@@ -45,3 +45,47 @@ feature list does not mark for the first version.
   takes over the web service can act as the people who are signed in, as far as sudo lets them
   without a password.
 - **Linux versions differ.** `install/test` installs it on several of them for every change.
+
+# AI Box for full projects: plan
+
+Written and agreed 2026-12-31: all six, with GitHub. Where each one stands is in `STATUS.md`.
+
+## Recommendation
+Six additions to `plugins/ai-box`, and to the program `ai-box` where a wall or the box itself is involved. No new
+libraries. They are built on top of the disk and memory limits, which come first.
+
+What was missing before it, read from the code: a project keeps one chat, and "New chat" deletes the one before from the
+page. Project instructions, files and changes cannot be seen or edited there. The box has Node, Python, Rust and C, no
+browser and no other languages. Nothing can be sent to GitHub from the page.
+
+## Done when
+1. A project has a list of its chats. Each can be read and gone on with, also after two months and a restart.
+   (Claude Code deletes its own copy after 30 days unless `cleanupPeriodDays` says otherwise.) One runs at a time.
+2. A person can write the project's instructions (`CLAUDE.md`), look through its files, open, edit, add and download
+   them, and start a new empty project. A link that Claude made to a file outside the project opens nothing.
+3. A person sees what changed since the last commit, line by line, can put one file back, and can commit.
+4. A person picks extra tools for the boxes: a browser for testing websites, Go, Java, PHP, Ruby, databases, media
+   tools, or any Debian package by name. What Claude installs with npm, pip or cargo is still there in the next chat.
+5. Claude's list of steps shows beside the chat. "Plan first" makes Claude write a plan and wait for a yes. Its
+   questions come with buttons.
+6. A person can get and send commits from and to GitHub. Claude and other agents cannot, and the key
+   never enters the box.
+
+## Not in this plan
+- Opening a website that runs in the box. Claude tests it with its browser and saves pictures in the project instead.
+  A live page made in the box would run in the person's own browser, outside every wall.
+- Connectors and plugins, which act outside the box. Two chats at once in one project. Voice.
+
+## Decisions
+- GitHub (6): yes, agreed 2026-12-31. It is the only part that does something outside the box.
+
+## Risks
+- **Files and git.** Reading a folder that Claude can change, or running git in it, could be turned against the
+  server. So both run in a box of their own, like the shell. Test: links, nested repositories and git settings that
+  try to get out.
+- **Sending to GitHub** has to run outside. Test: a project whose git settings and hooks were changed is refused, and
+  the button shows what will be sent, and where, before it is pressed.
+- **Size.** Extra tools take disk space inside the reserved area. The page says how much before they are built.
+
+## Milestones
+One for each number above, in the order 1, 2, 3, 4, 5, 6. Each has its own check and can be tried by itself.

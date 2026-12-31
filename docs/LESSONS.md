@@ -8,3 +8,4 @@ Each line: what went wrong, what worked, and where.
 - `cargo mutants --in-diff` stops at once when the diff doesn't match the files. Commit first, then make the diff.
 - Claude Code answers `get_usage` without any limits when `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` is set, or when its input is closed before the answer. Try such requests with exactly the environment of `claude::clean()` (`plan::ask_limits`).
 - The rule `main { flex: 1 }` in `web/style.css` also counts on a plugin's page, and stretched the chat past the end of a phone's screen although it had a `height`. Give such a part `flex: none` (`plugins/ai-box/web/page.css`), and look at the page at 390 by 844.
+- Tests that start `git` passed here and failed on GitHub, where no name is set up for git. Run them once with an empty home folder before you push: `HOME=$(mktemp -d) CARGO_HOME=~/.cargo RUSTUP_HOME=~/.rustup cargo test -p mainlib-ai-box`.

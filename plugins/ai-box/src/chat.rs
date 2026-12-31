@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 
 use crate::{
     options::{Models, Skill, offered},
+    planning::{self, Steps, Wants},
     settings::{ABOUT, WHY},
 };
 
@@ -45,6 +46,12 @@ pub enum Heard {
         site: String,
         why: String,
     },
+    /// Its list of steps changed.
+    Steps(Steps),
+    /// Whether it plans first.
+    Mode(bool),
+    /// It wants a yes before it goes on: the name of the tool, and what for.
+    Wants(String, Wants),
     /// A line to send back at once.
     Reply(String),
     /// Claude's turn is over, with what went wrong if something did.
@@ -63,7 +70,7 @@ pub fn arguments(session: Option<&str>) -> Vec<String> {
     let servers = json!({ "mcpServers": { SERVER: { "type": "sdk", "name": SERVER } } });
     // The person may answer tomorrow, so the question must not time out
     let settings = json!({ "env": { "MCP_TOOL_TIMEOUT": "86400000",
-        "CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS": "0" } });
+        "CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS": "0", "CLAUDE_CODE_ENABLE_TODO_TOOLS": "1" } });
     let mut all: Vec<String> = [
         "-p",
         "--input-format",
@@ -75,6 +82,9 @@ pub fn arguments(session: Option<&str>) -> Vec<String> {
         // The walls are around the box, so there is nothing to ask about inside
         "--permission-mode",
         "bypassPermissions",
+        // Its plans and its questions come to the page
+        "--permission-prompt-tool",
+        "stdio",
         "--append-system-prompt",
         ABOUT,
     ]
@@ -147,15 +157,23 @@ pub fn hear(text: &str) -> Vec<Heard> {
         Some("system") if value["subtype"] == "background_tasks_changed" => {
             vec![Heard::Behind(helpers(&value["tasks"]))]
         }
+        Some("system") if value["subtype"] == "status" => {
+            let mode = value["permissionMode"].as_str();
+            one(mode.map(|mode| Heard::Mode(mode == "plan")))
+        }
         Some("control_response") => one(answered(&value["response"])),
         Some("stream_event") if own => one(partial(&value["event"])),
-        Some("assistant") if own => blocks(&value, "tool_use").filter_map(tool).collect(),
+        Some("assistant") if own => blocks(&value, "tool_use")
+            .flat_map(|block| [tool(block), planning::steps(block).map(Heard::Steps)])
+            .flatten()
+            .collect(),
         Some("user") if own => blocks(&value, "tool_result")
             .map(|b| Heard::ToolDone {
                 id: string(&b["tool_use_id"]),
                 failed: b["is_error"] == true,
                 text: plain(&b["content"]),
             })
+            .chain(planning::new_step(&value).map(Heard::Steps))
             .collect(),
         Some("control_request") => one(asked(&value)),
         Some("result") => vec![Heard::End(problem(&value))],
@@ -241,7 +259,8 @@ pub fn line(text: &str, most: usize) -> String {
 
 fn tool(block: &Value) -> Option<Heard> {
     let name = block["name"].as_str()?;
-    if name.ends_with(ASK) {
+    // These are entries of their own
+    if name.ends_with(ASK) || ["ExitPlanMode", "AskUserQuestion"].contains(&name) {
         return None;
     }
     let field = |key: &str| block["input"][key].as_str().unwrap_or_default();
@@ -265,6 +284,7 @@ fn tool(block: &Value) -> Option<Heard> {
             field("description"),
         ),
         "TodoWrite" | "TaskCreate" | "TaskUpdate" => ("Updating its plan", "Updated its plan", ""),
+        "EnterPlanMode" => ("Making a plan", "Began to plan", ""),
         "Skill" => ("Using the skill", "Used the skill", field("skill")),
         "Workflow" => ("Sending helpers for", "Sent helpers for", field("name")),
         _ => ("Using", "Used", name),
@@ -292,6 +312,12 @@ fn problem(value: &Value) -> Option<String> {
 /// What Claude's program wants from the tool, in the language of such tools (MCP).
 fn asked(value: &Value) -> Option<Heard> {
     let request = value["request_id"].as_str()?;
+    if value["request"]["subtype"] == "can_use_tool"
+        && let Some(wants) = planning::wants(value)
+    {
+        let tool = string(&value["request"]["tool_name"]);
+        return Some(Heard::Wants(tool, wants));
+    }
     if value["request"]["subtype"] != "mcp_message" {
         let error = json!({ "type": "control_response", "response": { "subtype": "error",
             "request_id": request, "error": "This program does not do that." } });

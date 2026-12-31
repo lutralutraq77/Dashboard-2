@@ -17,12 +17,18 @@ use serde_json::{Value, json};
 
 use crate::{
     chat::{self, Heard, Question},
+    desk::Desk,
     files::{Files, load, now, save},
     folders,
+    github::Sync,
     options::{Models, With},
     outside::{Outside, Running, Stopper, reason, writer},
+    past,
+    planning::{self, Permission},
     record::{Choice, Entry, Project, cut, new_id},
-    settings::{LINE, LONG, MESSAGE, PROGRAM, RESEARCH, SHORT, TO_CLOSE, TO_END, TOOL_TEXT},
+    settings::{
+        LINE, LONG, MESSAGE, PROGRAM, RESEARCH, SHORT, TO_CLOSE, TO_END, TO_SYNC, TOOL_TEXT,
+    },
     shell::Shell,
     sites,
     uploads::{self, Uploads},
@@ -45,6 +51,8 @@ struct Chat {
     writing: Option<usize>,
     /// Questions that wait, by the number of their entry.
     asks: HashMap<usize, Question>,
+    /// Plans and questions that wait, in the same way.
+    waits: HashMap<usize, Permission>,
     /// Helpers that work on after Claude's turn.
     behind: Vec<String>,
     /// The models that were asked for and not answered yet, after the one that is in use.
@@ -73,12 +81,17 @@ impl Chat {
         let input = self.input.as_ref();
         input.is_some_and(|input| input.send(format!("{line}\n")).is_ok())
     }
+
+    /// Claude cannot go on before the person has answered.
+    fn asks_something(&self) -> bool {
+        !self.asks.is_empty() || !self.waits.is_empty()
+    }
 }
 
 /// What this program is doing apart from the chats. One thing at a time.
 #[derive(Default)]
 struct Work {
-    /// `build`, `update`, `login`, `move` or `uninstall`. Empty: nothing.
+    /// `build`, `update`, `tools`, `copy`, `move`, `login` or `uninstall`. Empty: nothing.
     kind: &'static str,
     /// The name of the project that is copied.
     name: String,
@@ -93,12 +106,16 @@ struct Work {
 }
 
 #[derive(Default)]
-struct State {
+pub(crate) struct State {
     projects: Vec<Project>,
     chats: HashMap<String, Chat>,
     /// Chats that are on their way.
     starting: HashSet<String>,
     shells: HashMap<String, Shell>,
+    /// What is being sent or fetched, or was last.
+    pub(crate) syncs: HashMap<String, Sync>,
+    /// Boxes that show files and changes. They close by themselves.
+    pub(crate) desks: HashMap<String, Arc<Desk>>,
     /// What ai-box said about this server. Null until it was asked.
     ability: Value,
     work: Work,
@@ -109,9 +126,14 @@ struct State {
 }
 
 impl State {
-    fn project(&mut self, id: &str) -> Result<&mut Project, Refusal> {
+    pub(crate) fn project(&mut self, id: &str) -> Result<&mut Project, Refusal> {
         let found = self.projects.iter_mut().find(|project| project.id == id);
         found.ok_or_else(|| Refusal::new("There is no such project.").field("id"))
+    }
+
+    /// Says something to the Claude of a project, if one runs.
+    pub(crate) fn send(&mut self, id: &str, line: &str) -> bool {
+        self.chats.get_mut(id).is_some_and(|chat| chat.send(line))
     }
 
     fn has(&self, path: &Path) -> bool {
@@ -129,7 +151,7 @@ impl State {
     }
 
     /// Whether anything of this project holds a box open.
-    fn is_open(&self, id: &str) -> bool {
+    pub(crate) fn is_open(&self, id: &str) -> bool {
         self.chats.contains_key(id) || self.starting.contains(id) || self.shells.contains_key(id)
     }
 }
@@ -189,7 +211,17 @@ impl Boxes {
         })
     }
 
-    fn state(&self) -> MutexGuard<'_, State> {
+    pub(crate) fn outside(&self) -> &Outside {
+        &self.outside
+    }
+
+    /// The person's own git. See `Outside::git`.
+    pub(crate) fn git(&self, folder: &Path, args: &[&str]) -> Result<String, String> {
+        self.outside
+            .git(&self.files.home, folder, "none", args, TO_SYNC)
+    }
+
+    pub(crate) fn state(&self) -> MutexGuard<'_, State> {
         // A request that crashed must not take the others along
         self.state
             .lock()
@@ -228,7 +260,10 @@ impl Boxes {
         let mut state = self.state();
         let project = state.project(id)?;
         let (from, entries) = project.newest();
-        Ok(json!({ "from": from, "entries": entries, "skills": project.skills }))
+        Ok(
+            json!({ "from": from, "entries": entries, "skills": project.skills,
+            "past": project.past }),
+        )
     }
 
     fn tell_server(&self) {
@@ -236,13 +271,13 @@ impl Boxes {
         self.events.push("server", server);
     }
 
-    fn tell(&self, state: &State, id: &str) {
+    pub(crate) fn tell(&self, state: &State, id: &str) {
         if let Some(project) = state.projects.iter().find(|project| project.id == id) {
             self.events.push("project", summary(state, project));
         }
     }
 
-    fn save(&self, project: &Project) {
+    pub(crate) fn save(&self, project: &Project) {
         if let Err(error) = save(&self.files.project(&project.id), project) {
             eprintln!("{}: {error}", project.id);
         }
@@ -334,11 +369,11 @@ impl Boxes {
         }
     }
 
-    fn path(&self, id: &str) -> Result<PathBuf, Refusal> {
+    pub(crate) fn path(&self, id: &str) -> Result<PathBuf, Refusal> {
         Ok(self.state().project(id)?.path.clone())
     }
 
-    fn look_at(&self, folder: &Path) -> Done {
+    pub(crate) fn look_at(&self, folder: &Path) -> Done {
         let said = self.ask(folder, &["program", "look"], "")?;
         let look: Value = serde_json::from_str(&said)
             .map_err(|_| Refusal::new("The answer of ai-box could not be read."))?;
@@ -359,7 +394,8 @@ impl Boxes {
         look["reach"] = sites::sorted(&listed(&look["sites"]));
         let state = self.state();
         // Somebody typed ai-box in a terminal
-        look["elsewhere"] = json!(look["running"] == true && !state.is_open(id));
+        look["elsewhere"] =
+            json!(look["running"] == true && !state.is_open(id) && !state.desks.contains_key(id));
         Ok(look)
     }
 
@@ -407,15 +443,15 @@ impl Boxes {
         })
     }
 
-    /// Makes an empty project and puts it on the list.
-    pub fn new_project(&self, name: &str) -> Done {
+    /// The empty folder of a new project, in the space of AI Box.
+    pub(crate) fn new_folder(&self, name: &str) -> Result<PathBuf, Refusal> {
         let name = name.trim();
         // ai-box has the last word about names, but must not take one for an option
         if name.is_empty() || name.starts_with('-') {
             return Err(Refusal::new("Give the project a name.").field("name"));
         }
         let said = self.ask(&self.files.home, &["program", "new", name], "");
-        self.add_folder(placed(&said.map_err(|refusal| refusal.field("name"))?)?)
+        placed(&said.map_err(|refusal| refusal.field("name"))?)
     }
 
     /// Copies a project that was on the list before AI Box had a space. Its chats come along, and its
@@ -468,7 +504,7 @@ impl Boxes {
         Ok(json!({ "copying": true }))
     }
 
-    fn add_folder(&self, path: PathBuf) -> Done {
+    pub(crate) fn add_folder(&self, path: PathBuf) -> Done {
         if self.state().has(&path) {
             return Err(on_the_list());
         }
@@ -497,6 +533,12 @@ impl Boxes {
             session: None,
             chat: Vec::new(),
             first: 0,
+            title: String::new(),
+            past: Vec::new(),
+            next: 0,
+            steps: Vec::new(),
+            plan: false,
+            remote: String::new(),
             git: listed(&look["git_changed"]).into_iter().collect(),
             with: With::default(),
             skills: Vec::new(),
@@ -521,6 +563,9 @@ impl Boxes {
         if state.is_open(id) {
             return Err(must_be_quiet());
         }
+        self.drop_past(state.project(id)?);
+        state.syncs.remove(id);
+        let _ = fs::remove_dir_all(self.files.git(id));
         fs::remove_file(self.files.project(id))
             .map_err(|e| Refusal::new(format!("The project could not be taken off: {e}.")))?;
         state.projects.retain(|project| project.id != id);
@@ -531,19 +576,22 @@ impl Boxes {
     /// Deletes what Claude remembers of a project, and what the page shows of it.
     pub fn forget(&self, id: &str) -> Done {
         let path = self.path(id)?;
+        if self.state().is_open(id) {
+            return Err(must_be_quiet());
+        }
+        self.close_desk(id);
         // There is nothing to see of one that is outside. `forget` itself stops when a box is open
         let outside = self.state().is_outside(&path);
-        if self.state().is_open(id) || !outside && self.look_at(&path)?["running"] == true {
+        if !outside && self.look_at(&path)?["running"] == true {
             return Err(must_be_quiet());
         }
         self.ask(&path, &["forget", "--yes"], "")?;
         let mut state = self.state();
         let project = state.project(id)?;
-        project.first += project.chat.len();
-        project.chat.clear();
-        project.session = None;
+        project.clear();
+        self.drop_past(project);
         self.save(project);
-        self.events.push("cleared", json!({ "id": id }));
+        self.tell_cleared(project, false);
         self.tell(&state, id);
         Ok(json!({}))
     }
@@ -622,7 +670,7 @@ impl Boxes {
     // Chats
 
     /// Whether a chat can start, and what to do first if not.
-    fn is_ready(&self, state: &State) -> Result<(), Refusal> {
+    pub(crate) fn is_ready(&self, state: &State) -> Result<(), Refusal> {
         if let Some(problem) = state.ability["problems"].get(0) {
             let text = problem["text"].as_str().unwrap_or_default();
             return Err(Refusal::new(text).code("problem"));
@@ -640,11 +688,15 @@ impl Boxes {
         }
     }
 
-    /// Opens a box with a new chat, or with the last one. `over` ends a chat that runs.
-    pub fn start(self: &Arc<Self>, id: &str, goes_on: bool, over: bool) -> Done {
+    /// Opens a box with a new chat, with the last one, or with the earlier one that has the number
+    /// `chat`. `over` ends a chat that runs.
+    pub fn start(self: &Arc<Self>, id: &str, goes_on: bool, chat: Option<u64>, over: bool) -> Done {
         let old = {
             let mut state = self.state();
-            state.project(id)?;
+            let project = state.project(id)?;
+            if chat.is_some_and(|n| project.past.iter().all(|past| past.n != n)) {
+                return Err(past::no_such());
+            }
             self.is_ready(&state)?;
             if state.starting.contains(id) {
                 return Err(Refusal::new("The chat is starting already."));
@@ -658,14 +710,20 @@ impl Boxes {
             self.tell(&state, id);
             state.chats.contains_key(id)
         };
-        let started = self.open_box(id, goes_on, old);
+        let started = self.open_box(id, goes_on, chat, old);
         let mut state = self.state();
         state.starting.remove(id);
         self.tell(&state, id);
         started.map(|()| json!({}))
     }
 
-    fn open_box(self: &Arc<Self>, id: &str, goes_on: bool, old: bool) -> Result<(), Refusal> {
+    fn open_box(
+        self: &Arc<Self>,
+        id: &str,
+        goes_on: bool,
+        earlier: Option<u64>,
+        old: bool,
+    ) -> Result<(), Refusal> {
         if old {
             self.end(id)?;
             if !self.is_over(id) {
@@ -673,6 +731,9 @@ impl Boxes {
                     .hint("Try again in a moment.")
                     .code("running"));
             }
+        }
+        if let Some(n) = earlier {
+            self.bring_back(id, n)?;
         }
         let (path, session) = {
             let mut state = self.state();
@@ -699,6 +760,7 @@ impl Boxes {
             stopped: false,
             writing: None,
             asks: HashMap::new(),
+            waits: HashMap::new(),
             behind: Vec::new(),
             models: vec![Wanted::default()],
         };
@@ -709,15 +771,19 @@ impl Boxes {
         for line in project.with.lines() {
             chat.send(&line);
         }
+        if project.plan {
+            chat.send(&planning::mode(true));
+        }
         if !project.with.model.is_empty() {
             chat.models.push(Wanted::new(&project.with.model));
             chat.send(&project.with.model_line(""));
         }
         if !goes_on {
-            project.first += project.chat.len();
-            project.chat.clear();
-            project.session = None;
-            self.events.push("cleared", json!({ "id": id }));
+            if let Err(refusal) = self.put_away(project) {
+                chat.stopper.stop();
+                return Err(refusal);
+            }
+            self.tell_cleared(project, false);
         }
         project.used = now();
         self.save(project);
@@ -894,10 +960,11 @@ impl Boxes {
                 }
             }
             Heard::Reply(line) => {
-                if let Some(chat) = state.chats.get_mut(id) {
-                    chat.send(&line);
-                }
+                state.send(id, &line);
             }
+            Heard::Steps(news) => self.hear_steps(&mut state, id, news),
+            Heard::Mode(plan) => self.hear_mode(&mut state, id, plan),
+            Heard::Wants(tool, wants) => self.hear_wants(&mut state, id, &tool, wants),
             Heard::Ask {
                 question,
                 site,
@@ -909,6 +976,7 @@ impl Boxes {
                 if let Some(chat) = state.chats.get_mut(id) {
                     chat.working = false;
                     chat.asks.clear();
+                    chat.waits.clear();
                     stopped = std::mem::take(&mut chat.stopped) || chat.ending;
                 }
                 let over = state.project(id).map(close_questions);
@@ -1067,6 +1135,46 @@ impl Boxes {
         self.tell(state, id);
     }
 
+    /// Shows something that Claude waits with, until the person has answered.
+    pub(crate) fn wait_for_person(
+        &self,
+        state: &mut State,
+        id: &str,
+        entry: Entry,
+        permission: Permission,
+    ) {
+        self.finish_writing(state, id);
+        let n = self.add(state, id, entry);
+        if let Some(chat) = state.chats.get_mut(id) {
+            chat.waits.insert(n, permission);
+        }
+        self.tell(state, id);
+    }
+
+    /// Answers something that Claude waits with. `answer` writes it down and says the line for it.
+    pub(crate) fn settle(
+        &self,
+        id: &str,
+        n: usize,
+        answer: impl FnOnce(&mut Entry, &Permission) -> Result<String, Refusal>,
+    ) -> Done {
+        let over = || Refusal::new("This question is over.").code("over");
+        let mut state = self.state();
+        state.project(id)?;
+        let waits = state.chats.get(id).and_then(|chat| chat.waits.get(&n));
+        let permission = waits.cloned().ok_or_else(over)?;
+        let project = state.project(id)?;
+        let line = answer(project.entry(n).ok_or_else(over)?, &permission)?;
+        self.save(project);
+        if let Some(chat) = state.chats.get_mut(id) {
+            chat.waits.remove(&n);
+            chat.send(&line);
+        }
+        self.show(&mut state, id, n);
+        self.tell(&state, id);
+        Ok(json!({}))
+    }
+
     /// Sends a message to Claude. `files` are the ids of its files. With `research`, helpers of
     /// Claude look for sources first and write a report.
     pub fn say(
@@ -1165,7 +1273,7 @@ impl Boxes {
             let busy = state
                 .chats
                 .get(id)
-                .is_some_and(|c| (c.working || !c.behind.is_empty()) && c.asks.is_empty());
+                .is_some_and(|c| (c.working || !c.behind.is_empty()) && !c.asks_something());
             if !busy && !state.starting.contains(id) {
                 break;
             }
@@ -1224,7 +1332,7 @@ impl Boxes {
     // AI Box itself
 
     /// Takes the one place for work, if nothing else has it.
-    fn begin_work(&self, kind: &'static str) -> Result<(), Refusal> {
+    pub(crate) fn begin_work(&self, kind: &'static str) -> Result<(), Refusal> {
         let mut state = self.state();
         if !state.work.kind.is_empty() {
             return Err(
@@ -1241,7 +1349,7 @@ impl Boxes {
         Ok(())
     }
 
-    fn end_work(&self, result: Result<(), String>) {
+    pub(crate) fn end_work(&self, result: Result<(), String>) {
         // Before the work ends, so that the page never shows the old state as the new one
         let ability = self.ability();
         let mut state = self.state();
@@ -1266,6 +1374,49 @@ impl Boxes {
                 &["program", "build"]
             };
             let result = this.build_now(args);
+            this.end_work(result);
+        });
+        Ok(json!({}))
+    }
+
+    /// The extra tools that a box can have, and the ones that were picked.
+    pub fn tools(&self) -> Done {
+        let said = self.ask(&self.files.home, &["program", "tools"], "")?;
+        // An older one prints its help for a word it does not know
+        serde_json::from_str(&said).map_err(|_| {
+            Refusal::new("This ai-box is too old for extra tools.")
+                .hint("Install the newest one.")
+                .code("outdated")
+        })
+    }
+
+    /// Builds the box again with exactly these tools. Chats that run keep the old one.
+    pub fn set_tools(self: &Arc<Self>, words: &[String]) -> Done {
+        let good = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || "+.-".contains(c);
+        let bad = |word: &&String| {
+            word.is_empty() || word.len() > 80 || word.starts_with('-') || !word.chars().all(good)
+        };
+        if let Some(word) = words.iter().find(bad) {
+            let word = chat::line(word, 60);
+            return Err(
+                Refusal::new(format!("{word:?} can't be the name of a package."))
+                    .field("tools")
+                    .hint(
+                        "Names are in small letters, such as imagemagick. See packages.debian.org.",
+                    ),
+            );
+        }
+        // It would show the list instead of building
+        self.tools()?;
+        self.begin_work("tools")?;
+        let (this, words) = (self.clone(), words.to_vec());
+        thread::spawn(move || {
+            let mut args = vec!["tools"];
+            args.extend(words.iter().map(String::as_str));
+            if words.is_empty() {
+                args.push("none");
+            }
+            let result = this.build_now(&args);
             this.end_work(result);
         });
         Ok(json!({}))
@@ -1300,10 +1451,11 @@ impl Boxes {
         }
     }
 
-    /// Tells the page which step it is, and returns the last lines.
+    /// Tells the page which step it is. Returns the lines that say why it failed, or else the last ones.
     fn follow_build(&self, pipe: Option<impl Read>) -> Vec<String> {
         let mut lines = pipe.map(BufReader::new);
         let mut last: Vec<String> = Vec::new();
+        let mut reasons = Vec::new();
         while let Some(line) = lines.as_mut().and_then(next_line) {
             if let Some(step) = step_of(&line) {
                 let mut state = self.state();
@@ -1315,6 +1467,10 @@ impl Boxes {
                 }
             }
             let line = chat::line(&line, 500);
+            if let Some(reason) = trouble_in(&line).filter(|one| !reasons.contains(one)) {
+                reasons.push(reason);
+                reasons.truncate(6);
+            }
             if !line.is_empty() {
                 last.push(line);
             }
@@ -1322,7 +1478,10 @@ impl Boxes {
                 last.remove(0);
             }
         }
-        last
+        match reasons.is_empty() {
+            true => last,
+            false => reasons,
+        }
     }
 
     /// Starts signing in. The page then shows the address, and sends the code with `code`.
@@ -1418,6 +1577,10 @@ impl Boxes {
                 .code("running"));
         }
         self.begin_work("uninstall")?;
+        let desks: Vec<String> = self.state().desks.keys().cloned().collect();
+        for id in desks {
+            self.close_desk(&id);
+        }
         let this = self.clone();
         thread::spawn(move || {
             let home = &this.files.home;
@@ -1428,8 +1591,10 @@ impl Boxes {
             });
             if result.is_ok() {
                 let mut state = this.state();
-                for project in std::mem::take(&mut state.projects) {
+                for mut project in std::mem::take(&mut state.projects) {
                     let _ = fs::remove_file(this.files.project(&project.id));
+                    this.drop_past(&mut project);
+                    let _ = fs::remove_dir_all(this.files.git(&project.id));
                     this.events.push("gone", json!({ "id": project.id }));
                 }
             }
@@ -1469,6 +1634,17 @@ fn close_questions(project: &mut Project) -> Vec<usize> {
                 *over = true;
                 closed.push(first + n);
             }
+            Entry::Plan {
+                answer: None, over, ..
+            }
+            | Entry::Questions {
+                answers: None,
+                over,
+                ..
+            } if !*over => {
+                *over = true;
+                closed.push(first + n);
+            }
             Entry::Tool { done, .. } if !*done => *done = true,
             _ => {}
         }
@@ -1482,7 +1658,7 @@ fn summary(state: &State, project: &Project) -> Value {
         _ if state.starting.contains(&project.id) => "starting",
         None => "quiet",
         Some(chat) if chat.ending => "ending",
-        Some(chat) if !chat.asks.is_empty() => "asks",
+        Some(chat) if chat.asks_something() => "asks",
         Some(chat) if chat.working => "working",
         Some(chat) if !chat.behind.is_empty() => "behind",
         Some(_) => "open",
@@ -1498,6 +1674,10 @@ fn summary(state: &State, project: &Project) -> Value {
         "git": project.git,
         "outside": state.is_outside(&project.path),
         "with": project.with,
+        "plan": project.plan,
+        "remote": project.remote,
+        "sync": state.syncs.get(&project.id),
+        "steps": project.steps,
         "shell": state.shells.contains_key(&project.id),
         "shell_busy": state.shells.get(&project.id).is_some_and(Shell::is_busy),
     })
@@ -1507,6 +1687,17 @@ fn listed(value: &Value) -> BTreeSet<String> {
     let all = value.as_array().into_iter().flatten();
     all.filter_map(|one| one.as_str().map(String::from))
         .collect()
+}
+
+/// The words of a line in which apt-get or npm says what went wrong. Docker puts numbers before it.
+fn trouble_in(line: &str) -> Option<String> {
+    let at = |mark: &str| {
+        let at = line.find(mark)?;
+        let before = &line[..at];
+        let is_docker = before.starts_with('#') && !before.contains(char::is_alphabetic);
+        (before.is_empty() || is_docker).then(|| line[at..].to_string())
+    };
+    at("E: ").or_else(|| at("npm error "))
 }
 
 /// Which of the three steps of building a line belongs to.
@@ -1554,6 +1745,23 @@ fn end_of(pipe: Option<impl Read>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_reason_is_found_in_what_a_build_says() {
+        for (line, words) in [
+            (
+                "E: Unable to locate package x",
+                Some("E: Unable to locate package x"),
+            ),
+            ("#8 7.689 E: No space left", Some("E: No space left")),
+            ("npm error code E404", Some("npm error code E404")),
+            ("#8 1.2 Get:1 NOTE: E: x", None),
+            ("CACHE: yes", None),
+            ("", None),
+        ] {
+            assert_eq!(trouble_in(line).as_deref(), words, "{line}");
+        }
+    }
 
     #[test]
     fn docker_and_podman_name_the_same_three_steps() {

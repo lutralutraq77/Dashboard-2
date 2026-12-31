@@ -61,20 +61,38 @@ pub fn answer(boxes: &Arc<Boxes>, caller: &Caller, request: &Value) -> Answer {
     }
 }
 
-fn get(boxes: &Boxes, caller: &Caller, what: &str, request: &Value) -> Answer {
+fn get(boxes: &Arc<Boxes>, caller: &Caller, what: &str, request: &Value) -> Answer {
     let id = text(request, "id");
     match what {
         "all" => Ok(boxes.all()),
         "chat" => boxes.chat(id),
+        "past" => boxes.past(id, number(request, "chat")?),
         "look" => boxes.look(id),
+        "tools" => boxes.tools(),
         "wait" => boxes.wait(id),
+        "files" | "file" | "piece" | "changes" | "diff" => boxes.read_desk(id, what, request),
         "folders" => {
             only_people(caller, "choose a folder")?;
             boxes.folders(text(request, "path"))
         }
+        "remote" => {
+            only_people(caller, "send commits")?;
+            boxes.remote_in_project(id)
+        }
         "help" => Ok(commands::help()),
         _ => Err(Refusal::new(format!("There is no {what:?} to get."))),
     }
+}
+
+fn number(request: &Value, field: &str) -> Result<u64, Refusal> {
+    let missing = || Refusal::new(format!("Say which {field}, with its number.")).field(field);
+    request[field].as_u64().ok_or_else(missing)
+}
+
+/// The number of the question that is answered.
+fn entry(request: &Value) -> Result<usize, Refusal> {
+    let n = request["n"].as_u64().and_then(|n| usize::try_from(n).ok());
+    n.ok_or_else(|| Refusal::new("Say which question.").field("n"))
 }
 
 fn words(value: &Value) -> Vec<String> {
@@ -89,7 +107,14 @@ pub fn act(boxes: &Arc<Boxes>, caller: &Caller, action: &str, request: &Value) -
     match action {
         "start" | "goon" => {
             let over = caller.is_person() && request["over"] == true;
-            boxes.start(id, action == "goon", over)?;
+            let chat = match request["chat"].is_null() || action == "start" {
+                true => None,
+                false => {
+                    only_people(caller, "go on with an earlier chat")?;
+                    Some(number(request, "chat")?)
+                }
+            };
+            boxes.start(id, action == "goon", chat, over)?;
             let first = text(request, "text");
             let files = words(&request["files"]);
             return match first.trim().is_empty() && files.is_empty() {
@@ -106,6 +131,13 @@ pub fn act(boxes: &Arc<Boxes>, caller: &Caller, action: &str, request: &Value) -
             // These two are about what Claude learns and keeps, so they are the person's
             if !request["search"].is_null() || !request["memory"].is_null() {
                 only_people(caller, "change that")?;
+            }
+            if let Some(on) = request["plan"].as_bool() {
+                // Saying yes to a plan is for people, and so is going without one
+                if !on {
+                    only_people(caller, "switch off Plan first")?;
+                }
+                boxes.plan_first(id, on)?;
             }
             return boxes.choose(id, request);
         }
@@ -126,7 +158,6 @@ pub fn act(boxes: &Arc<Boxes>, caller: &Caller, action: &str, request: &Value) -
     only_people(caller, "do that")?;
     match action {
         "add" => boxes.add_project(text(request, "path")),
-        "new" => boxes.new_project(text(request, "name")),
         "move" => boxes.move_in(id),
         "off" => boxes.take_off(id),
         "forget" => boxes.forget(id),
@@ -135,10 +166,24 @@ pub fn act(boxes: &Arc<Boxes>, caller: &Caller, action: &str, request: &Value) -
         "answer" => {
             let choice = serde_json::from_value::<Choice>(request["choice"].clone())
                 .map_err(|_| Refusal::new("Say no, once or always.").field("choice"))?;
-            let n = request["n"].as_u64().and_then(|n| usize::try_from(n).ok());
-            let n = n.ok_or_else(|| Refusal::new("Say which question.").field("n"))?;
-            boxes.answer(id, n, choice)
+            boxes.answer(id, entry(request)?, choice)
         }
+        "plan" => {
+            let yes = request["yes"].as_bool();
+            let yes = yes.ok_or_else(|| Refusal::new("Say yes or no.").field("yes"))?;
+            boxes.answer_plan(id, entry(request)?, yes, text(request, "text"))
+        }
+        "reply" => boxes.answer_questions(id, entry(request)?, &words(&request["answers"])),
+        "write" | "part" | "put" | "folder" | "remove" | "back" => {
+            boxes.use_desk(id, action, request)
+        }
+        "commit" => boxes.commit(id, &words(&request["paths"]), text(request, "text")),
+        "remote" => boxes.set_remote(id, text(request, "address")),
+        "compare" => boxes.compare(id),
+        "send" => boxes.send(id, text(request, "head"), text(request, "to")),
+        "fetch" => boxes.fetch(id),
+        "new" => boxes.new_project(text(request, "name"), text(request, "address")),
+        "versions" => boxes.keep_versions(id),
         "shell" => boxes.shell(id, text(request, "text")),
         "close-shell" => boxes.close_shell(id),
         "check" => {
@@ -147,6 +192,7 @@ pub fn act(boxes: &Arc<Boxes>, caller: &Caller, action: &str, request: &Value) -
         }
         "build" => boxes.build(false),
         "update" => boxes.build(true),
+        "tools" => boxes.set_tools(&words(&request["tools"])),
         "login" => boxes.login(),
         "code" => boxes.code(text(request, "code")),
         "cancel-login" => boxes.cancel_login(),

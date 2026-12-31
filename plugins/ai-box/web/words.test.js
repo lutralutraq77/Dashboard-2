@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { blocks, count, headline, isAlmostFull, isOpen, markOf, modelOf, reachSays, size, skillsLike, slashed, tried, trouble, where, withSays, wordOf } from "./words.js";
+import { answersOf, blocks, changeSays, count, fileSize, headline, isAlmostFull, isOpen, markOf, markOfStep, modelOf, nameFrom, placeOf, reachSays, size, skillsLike, slashed, steppingStones, stepNow, stepsSay, tried, trouble, when, where, withSays, wordOf } from "./words.js";
 
 const project = (state, git = []) => ({ name: "webshop", state, git });
 
@@ -140,4 +140,49 @@ test("a / and letters look for a skill", () => {
 test("helpers that go on count as work", () => {
   assert.deepEqual([wordOf(project("behind")), markOf(project("behind"))], ["Working", "running"]);
   assert.match(headline(project("behind")), /helpers work in webshop/);
+});
+
+test("the steps of Claude in one line", () => {
+  const steps = [{ text: "Look", stage: "done" }, { text: "Build", stage: "now" }, { text: "Try", stage: "open" }];
+  assert.equal(stepsSay(steps), "1 of 3 done");
+  assert.equal(stepNow(steps), "Build");
+  assert.deepEqual(steps.map((step) => markOfStep(step.stage)), ["done", "running", "queued"]);
+  assert.deepEqual([stepsSay([]), stepNow([])], ["", ""]);
+});
+
+test("a changed file says what happened to it", () => {
+  assert.equal(changeSays({ state: "moved", old: "a.js" }), "was a.js");
+  assert.equal(changeSays({ state: "changed" }), "");
+  assert.equal(changeSays({ state: "clash" }), "holds both sides");
+});
+
+test("sizes are short", () => {
+  assert.deepEqual([0, 1023, 1024, 1536, 20_000, 5 * 1024 ** 2, 3 * 1024 ** 4].map(fileSize), ["0 bytes", "1,023 bytes", "1 KB", "1.5 KB", "20 KB", "5 MB", "3,072 GB"]);
+});
+
+test("an address says its place, and the name of the project", () => {
+  for (const address of ["https://github.com/alex/web-shop", "git@github.com:alex/web-shop.git", "ssh://git@GitHub.com/alex/web-shop/"]) assert.deepEqual([placeOf(address), nameFrom(address)], ["GitHub", "web-shop"], address);
+  assert.equal(placeOf("git@code.example.org:shop.git"), "code.example.org");
+  assert.equal(nameFrom("git@code.example.org:shop.git"), "shop");
+  assert.equal(nameFrom("https://github.com/alex/.dotfiles"), "dotfiles");
+  assert.equal(nameFrom("shop"), "");
+});
+
+test("the way to a file has every folder", () => {
+  assert.deepEqual(steppingStones("src/web/app.js"), [{ name: "src", path: "src" }, { name: "web", path: "src/web" }, { name: "app.js", path: "src/web/app.js" }]);
+  assert.deepEqual(steppingStones(""), []);
+});
+
+test("today has a time, another day a date", () => {
+  const now = new Date(2026, 5, 15, 12, 30);
+  const at = (...date) => new Date(...date).getTime() / 1000;
+  assert.match(when(at(2026, 5, 15, 9, 5), now.getTime()), /9.05/);
+  assert.match(when(at(2026, 5, 14, 9, 5), now.getTime()), /14/);
+  assert.doesNotMatch(when(at(2026, 5, 14), now.getTime()), /2026/);
+  assert.match(when(at(2024, 5, 14), now.getTime()), /2024/);
+});
+
+test("every question needs an answer, from the list or in own words", () => {
+  assert.deepEqual(answersOf([{ offers: ["Red"], other: "" }, { offers: ["A", "B"], other: " and C " }]), ["Red", "A, B, and C"]);
+  assert.equal(answersOf([{ offers: ["Red"], other: "" }, { offers: [], other: "  " }]), null);
 });

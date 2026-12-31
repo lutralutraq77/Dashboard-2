@@ -12,7 +12,7 @@ use crate::{
 };
 
 /// Each command: how to write it, and what it does.
-const COMMANDS: [(&str, &str); 12] = [
+const COMMANDS: [(&str, &str); 19] = [
     ("help", "List every command"),
     ("state", "The projects, and whether AI Box works"),
     (
@@ -22,6 +22,11 @@ const COMMANDS: [(&str, &str); 12] = [
     (
         "read PROJECT",
         "The chat, with Claude's questions about sites",
+    ),
+    ("chats PROJECT", "The earlier chats, with their numbers"),
+    (
+        "old PROJECT NUMBER",
+        "Read an earlier chat. Only a person can go on with one",
     ),
     (
         "start PROJECT [TEXT]",
@@ -38,10 +43,24 @@ const COMMANDS: [(&str, &str); 12] = [
     ),
     (
         "choose PROJECT NAME VALUE",
-        "Set model, effort or thinking (on or off) for the next messages. state lists the models",
+        "Set model, effort, thinking or plan (on or off) for the next messages. state lists the models",
     ),
     ("stop PROJECT", "Stop what Claude is doing now"),
     ("end PROJECT", "End the chat and close its box"),
+    (
+        "files PROJECT [PATH]",
+        "What is in the project, or in one of its folders.",
+    ),
+    ("file PROJECT PATH", "One file"),
+    (
+        "tools",
+        "The extra tools a box can have. Only a person can add some",
+    ),
+    (
+        "changes PROJECT",
+        "The files that changed since the last commit, and the last commits",
+    ),
+    ("diff PROJECT PATH", "What changed in one file"),
     (
         "sites PROJECT",
         "The sites that are open. Only a person can change them",
@@ -79,21 +98,36 @@ pub fn run(boxes: &Arc<Boxes>, caller: &Caller, text: &str) -> Answer {
         .find(|usage| first(usage).0 == word)
         .ok_or_else(unknown)?;
     let wants = usage.contains("PROJECT");
-    let takes_text = usage.contains("TEXT") || usage.contains("VALUE");
+    let takes_text = usage.contains("TEXT")
+        || usage.contains("VALUE")
+        || usage.contains("NUMBER")
+        || usage.contains("PATH");
     if wants == id.is_empty() || !takes_text && !rest.is_empty() {
         return Err(Refusal::new("The command was not understood.").hint(format!("Write: {usage}")));
     }
     match word {
         "help" => Ok(help()),
         "state" => get("all"),
-        "look" | "wait" => get(word),
+        "look" | "wait" | "tools" => get(word),
         "read" => get("chat"),
+        "chats" => Ok(json!({ "chats": get("chat")?["past"] })),
+        "old" => {
+            let n = rest.parse::<u64>().ok();
+            let request = json!({ "get": "past", "id": id, "chat": n });
+            answer(boxes, caller, &request)
+        }
+        "changes" => get(word),
+        "files" | "file" | "diff" => answer(
+            boxes,
+            caller,
+            &json!({ "get": word, "id": id, "path": rest }),
+        ),
         "choose" => {
             let (name, value) = first(rest);
             let value = match (name, value.trim()) {
                 ("model" | "effort", value) => json!(value),
-                ("thinking", "on") => json!(true),
-                ("thinking", "off") => json!(false),
+                ("thinking" | "plan", "on") => json!(true),
+                ("thinking" | "plan", "off") => json!(false),
                 _ => {
                     return Err(Refusal::new("The command was not understood.")
                         .hint(format!("Write: {usage}")));

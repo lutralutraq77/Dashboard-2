@@ -1,5 +1,11 @@
 //! The whole program with a stand-in for ai-box and for Claude, see stand-in.sh.
 
+mod desk;
+mod github;
+mod past;
+mod planning;
+mod tools;
+
 use std::{
     fs,
     path::PathBuf,

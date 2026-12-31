@@ -90,6 +90,11 @@ export const dashboard = {
     toOpen = null;
   },
 
+  /** Saves a file (a Blob) where the person's browser puts downloads. The dashboard may ask them first. */
+  save(name, blob) {
+    parent.postMessage({ save: name, blob }, "*");
+  },
+
   /** Shows a short note, if the person allowed that. */
   notify(text) {
     parent.postMessage({ notify: text }, "*");

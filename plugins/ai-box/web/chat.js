@@ -1,10 +1,11 @@
-// The conversation, Claude's question that waits for the person, and the shell in a box.
+// The conversation, earlier ones, what waits for the person (a site, a plan, questions), and the
+// shell in a box.
 
 import { h, icon } from "/dom.js";
 import { button } from "./side.js";
 import { chosen, state } from "./store.js";
 import { format } from "./text.js";
-import { blocks, count, isQuiet, needsLook } from "./words.js";
+import { blocks, count, isQuiet, needsLook, stepNow, stepsSay, when } from "./words.js";
 
 const ANSWERS = { no: ["You said no to", ". It stays closed."], once: ["You opened", " for this chat."], always: ["You opened", " for this project."] };
 
@@ -25,9 +26,18 @@ function make(entry, key) {
   if (entry.kind === "claude") return h("div", { class: "theirs", ...own }, format(entry.text));
   if (entry.kind === "thought") return h("details", { class: "work", ...own }, h("summary", {}, "Thinking"), h("p", {}, entry.text));
   if (entry.kind === "trouble") return h("p", { class: "message", ...own }, entry.text);
+  if (entry.kind === "plan") return h("section", { class: "theirs planned", ...own }, h("h3", {}, "Claude's plan"), format(entry.text), h("p", { class: "muted" }, planSays(entry)));
+  // Until then they stand in the card below
+  if (entry.kind === "questions" && !entry.answers && !entry.over) return null;
+  if (entry.kind === "questions") return h("div", { class: "answered muted", ...own }, entry.questions.map((one, at) => h("p", {}, `${one.text} `, h("b", {}, entry.answers?.[at] ?? ""))), !entry.answers?.length && h("p", {}, entry.answers ? "You skipped this." : "The chat went on without an answer."));
   if (entry.kind !== "ask") return null;
   const [before, after] = ANSWERS[entry.answer] ?? ["Claude asked for", entry.over ? ". The chat went on without an answer." : ". It waits for your answer."];
   return h("p", { class: "muted", ...own }, `${before} `, h("b", {}, entry.site), after);
+}
+
+function planSays({ answer, words, over }) {
+  if (answer === null) return over ? "The chat went on without an answer." : "It waits for your answer.";
+  return [answer ? "You said yes." : "You wanted another plan.", words].filter(Boolean).join(" ");
 }
 
 function work({ n, tools }, now) {
@@ -37,18 +47,33 @@ function work({ n, tools }, now) {
   return h("details", { class: "work", "data-key": `work-${n}` }, h("summary", {}, words), tools.map(one));
 }
 
+/** What was said, in blocks. `working`: Claude is at the last one now. */
+const said = (entries, from, working) => {
+  const all = blocks(entries, from);
+  const last = all[all.length - 1];
+  return { all, last, drawn: all.map((block) => (block.tools ? work(block, working && block === last) : draw(block.entry, `entry-${block.n}`))) };
+};
+
+/** An earlier chat, to read. */
+export function past() {
+  const { old } = state;
+  if (!old?.entries) return [h("p", { class: "muted" }, "Loading the chat")];
+  const { drawn } = said(old.entries, old.from, false);
+  return [drawn, !drawn.length && h("p", { class: "muted" }, "Nothing was said in it."), h("div", { class: "row", "data-key": "again" }, button("Go on with this chat", "goon-old", { class: "button main" }), h("span", { class: "muted" }, `Last used ${when(old.used / 1000)}. The chat that is open now is kept too.`))];
+}
+
 export function chat() {
   const project = chosen();
   const its = state.chats.get(project.id);
   if (!its) return [h("p", { class: "muted" }, "Loading the chat")];
-  const all = blocks(its.entries, its.from ?? 0);
-  const last = all[all.length - 1];
   const working = project.state === "working";
+  const { all, last, drawn } = said(its.entries, its.from ?? 0, working);
+  const step = stepNow(project.steps);
   const look = state.looks.get(project.id);
   return [
     !all.length && !project.outside && h("p", { class: "muted", "data-key": "none" }, `What shall Claude do in ${project.name}? It sees this folder and nothing else.`),
-    all.map((block) => (block.tools ? work(block, working && block === last) : draw(block.entry, `entry-${block.n}`))),
-    working && !(last?.tools && !last.tools.at(-1).done) && h("p", { class: "muted", "data-key": "busy" }, "Claude is working"),
+    drawn,
+    working && !(last?.tools && !last.tools.at(-1).done) && h("p", { class: "muted", "data-key": "busy" }, step ? `Claude is working: ${step} (${stepsSay(project.steps)})` : "Claude is working"),
     project.state === "behind" && h("p", { class: "muted", "data-key": "busy" }, "Claude's helpers are still working. Their answer comes here."),
     look?.elsewhere && h("p", { class: "muted", "data-key": "elsewhere" }, "ai-box also runs in this folder in a terminal."),
   ];
@@ -83,10 +108,12 @@ export function waiting() {
   if (project.outside && isQuiet(project)) return [outside()];
   if (project.state !== "asks") return [];
   const its = state.chats.get(project.id);
-  const at = its?.entries.findIndex((entry) => entry.kind === "ask" && !entry.answer && !entry.over) ?? -1;
+  const at = its?.entries.findIndex((entry) => ((entry.kind === "ask" && !entry.answer) || (entry.kind === "plan" && entry.answer === null) || (entry.kind === "questions" && !entry.answers)) && !entry.over) ?? -1;
   if (at < 0) return [];
-  const { site, why } = its.entries[at];
   const n = its.from + at;
+  if (its.entries[at].kind === "plan") return [planCard(n)];
+  if (its.entries[at].kind === "questions") return [questionsCard(n, its.entries[at].questions)];
+  const { site, why } = its.entries[at];
   const answer = (words, choice, more) => button(words, "answer", { "data-n": n, "data-choice": choice, ...more });
   return [
     h(
@@ -100,6 +127,28 @@ export function waiting() {
   ];
 }
 
+const planCard = (n) =>
+  h(
+    "form",
+    { class: "asks", "data-key": `ask-${n}`, "data-form": "plan", "data-n": n },
+    h("p", {}, h("b", {}, "Shall Claude do this plan?"), " Until you say yes it changes nothing."),
+    h("label", { for: "plan-words", class: "muted" }, "What you want to be different, or want to add"),
+    h("textarea", { id: "plan-words", name: "words", class: "input", rows: "2", maxlength: "8000" }),
+    h("div", { class: "row" }, h("button", { class: "button small", value: "no" }, "Make another plan"), h("button", { class: "button small main", value: "yes" }, "Yes, do it")),
+  );
+
+function questionsCard(n, questions) {
+  const one = (question, at) =>
+    h(
+      "fieldset",
+      {},
+      h("legend", {}, h("b", {}, question.text), question.many && h("small", { class: "muted" }, " Pick one or more.")),
+      question.offers.map((offer) => h("label", { class: "check" }, h("input", { type: question.many ? "checkbox" : "radio", name: `q${at}`, value: offer.label }), h("span", {}, offer.label, offer.about && h("small", {}, offer.about)))),
+      h("input", { class: "input", name: `other${at}`, maxlength: "2000", autocomplete: "off", "aria-label": `Another answer to: ${question.text}`, placeholder: question.many ? "Something else as well" : "Something else" }),
+    );
+  return h("form", { class: "asks questions", "data-key": `ask-${n}`, "data-form": "questions", "data-n": n, "data-count": questions.length }, h("p", {}, "Claude asks you:"), questions.map(one), h("div", { class: "row" }, button("Skip", "skip-questions", { "data-n": n }), h("button", { class: "button small main", value: "send" }, "Answer")));
+}
+
 export function inside() {
   const all = state.shells.get(state.selected) ?? [];
   if (!all.length) return [h("p", { class: "muted" }, "Here you are inside a box like the one Claude works in, with the same walls. Type a command, such as ls -a.")];
@@ -108,10 +157,18 @@ export function inside() {
   );
 }
 
-/** The buttons over the chat. */
+const VIEWS = [["chat", "Chat"], ["files", "Files"], ["changes", "Changes"], ["inside", "Look inside"]];
+
+/** The buttons over the chat: what this view needs, then the views. */
 export function top(project) {
-  if (state.view === "inside") return [project.shell && button("Close this box", "close-shell"), button("Back to the chat", "view", { "data-view": "chat" })];
   const quiet = isQuiet(project);
   const held = needsLook(project);
-  return [!held && quiet && project.goes_on && button("Go on", "goon", { title: "Open the box again with the last chat" }), !quiet && button("End chat", "end", { disabled: project.state === "ending" }), !held && !project.outside && button("Look inside", "view", { "data-view": "inside" })];
+  const isChat = state.view === "chat";
+  const views = project.outside ? [] : VIEWS.filter(([view]) => view !== "inside" || !held);
+  return [
+    state.view === "inside" && project.shell && button("Close this box", "close-shell"),
+    isChat && !held && quiet && project.goes_on && button("Go on", "goon", { title: "Open the box again with the last chat" }),
+    isChat && !quiet && button("End chat", "end", { disabled: project.state === "ending" }),
+    views.length > 0 && h("div", { class: "views", role: "group", "aria-label": "What to look at" }, views.map(([view, words]) => button(words, "view", { "data-view": view, "data-key": view, "aria-pressed": String(state.view === view || (view === "chat" && state.view === "past")) }))),
+  ];
 }

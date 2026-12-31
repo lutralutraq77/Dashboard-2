@@ -7,7 +7,7 @@
 use std::{
     env, fs,
     io::{self, Read, Write},
-    os::unix::fs::PermissionsExt,
+    os::unix::{fs::PermissionsExt, process::CommandExt},
     path::{Path, PathBuf},
     process::{Child, ChildStdin, Command, Stdio},
     sync::{
@@ -19,7 +19,7 @@ use std::{
 };
 
 use nix::{
-    sys::signal::{Signal, kill},
+    sys::signal::{Signal, kill, killpg},
     unistd::Pid,
 };
 
@@ -206,6 +206,61 @@ impl Outside {
         Ok(Running { child, unit })
     }
 
+    /// Runs the person's own git, with their settings. Never in a folder that a box could have
+    /// changed: git runs what the settings in there name. `protocols` are the ways it may reach
+    /// anything else. After `limit` it is ended, with all that it started.
+    pub fn git(
+        &self,
+        home: &Path,
+        folder: &Path,
+        protocols: &str,
+        args: &[&str],
+        limit: Duration,
+    ) -> Result<String, String> {
+        let mut command = Command::new(self.find("git").ok_or("git is not installed.")?);
+        for (name, _) in env::vars_os() {
+            if name.to_string_lossy().starts_with("GIT_") {
+                command.env_remove(name);
+            }
+        }
+        let mut child = command
+            .args(args)
+            .current_dir(folder)
+            .env("HOME", home)
+            .env("GIT_ALLOW_PROTOCOL", protocols)
+            // Nobody sits at this terminal, so a question would wait for ever
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .env_remove("DISPLAY")
+            .env("PATH", &self.path)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            // With what it starts itself, such as ssh, so that all of it can be ended
+            .process_group(0)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        let (out, err) = (child.stdout.take(), child.stderr.take());
+        let out = thread::spawn(move || all_of(out));
+        let err = thread::spawn(move || all_of(err));
+        let end = Instant::now() + limit;
+        let status = loop {
+            if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
+                break status;
+            }
+            if Instant::now() > end {
+                let _ = killpg(Pid::from_raw(child.id() as i32), Signal::SIGKILL);
+                let _ = child.wait();
+                return Err("git took too long, so it was stopped.".into());
+            }
+            thread::sleep(Duration::from_millis(5));
+        };
+        match status.success() {
+            true => Ok(out.join().unwrap_or_default()),
+            // What matters can be in any line of it
+            false => Err(crate::chat::line(&err.join().unwrap_or_default(), 1000)),
+        }
+    }
+
     /// Runs ai-box to its end, or until it took too long.
     pub fn ask(
         &self,
@@ -310,6 +365,25 @@ mod tests {
         let said = outside.ask(&dir, &[], "", Duration::from_millis(100));
         assert_eq!(said.err().unwrap(), "ai-box took too long to answer.");
         assert!(start.elapsed() < Duration::from_secs(10));
+    }
+
+    #[test]
+    fn git_that_hangs_is_ended_with_what_it_started() {
+        let (dir, outside) = with("git", "sleep 60 & echo $! > child; wait");
+        let start = Instant::now();
+        let said = outside.git(&dir, &dir, "none", &["x"], Duration::from_millis(500));
+        assert!(said.unwrap_err().contains("too long"));
+        assert!(start.elapsed() < Duration::from_secs(10));
+        let child = fs::read_to_string(dir.join("child")).unwrap();
+        // Gone, or only waiting to be counted out. The kernel can need a moment for that.
+        let gone = || {
+            let state = fs::read_to_string(format!("/proc/{}/stat", child.trim()));
+            state.map_or(true, |state| state.contains(") Z "))
+        };
+        while !gone() {
+            assert!(start.elapsed() < Duration::from_secs(10), "it still runs");
+            thread::sleep(Duration::from_millis(5));
+        }
     }
 
     #[test]

@@ -156,6 +156,7 @@ const { user } = await dashboard.start;
 const answer = await dashboard.ask({ do: "add", id: "n1" });  // or throws Refused, with a hint
 dashboard.events(({ type, data }) => {});   // also "again" and "lost"
 dashboard.opened((what) => {});             // a tile's link was used
+dashboard.save("notes.txt", blob);           // a download. Later than a click, the person is asked first
 dashboard.notify("Saved");                  // needs the permission notify
 ```
 
