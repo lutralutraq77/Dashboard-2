@@ -252,6 +252,7 @@ mod tests {
         let home = temp_dir();
         let api = Api(Keeper::open_with(&home, "alex", &home.join("space")).unwrap());
         assert!(api.is_open_to_programs() && api.is_open_to_other_servers());
-        assert!(api.events().is_some() && api.link().is_some());
+        assert!(api.link().is_some());
+        assert!(std::ptr::eq(api.events().unwrap(), &api.0.events));
     }
 }

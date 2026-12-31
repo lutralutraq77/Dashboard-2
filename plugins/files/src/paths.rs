@@ -133,6 +133,27 @@ pub fn new_name(text: &str) -> Result<OsString, Refusal> {
     }
 }
 
+/// A path in which some bytes are written as a mark with their number behind it, such as `%20`. A mark
+/// without a number is only itself.
+pub fn decoded(text: &str, mark: u8, digits: usize, base: u32) -> PathBuf {
+    let mut parts = text.as_bytes().split(|byte| *byte == mark);
+    let mut out = parts.next().unwrap_or_default().to_vec();
+    for part in parts {
+        let number = part.get(..digits).and_then(|n| std::str::from_utf8(n).ok());
+        match number.and_then(|n| u8::from_str_radix(n, base).ok()) {
+            Some(byte) => {
+                out.push(byte);
+                out.extend(&part[digits..]);
+            }
+            None => {
+                out.push(mark);
+                out.extend(part);
+            }
+        }
+    }
+    OsString::from_vec(out).into()
+}
+
 /// The same name with a number, such as `a (2).txt`. A name of 255 bytes loses its end for that.
 pub fn numbered(name: &OsStr, n: u32) -> OsString {
     let bytes = name.as_bytes();
@@ -225,5 +246,22 @@ mod tests {
         assert_eq!(two(&format!("{}.txt", "x".repeat(251))).len(), 255);
         let odd = two(&format!("a.{}", "b".repeat(253)));
         assert_eq!(odd, "a (2)");
+    }
+
+    #[test]
+    fn numbers_in_a_path_become_bytes() {
+        let decoded = |text: &str| decoded(text, b'%', 2, 16);
+        for (text, path) in [
+            ("", ""),
+            ("/a/b", "/a/b"),
+            ("%2Fa%20b%25", "/a b%"),
+            ("a%2", "a%2"),
+            ("a%zz%", "a%zz%"),
+            ("%%41", "%A"),
+            ("100%ä", "100%ä"),
+        ] {
+            assert_eq!(decoded(text), Path::new(path), "{text}");
+        }
+        assert_eq!(decoded("%FF").as_os_str().as_bytes(), [0xFF]);
     }
 }

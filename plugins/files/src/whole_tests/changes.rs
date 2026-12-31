@@ -313,3 +313,64 @@ fn what_the_program_needs_stays() {
     place.ask(json!({ "do": "rename", "path": site, "name": "shop" }));
     assert!(place.top.join("space/projects/shop").is_dir());
 }
+
+#[test]
+fn only_a_file_with_one_name_is_swapped() {
+    let place = Place::new();
+    let inode = |path: &Path| path.metadata().unwrap().ino();
+    let one = place.put("one.txt", "a longer text");
+    let before = inode(&one);
+    place.ask(json!({ "do": "save", "path": "~/one.txt", "text": "b" }));
+    assert_ne!(
+        inode(&one),
+        before,
+        "written beside it, and then swapped in"
+    );
+    let before = inode(&one);
+    fs::hard_link(&one, place.path("two.txt")).unwrap();
+    place.ask(json!({ "do": "save", "path": "~/one.txt", "text": "c" }));
+    assert_eq!(place.read("two.txt"), "c");
+    assert_eq!(
+        (inode(&one), inode(&place.path("two.txt"))),
+        (before, before)
+    );
+}
+
+#[test]
+fn the_page_sees_that_a_folder_changed() {
+    let place = Place::new();
+    place.dir("a");
+    let stamp = || place.ask(json!({ "get": "stamp", "path": "~/a" }))["stamp"].clone();
+    let before = stamp();
+    assert_eq!((stamp(), before.is_string()), (before.clone(), true));
+    let list = place.ask(json!({ "get": "list", "path": "~/a" }));
+    assert_eq!(list["stamp"], before);
+    std::thread::sleep(Duration::from_millis(20));
+    place.put("a/new", "");
+    assert_ne!(stamp(), before);
+}
+
+#[test]
+fn each_star_is_kept_until_it_is_taken_away() {
+    let place = Place::new();
+    let star = |name: &str, on: bool| {
+        place.dir(name);
+        place.ask(json!({ "do": "star", "path": format!("~/{name}"), "on": on }));
+        place.ask(json!({ "get": "start" }))["starred"].clone()
+    };
+    let (a, b) = (place.text("a"), place.text("b"));
+    star("a", true);
+    assert_eq!(star("b", true), json!([a, b]));
+    assert_eq!(star("a", true), json!([b, a]));
+    assert_eq!(star("b", false), json!([a]));
+}
+
+#[test]
+fn the_home_folder_can_be_closed_but_not_what_is_around_it() {
+    let place = Place::new();
+    place.ask(json!({ "do": "rights", "path": "~", "mode": 0o700 }));
+    assert_eq!(mode(&place.path("")), 0o700);
+    let around = place.top.to_str().unwrap();
+    let rights = json!({ "do": "rights", "path": around, "mode": 0o700 });
+    assert!(place.refused(rights).contains("has to stay"));
+}

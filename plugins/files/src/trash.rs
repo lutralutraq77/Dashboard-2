@@ -5,7 +5,7 @@
 use std::{
     ffi::{OsStr, OsString},
     io::{Read, Write},
-    os::unix::ffi::{OsStrExt, OsStringExt},
+    os::unix::ffi::OsStrExt,
     path::{Path, PathBuf},
     process::Command,
 };
@@ -16,7 +16,7 @@ use plugin_kit::Refusal;
 use crate::{
     disks::{disks, mounts, top_of},
     folder::{Data, Folder, words, words_io},
-    paths::{from_text, name_of, numbered, to_text},
+    paths::{decoded, from_text, name_of, numbered, to_text},
     store::{self, Store},
 };
 
@@ -64,24 +64,7 @@ fn encode(path: &Path) -> String {
 }
 
 fn decode(text: &str) -> PathBuf {
-    let bytes = text.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut at = 0;
-    while at < bytes.len() {
-        let code = bytes.get(at + 1..at + 3).filter(|_| bytes[at] == b'%');
-        let code = code.and_then(|code| std::str::from_utf8(code).ok());
-        match code.and_then(|code| u8::from_str_radix(code, 16).ok()) {
-            Some(byte) => {
-                out.push(byte);
-                at += 3;
-            }
-            None => {
-                out.push(bytes[at]);
-                at += 1;
-            }
-        }
-    }
-    OsString::from_vec(out).into()
+    decoded(text, b'%', 2, 16)
 }
 
 /// The time on the clock of this server, which is what the rules of the Trash ask for.

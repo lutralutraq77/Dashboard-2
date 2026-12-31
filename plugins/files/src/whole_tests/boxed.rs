@@ -159,3 +159,15 @@ fn new_files_with_the_name_of_a_secret_stay_out_too() {
     place.ask(make("~", "docs", "folder"));
     assert!(place.has("site/app.js") && place.has(".env") && place.has("docs"));
 }
+
+#[test]
+fn outside_of_ai_box_a_key_is_a_file_like_any_other() {
+    let place = Place::new();
+    place.put("plain.key", "public");
+    place.put("site/a.txt", "a");
+    let save = |path: &str, text: &str| json!({ "do": "save", "path": path, "text": text });
+    place.ask(save("~/plain.key", KEY));
+    place.ask(save(&place.text("site/a.txt"), "b"));
+    assert_eq!(place.read("plain.key"), KEY);
+    assert_eq!(place.read("site/a.txt"), "b");
+}

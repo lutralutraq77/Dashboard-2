@@ -2,14 +2,15 @@
 
 use std::{
     collections::HashMap,
-    ffi::OsString,
     fs,
-    os::unix::{ffi::OsStringExt, fs::MetadataExt},
+    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
 };
 
 use nix::sys::statvfs::statvfs;
 use serde::Serialize;
+
+use crate::paths::decoded;
 
 /// File systems that hold files of people. The others are made up by Linux, or hold the system.
 const REAL: [&str; 23] = [
@@ -31,24 +32,7 @@ pub struct Mount {
 
 /// The names in /proc/self/mountinfo have \040 for a space.
 fn unescape(text: &str) -> PathBuf {
-    let bytes = text.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut at = 0;
-    while at < bytes.len() {
-        let code = bytes.get(at + 1..at + 4).filter(|_| bytes[at] == b'\\');
-        let code = code.and_then(|code| std::str::from_utf8(code).ok());
-        match code.and_then(|code| u8::from_str_radix(code, 8).ok()) {
-            Some(byte) => {
-                out.push(byte);
-                at += 4;
-            }
-            None => {
-                out.push(bytes[at]);
-                at += 1;
-            }
-        }
-    }
-    OsString::from_vec(out).into()
+    decoded(text, b'\\', 3, 8)
 }
 
 pub fn parse(text: &str) -> Vec<Mount> {
