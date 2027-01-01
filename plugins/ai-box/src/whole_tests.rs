@@ -525,6 +525,114 @@ fn a_project_outside_the_space_can_go_without_moving() {
 }
 
 #[test]
+fn projects_made_elsewhere_come_on_the_list_by_themselves() {
+    let server = Server::start();
+    let space = server.tools.join("space");
+    let paths = || -> Vec<Value> {
+        let all = server.boxes.all();
+        let projects = all["projects"].as_array().unwrap().iter();
+        projects.map(|project| project["path"].clone()).collect()
+    };
+    let site = json!(server.files.home.join("site"));
+    for name in ["photos", ".half", "odd"] {
+        fs::create_dir_all(space.join(name)).unwrap();
+    }
+    fs::write(space.join("notes.txt"), "").unwrap();
+    fs::write(space.join("odd/refused"), "").unwrap();
+    std::os::unix::fs::symlink(&server.files.home, space.join("link")).unwrap();
+    let photos = json!(space.join("photos"));
+    server.good(json!({ "do": "check" }));
+    assert_eq!(
+        paths(),
+        [site.clone(), photos.clone()],
+        "no link, hidden or odd one"
+    );
+
+    // One that a person takes off stays off, also after a restart
+    server.good(json!({ "do": "off", "id": "photos" }));
+    server.good(json!({ "do": "check" }));
+    assert_eq!(paths(), std::slice::from_ref(&site));
+    let again = Server::open(&server.tools, &server.files);
+    again.check();
+    again.find_new();
+    assert_eq!(again.all()["projects"].as_array().unwrap().len(), 1);
+
+    // It comes back when it is added by hand, or when it is a new one with that name
+    server.good(json!({ "do": "add", "path": space.join("photos") }));
+    assert_eq!(paths(), [site.clone(), photos.clone()]);
+    server.good(json!({ "do": "off", "id": "photos" }));
+    fs::remove_dir(space.join("photos")).unwrap();
+    let made = server.good(json!({ "do": "new", "name": "other" }));
+    fs::create_dir(space.join("photos")).unwrap();
+    // Opening the page is enough
+    server.all();
+    wait_for("the new one", || {
+        paths() == [site.clone(), json!(space.join("other")), photos.clone()]
+    });
+    assert_eq!(made["id"], "other");
+}
+
+#[test]
+fn a_name_can_be_used_again_after_its_folder_is_gone() {
+    let server = Server::start();
+    let space = server.tools.join("space");
+    fs::create_dir(&space).unwrap();
+    server.good(json!({ "do": "check" }));
+    let ids = || -> Vec<String> {
+        server.boxes.find_new();
+        let all = server.boxes.all();
+        let projects = all["projects"].as_array().unwrap().iter();
+        projects.map(|p| p["id"].as_str().unwrap().into()).collect()
+    };
+    let before = ids();
+    for made_here in [false, true] {
+        match made_here {
+            true => drop(server.good(json!({ "do": "new", "name": "blog" }))),
+            false => fs::create_dir(space.join("blog")).unwrap(),
+        }
+        assert!(ids().contains(&"blog".into()));
+        server.good(json!({ "do": "off", "id": "blog" }));
+        assert_eq!(ids(), before);
+        fs::remove_dir_all(space.join("blog")).unwrap();
+        assert_eq!(ids(), before);
+        // Another project with that name, made elsewhere
+        fs::create_dir(space.join("blog")).unwrap();
+        assert!(ids().contains(&"blog".into()), "{made_here}");
+        server.good(json!({ "do": "off", "id": "blog" }));
+        fs::remove_dir_all(space.join("blog")).unwrap();
+        ids();
+    }
+    // Without its disk, what was taken off is not forgotten
+    fs::create_dir(space.join("blog")).unwrap();
+    ids();
+    server.good(json!({ "do": "off", "id": "blog" }));
+    fs::rename(&space, server.tools.join("away")).unwrap();
+    ids();
+    fs::rename(server.tools.join("away"), &space).unwrap();
+    assert_eq!(ids(), before);
+}
+
+#[test]
+fn a_folder_that_is_still_being_made_waits() {
+    let server = Server::start();
+    fs::create_dir(server.tools.join("space")).unwrap();
+    server.good(json!({ "do": "check" }));
+    let path = server.boxes.new_folder("blog").unwrap();
+    server.boxes.find_new();
+    assert_eq!(server.boxes.all()["projects"].as_array().unwrap().len(), 1);
+    fs::create_dir(server.tools.join("space/shop")).unwrap();
+    server.boxes.begin_work("move").unwrap();
+    server.boxes.find_new();
+    assert_eq!(server.boxes.all()["projects"].as_array().unwrap().len(), 1);
+    server.boxes.end_work(Ok(()));
+    server.boxes.find_new();
+    let all = server.boxes.all();
+    assert_eq!(all["projects"].as_array().unwrap().len(), 2);
+    assert_eq!(all["projects"][1]["id"], "shop");
+    assert!(path.is_dir());
+}
+
+#[test]
 fn a_new_project_is_empty_and_on_the_list() {
     let server = Server::start();
     fs::create_dir(server.tools.join("space")).unwrap();

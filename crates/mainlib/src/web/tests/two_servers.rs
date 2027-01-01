@@ -526,6 +526,15 @@ async fn a_page_uses_a_plugin_on_the_other_server_as_the_person_of_the_key() {
     // What was asked arrives unchanged.
     assert_eq!(answer["got"], forged);
 
+    // A file comes through this server too.
+    let give = json!({ "request": { "do": "give", "size": 10 }, "server": "nas" });
+    let (status, answer) = ask_notes(&two, &alex, "download", give).await;
+    assert_eq!(status, 200, "{answer}");
+    let ticket = answer["download"].as_str().unwrap();
+    let path = format!("/api/plugins/notes/download/{ticket}");
+    let (_, bytes) = super::plugins::fetch(&two.main, &alex, &path).await;
+    assert_eq!(bytes.unwrap(), b"0123456789");
+
     // A refusal comes back as it is.
     let refuse = json!({ "request": { "do": "refuse" }, "server": "nas" });
     let (status, answer) = ask_notes(&two, &alex, "ask", refuse).await;

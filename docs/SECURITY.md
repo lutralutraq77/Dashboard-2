@@ -56,6 +56,8 @@ lets those people without a password.
   first if you did not change it.
 - The other server's plugins can ask for the same without anyone at the page, for example when a schedule there starts a
   workflow with a step here. They can never say yes: only `alex` can, on a page. A plugin needs the permission `link` for this.
+- With `--allow-once` and the plugin Files on both servers, `alex` can look at, change, copy and move all files that they could use here
+  without sudo, from the other server's page.
 - The Action log of this server says who asked for something, and from which server.
 - It stands for one person. When they may no longer sign in, it stops working. `sudo mainlib server unshare NAME`
   ends it at once.

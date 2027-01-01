@@ -8,6 +8,7 @@ mod commands;
 mod desk;
 mod files;
 mod folders;
+mod found;
 mod github;
 mod options;
 mod outside;
@@ -79,7 +80,10 @@ fn serve() -> Result<(), String> {
     let socket = files.socket();
     let boxes = Boxes::open(files, outside);
     let first = boxes.clone();
-    thread::spawn(move || first.check());
+    thread::spawn(move || {
+        first.check();
+        first.find_new();
+    });
     for_agents(&boxes, &socket)?;
     plugin_kit::run(Arc::new(api::Api(boxes)))
 }

@@ -50,6 +50,7 @@ web files and no web libraries.
 | `plugins/` | One folder for each plugin: `plugin.yaml`, `web/` and its program |
 | `plugins/ai-box/` | The AI Box plugin. Its `AGENTS.md` says where things are in it |
 | `plugins/blender/` | The Blender plugin. Its `AGENTS.md` says where things are in it |
+| `plugins/files/` | The Files plugin. Its `AGENTS.md` says where things are in it |
 | `plugins/workflow/` | The Workflow plugin. Its `README.md` says where things are in it |
 | `.../sources/` | One file for each data source |
 | `.../hub.rs` | Runs the sources apart from each other and keeps one hour of readings |

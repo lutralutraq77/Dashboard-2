@@ -90,6 +90,20 @@ export const dashboard = {
     toOpen = null;
   },
 
+  /**
+   * Downloads a file of any size from your own program, straight to where the person's browser puts
+   * downloads. The program answers `request` with { download, name, size }, and then
+   * { get: "download", id, at } with { data }. Gives { name, size } when it begins. The dashboard
+   * asks them first, unless they just clicked.
+   */
+  download(request, server) {
+    const id = next++;
+    parent.postMessage({ id, download: request, server }, "*");
+    return new Promise((resolve, reject) => {
+      waiting.set(id, (answer) => (answer.ok ? resolve(answer) : reject(new Refused(answer))));
+    });
+  },
+
   /** Saves a file (a Blob) where the person's browser puts downloads. The dashboard may ask them first. */
   save(name, blob) {
     parent.postMessage({ save: name, blob }, "*");

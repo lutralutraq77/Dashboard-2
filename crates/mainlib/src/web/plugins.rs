@@ -5,6 +5,10 @@ use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use plugin_kit::{By, Caller, Kind, Via};
 use tokio::sync::{OwnedSemaphorePermit, mpsc};
 
+mod download;
+
+pub use download::Tickets;
+
 use super::*;
 use crate::{
     act, link,
@@ -28,6 +32,8 @@ pub fn router() -> Router<Arc<App>> {
         .route("/api/plugins/agree", post(agree))
         .route("/api/plugins/{id}/ask", post(ask))
         .route("/api/plugins/{id}/tile", post(tile))
+        .route("/api/plugins/{id}/download", post(download::start))
+        .route("/api/plugins/{id}/download/{ticket}", get(download::send))
         .route("/api/plugins/{id}/events", any(events))
         .route("/plugins/{id}/{*file}", get(file))
         .layer(DefaultBodyLimit::max(defaults::MAX_FILE_REQUEST))
@@ -261,7 +267,10 @@ async fn pass_on(
         request,
         defaults::PLUGIN_ANSWER_TIME,
     );
-    let answer = asked.await.map_err(|why| failed(&plugin.name, &why))?;
+    said(asked.await.map_err(|why| failed(&plugin.name, &why))?)
+}
+
+fn said(answer: Value) -> Answer {
     if answer["ok"] == true {
         return Ok(Json(answer));
     }
@@ -269,6 +278,46 @@ async fn pass_on(
         status: StatusCode::BAD_REQUEST,
         body: answer,
     })
+}
+
+/// A command of an agent, for the program of this plugin.
+pub async fn ask_as_agent(
+    app: &App,
+    id: &str,
+    asker: &super::actions::Asker,
+    by: By,
+    request: Value,
+) -> Answer {
+    let person = Asker {
+        user: asker.user.clone(),
+        uid: asker.uid,
+        via: None,
+        program: false,
+    };
+    let (manifest, socket) = program_of(app, id, &person)?;
+    let mut caller = person.caller(id);
+    caller.by = by;
+    let asked = client::ask(&socket, caller, request, defaults::PLUGIN_ANSWER_TIME);
+    said(asked.await.map_err(|why| failed(&manifest.name, &why))?)
+}
+
+pub fn not_logged(error: &str) -> ApiError {
+    ApiError::new(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "This cannot be written to the action log, so it was not done.",
+    )
+    .hint(error)
+}
+
+/// How something ended, for the action log.
+pub fn result_of(answer: &Answer) -> String {
+    match answer {
+        Ok(_) => "ok".to_string(),
+        Err(error) => {
+            let words = error.body["error"].as_str().unwrap_or("failed");
+            words.chars().take(200).collect()
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -289,14 +338,26 @@ async fn ask(
 ) -> Answer {
     // Pages also ask by themselves, so this does not count as the person being active.
     let (_, session) = app.session(&headers, false)?;
+    ask_there(&app, session, who, &id, server.as_deref(), request).await
+}
+
+/// Asks for a person who is signed in here. Without a `server`, the program here.
+async fn ask_there(
+    app: &App,
+    session: Session,
+    who: ConnectInfo<SocketAddr>,
+    id: &str,
+    server: Option<&str>,
+    request: Value,
+) -> Answer {
     if let Some(server) = server {
         // Its own action log says what was done there.
-        usable(&app, &id, &session.user)?;
-        let far = servers::with_agents(&app, &server, &session.user)?;
+        usable(app, id, &session.user)?;
+        let far = servers::with_agents(app, server, &session.user)?;
         let path = format!("/api/link/plugins/{id}/ask");
-        return servers::ask_plugin(&app, far, path, json!({ "request": request })).await;
+        return servers::ask_plugin(app, far, path, json!({ "request": request })).await;
     }
-    ask_here(&app, &Asker::here(session), who, &id, request).await
+    ask_here(app, &Asker::here(session), who, id, request).await
 }
 
 #[derive(Deserialize)]
@@ -349,22 +410,9 @@ async fn ask_here(
             &target,
         )
         .await
-        .map_err(|error| {
-            ApiError::new(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "This cannot be written to the action log, so it was not done.",
-            )
-            .hint(&error)
-        })?;
+        .map_err(|error| not_logged(&error))?;
     let answer = pass_on(&manifest, &socket, asker, request).await;
-    let result = match &answer {
-        Ok(_) => "ok".to_string(),
-        Err(error) => {
-            let words = error.body["error"].as_str().unwrap_or("failed");
-            words.chars().take(200).collect()
-        }
-    };
-    let _ = app.store.log_finish(entry, &result).await;
+    let _ = app.store.log_finish(entry, &result_of(&answer)).await;
     answer
 }
 

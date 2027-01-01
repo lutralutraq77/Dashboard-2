@@ -711,6 +711,7 @@ dependencies = [
  "aws-lc-rs",
  "axum",
  "axum-server",
+ "futures-core",
  "nix",
  "plugin-kit",
  "rcgen",
@@ -758,6 +759,17 @@ dependencies = [
  "serde-saphyr",
  "serde_json",
  "yaml-edit",
+]
+
+[[package]]
+name = "mainlib-files"
+version = "0.1.0"
+dependencies = [
+ "mainlib",
+ "nix",
+ "plugin-kit",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

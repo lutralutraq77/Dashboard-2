@@ -20,6 +20,7 @@ use crate::{
     desk::Desk,
     files::{Files, load, now, save},
     folders,
+    found::Making,
     github::Sync,
     options::{Models, With},
     outside::{Outside, Running, Stopper, reason, writer},
@@ -136,13 +137,17 @@ impl State {
         self.chats.get_mut(id).is_some_and(|chat| chat.send(line))
     }
 
-    fn has(&self, path: &Path) -> bool {
+    pub(crate) fn has(&self, path: &Path) -> bool {
         self.projects.iter().any(|project| project.path == path)
     }
 
     /// The folder that holds all projects, if ai-box said so.
-    fn space(&self) -> Option<PathBuf> {
+    pub(crate) fn space(&self) -> Option<PathBuf> {
         self.ability["projects"].as_str().map(PathBuf::from)
+    }
+
+    pub(crate) fn is_working(&self) -> bool {
+        !self.work.kind.is_empty()
     }
 
     /// Whether a folder has to be copied before a box can use it.
@@ -164,6 +169,7 @@ pub struct Boxes {
     /// Two changes of one list would undo each other.
     sites: Mutex<()>,
     uploads: Mutex<Uploads>,
+    pub(crate) making: Making,
 }
 
 fn not_running() -> Refusal {
@@ -208,6 +214,7 @@ impl Boxes {
             state: Mutex::new(state),
             sites: Mutex::new(()),
             uploads: Mutex::default(),
+            making: Making::default(),
         })
     }
 
@@ -450,8 +457,11 @@ impl Boxes {
         if name.is_empty() || name.starts_with('-') {
             return Err(Refusal::new("Give the project a name.").field("name"));
         }
+        let mut making = self.making.lock();
         let said = self.ask(&self.files.home, &["program", "new", name], "");
-        placed(&said.map_err(|refusal| refusal.field("name"))?)
+        let path = placed(&said.map_err(|refusal| refusal.field("name"))?)?;
+        making.insert(path.clone());
+        Ok(path)
     }
 
     /// Copies a project that was on the list before AI Box had a space. Its chats come along, and its
@@ -545,6 +555,7 @@ impl Boxes {
         };
         save(&self.files.project(&id), &project)
             .map_err(|e| Refusal::new(format!("The project could not be saved: {e}.")))?;
+        self.remember_off(&project.path, false);
         state.projects.push(project);
         self.tell(&state, &id);
         Ok(json!({ "id": id }))
@@ -568,6 +579,7 @@ impl Boxes {
         let _ = fs::remove_dir_all(self.files.git(id));
         fs::remove_file(self.files.project(id))
             .map_err(|e| Refusal::new(format!("The project could not be taken off: {e}.")))?;
+        self.remember_off(&path, true);
         state.projects.retain(|project| project.id != id);
         self.events.push("gone", json!({ "id": id }));
         Ok(json!({}))

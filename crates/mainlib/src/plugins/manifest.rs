@@ -12,6 +12,7 @@ pub enum Permission {
     Tiles,
     Notify,
     Link,
+    Commands,
 }
 
 impl Permission {
@@ -20,6 +21,7 @@ impl Permission {
             Self::Tiles => "fill its own tiles on your dashboards",
             Self::Notify => "show you short notes",
             Self::Link => "work with the same plugin on your linked servers, also by itself",
+            Self::Commands => "answer agents that have a key of yours, with its own commands",
         }
     }
 
@@ -28,6 +30,7 @@ impl Permission {
             Self::Tiles => "tiles",
             Self::Notify => "notify",
             Self::Link => "link",
+            Self::Commands => "commands",
         }
     }
 }
@@ -47,6 +50,26 @@ pub struct Tile {
     /// Names of its own settings, which are all text and may be left out.
     #[serde(default)]
     pub settings: Vec<String>,
+}
+
+/// A command that agents can send: `notes add TEXT`.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Command {
+    /// The words after the id of the plugin, as `help` shows them, such as `add TEXT`.
+    #[serde(rename = "use")]
+    pub usage: String,
+    pub about: String,
+    /// Whether it can change something. It is then written to the action log, and a key that may
+    /// only look cannot send it.
+    pub changes: bool,
+}
+
+impl Command {
+    /// The word that says which one it is.
+    pub fn name(&self) -> &str {
+        self.usage.split(' ').next().unwrap_or_default()
+    }
 }
 
 const MOST_JOBS: u8 = 4;
@@ -97,6 +120,8 @@ pub struct Manifest {
     pub permissions: Vec<Permission>,
     #[serde(default)]
     pub tiles: Vec<Tile>,
+    #[serde(default)]
+    pub commands: Vec<Command>,
 }
 
 /// A plain file name: no folders, nothing hidden.
@@ -159,6 +184,25 @@ impl Manifest {
             && (self.program.is_none() || !self.permissions.contains(&Permission::Tiles))
         {
             return no("tiles need a program and the permission tiles".into());
+        }
+        if !self.commands.is_empty()
+            && (self.program.is_none() || !self.permissions.contains(&Permission::Commands))
+        {
+            return no("commands need a program and the permission commands".into());
+        }
+        for (i, command) in self.commands.iter().enumerate() {
+            if !is_line(&command.usage, 100) || !rules::is_plugin_id(command.name()) {
+                return no("commands: use begins with a word in small letters".into());
+            }
+            if self.commands[..i]
+                .iter()
+                .any(|c| c.name() == command.name())
+            {
+                return no(format!("commands: {} is there twice", command.name()));
+            }
+            if !is_line(&command.about, 200) {
+                return no("commands: about is one line of at most 200 letters".into());
+            }
         }
         for (i, tile) in self.tiles.iter().enumerate() {
             if !rules::is_plugin_id(&tile.kind) {
@@ -259,6 +303,11 @@ pub mod tests {
             ("type: last", "type: La/st", "a type has"),
             ("name: Last note}", "name: L, every: 0}", "3600"),
             ("Last note}", "L}\n  - {type: last, name: M}", "there twice"),
+            (
+                "tab: true",
+                "commands: [{use: add, about: A, changes: true}]",
+                "commands need",
+            ),
         ] {
             let error = Manifest::parse(&GOOD.replace(from, to)).unwrap_err();
             assert!(error.contains(expected), "{error:?} lacks {expected:?}");
@@ -269,6 +318,26 @@ pub mod tests {
         assert!(Manifest::parse(&alone).unwrap_err().contains("jobs"));
         let most = GOOD.replace("tab: true", "jobs: 4");
         assert_eq!(Manifest::parse(&most).unwrap().jobs, 4);
+    }
+
+    #[test]
+    fn commands_are_checked() {
+        let with = |commands: &str| {
+            let text = GOOD.replace("[tiles]", "[tiles, commands]");
+            Manifest::parse(&format!("{text}commands:\n{commands}"))
+        };
+        let good = "  - {use: \"add TEXT\", about: Adds one, changes: true}\n";
+        let notes = with(good).unwrap();
+        assert_eq!(notes.commands[0].name(), "add");
+        for (commands, expected) in [
+            (good.replace("add TEXT", "TEXT"), "small letters"),
+            (good.replace("Adds one", "\"\""), "about"),
+            (good.replace(", changes: true", ""), "changes"),
+            (good.repeat(2), "there twice"),
+        ] {
+            let error = with(&commands).unwrap_err();
+            assert!(error.contains(expected), "{error:?} lacks {expected:?}");
+        }
     }
 
     #[test]

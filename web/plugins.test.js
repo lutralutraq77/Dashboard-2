@@ -9,10 +9,12 @@ test("only messages that make sense are taken from a plugin's page", () => {
   const ask = { id: 7, request: { read: "all" } };
   assert.deepEqual(readMessage(ask), ["request", ask]);
   assert.deepEqual(readMessage({ ...ask, server: "nas" }), ["request", { ...ask, server: "nas" }]);
+  const download = { id: 8, download: { do: "give" }, server: "nas" };
+  assert.deepEqual(readMessage(download), ["download", download]);
   assert.deepEqual(readMessage({ servers: true }), ["servers", null]);
   assert.deepEqual(readMessage({ key: "3" }), ["key", "3"]);
   assert.equal(readMessage({ notify: "x".repeat(900) })[1].length, 200);
-  for (const odd of [null, undefined, "hello", 5, {}, { hello: "yes" }, { id: "7", request: {} }, { id: 7, request: "x" }, { id: 7, request: null }, { ...ask, server: { a: 1 } }, { servers: "yes" }, { key: "e" }, { key: "12" }, { notify: " " }, { notify: {} }]) {
+  for (const odd of [null, undefined, "hello", 5, {}, { hello: "yes" }, { id: "7", request: {} }, { id: 7, request: "x" }, { id: 7, download: "x" }, { download: {} }, { id: 7, request: null }, { ...ask, server: { a: 1 } }, { servers: "yes" }, { key: "e" }, { key: "12" }, { notify: " " }, { notify: {} }]) {
     assert.equal(readMessage(odd), null, JSON.stringify(odd));
   }
 });

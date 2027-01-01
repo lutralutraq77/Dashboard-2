@@ -117,6 +117,7 @@ pub struct App {
     pub certificate: OnceLock<cert::About>,
     pub plugins: Plugins,
     pub agreed: plugins::Agreed,
+    pub downloads: plugins::Tickets,
     /// Other servers that this one shows, or that may look here.
     pub links: Links,
     /// Room for requests to linked servers.
@@ -162,6 +163,7 @@ impl App {
             certificate: OnceLock::new(),
             plugins,
             agreed: plugins::Agreed::default(),
+            downloads: plugins::Tickets::default(),
             links: Links::default(),
             link_requests: Arc::new(Semaphore::new(defaults::LINK_REQUESTS)),
             plugin_pages: Mutex::default(),

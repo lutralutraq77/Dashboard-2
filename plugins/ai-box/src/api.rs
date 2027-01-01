@@ -3,7 +3,7 @@
 //! Agents may look, and use a chat. Only people decide about the walls: which folders, which sites,
 //! the answers to Claude, and AI Box itself.
 
-use std::sync::Arc;
+use std::{sync::Arc, thread};
 
 use plugin_kit::{Answer, By, Caller, Events, Kind, Program, Refusal};
 use serde_json::{Value, json};
@@ -64,7 +64,12 @@ pub fn answer(boxes: &Arc<Boxes>, caller: &Caller, request: &Value) -> Answer {
 fn get(boxes: &Arc<Boxes>, caller: &Caller, what: &str, request: &Value) -> Answer {
     let id = text(request, "id");
     match what {
-        "all" => Ok(boxes.all()),
+        "all" => {
+            // The page hears of what is found
+            let this = boxes.clone();
+            thread::spawn(move || this.find_new());
+            Ok(boxes.all())
+        }
         "chat" => boxes.chat(id),
         "past" => boxes.past(id, number(request, "chat")?),
         "look" => boxes.look(id),
@@ -188,6 +193,7 @@ pub fn act(boxes: &Arc<Boxes>, caller: &Caller, action: &str, request: &Value) -
         "close-shell" => boxes.close_shell(id),
         "check" => {
             boxes.check();
+            boxes.find_new();
             Ok(json!({}))
         }
         "build" => boxes.build(false),

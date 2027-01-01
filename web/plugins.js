@@ -47,7 +47,7 @@ export function readMessage(data) {
   if (data.hello === true) return ["hello", null];
   if (data.events === true) return ["events", null];
   if (data.servers === true) return ["servers", null];
-  if (Number.isSafeInteger(data.id) && data.request !== null && typeof data.request === "object" && ["string", "undefined"].includes(typeof data.server)) return ["request", data];
+  for (const kind of ["request", "download"]) if (Number.isSafeInteger(data.id) && data[kind] && typeof data[kind] === "object" && ["string", "undefined"].includes(typeof data.server)) return [kind, data];
   if (typeof data.notify === "string" && data.notify.trim()) return ["notify", data.notify.slice(0, LONGEST_NOTE)];
   if (typeof data.save === "string" && data.blob instanceof Blob) return ["save", { name: fileName(data.save), blob: data.blob }];
   if (typeof data.key === "string" && /^[1-9]$/.test(data.key)) return ["key", data.key];
@@ -57,13 +57,17 @@ export function readMessage(data) {
 /** A name for a downloaded file: only the last part of a path, without letters that hide something. */
 export const fileName = (text) => text.split(/[/\\]/).pop().replace(/[\p{C}\u2028\u2029:*?"<>|]/gu, "").trim().slice(-120) || "file";
 
-/** Hands a file to the browser as a download. It never opens as a page, whatever is in it. */
-function download({ name, blob }) {
-  const url = URL.createObjectURL(blob.slice(0, blob.size, "application/octet-stream"));
+function follow(url, name) {
   const link = h("a", { href: url, download: name });
   document.body.append(link);
   link.click();
   link.remove();
+}
+
+/** Hands a file to the browser as a download. It never opens as a page, whatever is in it. */
+function saveBlob({ name, blob }) {
+  const url = URL.createObjectURL(blob.slice(0, blob.size, "application/octet-stream"));
+  follow(url, name);
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
@@ -126,15 +130,24 @@ export function createFrames(user, pressed, own, linked, changed) {
       for (const { id } of back) me.far.get(id)?.hurry();
     };
 
-    async function ask({ id, request, server }) {
-      let result;
+    async function post(way, request, server) {
       try {
-        result = await (server ? api("POST", `plugins/${plugin.id}/ask`, { request, server }, FAR_PATIENCE) : api("POST", `plugins/${plugin.id}/ask`, { request }));
+        return await (server ? api("POST", `plugins/${plugin.id}/${way}`, { request, server }, FAR_PATIENCE) : api("POST", `plugins/${plugin.id}/${way}`, { request }));
       } catch (error) {
-        result = { ok: false, error: error.message, hint: error.hint, ...error.body };
+        return { ok: false, error: error.message, hint: error.hint, ...error.body };
       }
-      send({ reply: id, result });
     }
+
+    /** Whether the person wants this file. Straight after a click they do. At any other time they are
+     * asked, one file at a time. */
+    async function wants(name, clicked) {
+      if (me.asking && !clicked) return false;
+      me.asking = true;
+      const yes = clicked || (await askPerson("Save a file?", `${plugin.name} has the file ${name} for you.`, [["No", false], ["Save", true, "main"]]));
+      me.asking = false;
+      return yes;
+    }
+    const justClicked = () => navigator.userActivation?.isActive && document.activeElement === frame;
 
     const kinds = {
       hello() {
@@ -155,19 +168,25 @@ export function createFrames(user, pressed, own, linked, changed) {
         me.tellServers();
         changed();
       },
-      request: ask,
+      async request({ id, request, server }) {
+        send({ reply: id, result: await post("ask", request, server) });
+      },
+      async download({ id, download, server }) {
+        const clicked = justClicked();
+        const result = await post("download", download, server);
+        if (result.ok) {
+          const { download: ticket, name, size } = result;
+          if (await wants(fileName(name), clicked)) follow(`/api/plugins/${plugin.id}/download/${ticket}`, fileName(name));
+          send({ reply: id, result: { ok: true, name, size } });
+        } else send({ reply: id, result });
+      },
       notify(text) {
         if (!plugin.allowed.includes("notify") || performance.now() - me.noted < NOTE_EVERY) return;
         me.noted = performance.now();
         toast(`${plugin.name}: ${text}`);
       },
       async save(file) {
-        // Straight after a click it is what the person wanted. At any other time they are asked
-        const wanted = navigator.userActivation?.isActive && document.activeElement === frame;
-        if (me.asking && !wanted) return;
-        me.asking = true;
-        if (wanted || (await askPerson("Save a file?", `${plugin.name} has the file ${file.name} for you.`, [["No", false], ["Save", true, "main"]]))) download(file);
-        me.asking = false;
+        if (await wants(file.name, justClicked())) saveBlob(file);
       },
       key: pressed,
     };
@@ -278,7 +297,7 @@ function listen(id, send, server) {
   };
 }
 
-const PERMISSIONS = { tiles: "Fill its own tiles", notify: "Show you short notes", link: "Work with the same plugin on your linked servers, also by itself" };
+const PERMISSIONS = { tiles: "Fill its own tiles", notify: "Show you short notes", link: "Work with the same plugin on your linked servers, also by itself", commands: "Answer agents that have a key of yours, with its own commands" };
 const command = (text) => h("code", { class: "command" }, text);
 
 /** Shows what a plugin says about itself. Gives the permissions the person allows, or null. */

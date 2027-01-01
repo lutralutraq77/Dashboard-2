@@ -32,25 +32,40 @@ one or on both.
 
 ## Pieces of "AI Box fully sandboxed"
 
-0 of 2 done, 2 waiting to be merged. Finished means that nothing Claude does in its boxes can fill up or slow down the
+2 of 2 done. Finished means that nothing Claude does in its boxes can fill up or slow down the
 rest of the server, and that the page shows the limits and leads you to them.
 
-1. In progress, waiting to be merged: a part of the disk for all projects, and limits on memory, processes and
+1. Done: a part of the disk for all projects, and limits on memory, processes and
    processor time, in the program `ai-box` in the repository claude-box.
-2. In progress, waiting to be merged after that: the space on the page, new projects, and moving old ones in.
+2. Done: the space on the page, new projects, and moving old ones in.
 
 ## Pieces of "AI Box for full projects"
 
-0 of 6 done, 6 waiting to be merged. Finished means that you can take a project from an empty folder or a GitHub
+6 of 6 done. Finished means that you can take a project from an empty folder or a GitHub
 repository to sent commits on the page alone, without giving Claude more than the box.
 
-1. In progress, waiting to be merged: earlier chats are kept, can be read, and can be gone on with.
-2. In progress, waiting to be merged: the project's files and instructions, and a new project, empty or from GitHub.
-3. In progress, waiting to be merged: what changed line by line, putting a file back, and committing.
-4. In progress, waiting to be merged: extra tools for the box, such as a browser or other languages. It needs the pull
-   request with the same name in claude-box first.
-5. In progress, waiting to be merged: Claude's steps, "Plan first", and questions with buttons.
-6. In progress, waiting to be merged: getting and sending commits, which only a person can do.
+1. Done: earlier chats are kept, can be read, and can be gone on with.
+2. Done: the project's files and instructions, and a new project, empty or from GitHub.
+3. Done: what changed line by line, putting a file back, and committing.
+4. Done: extra tools for the box, such as a browser or other languages.
+5. Done: Claude's steps, "Plan first", and questions with buttons.
+6. Done: getting and sending commits, which only a person can do.
+
+## Pieces of "Files as a plugin"
+
+0 of 7 done, 7 waiting to be merged. Finished means that everything the Files mock-up can do works on a page of the
+dashboard, with real files, on one server or two, and that nothing is ever half copied or lost.
+
+1. In progress, waiting to be merged: looking around, searching, and details with a preview.
+2. In progress, waiting to be merged: making, renaming, copying and moving, the Trash for 30 days, and Undo.
+3. In progress, waiting to be merged: uploads and downloads of any size.
+4. In progress, waiting to be merged: editing a text, with earlier versions and a question when someone else changed it.
+5. In progress, waiting to be merged: a second server, also for copies between the two.
+6. In progress, waiting to be merged: adding copies to AI Box, without passwords and keys.
+7. In progress, waiting to be merged: agents, which see only what you open and ask before each change, with rules for all
+   or for one of them, and two tiles.
+
+Changing files that belong to the system or to others is not part of it. They can only be looked at.
 
 ## Done
 
@@ -339,7 +354,8 @@ A comparison with the mock-up, page by page, and a list of what stays different.
 - **Blender's jobs run as the person, but locked away**, instead of as a user of their own, so that
   projects stay ordinary files of the person. A job works on a copy.
 - **Scripts of agents in Blender wait for a person** unless the settings say otherwise.
-- **An agent key does not reach plugins yet.** Such an agent can use the dashboard, but not the page Agents.
+- **An agent key reaches only plugins with commands of their own**, so far Files. Such an agent can use the dashboard, but
+  not the page Agents.
 - **aws-lc-rs for encryption**, because the older choice, ring, is no longer recommended by
   rustls and has no post-quantum key exchange.
 - **Ports below 1024 are refused.** Opening them would need an extra right for the web service.

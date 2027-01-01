@@ -39,13 +39,17 @@ program: mainlib-notes        # the name starts with mainlib-
 always: false                 # true: runs from the start of the server, for schedules
 network: false                # true: the program may use the network
 jobs: 0                       # up to 4 locked-away jobs side by side, see below
-permissions: [tiles, notify]
+permissions: [tiles, notify, commands]
 tiles:
   - type: last                # a dashboard says: type: notes/last
     name: Last note
     about: The newest note
     every: 5                  # seconds between updates
     settings: [folder]        # its own settings, all text, all optional
+commands:                     # what agents can send, see below
+  - use: "add FOLDER [TEXT]"  # begins with a word in small letters
+    about: Writes a note
+    changes: true             # it changes something, so it needs more than the right to look
 ```
 
 In this repository a program is a crate in the same folder, listed in `Cargo.toml`.
@@ -122,6 +126,22 @@ field may be left out:
 `status` is `queued`, `running`, `blocked`, `done`, `failed` or `cancelled`. `open` makes the title a
 link to the plugin's tab, which is told what to open.
 
+## Commands for agents
+
+With the permission `commands`, an agent that has a key of a person on the plugin's list can send the commands in
+`plugin.yaml`, such as `notes add work "Buy milk"`. `help` lists them with the others. The program gets this as a request:
+
+```json
+{"user": "alex", "by": {"kind": "agent", "name": "tidy"}, "request": {"command":
+  {"words": ["add", "work", "Buy milk"], "settings": {"why": "It is on the list"}, "body": ""}}}
+```
+
+`settings` holds what was written as `why="…"`, and `body` the lines after the first one.
+
+- The dashboard refuses a command with `changes: true` for a key with the right `look`. Everything else is up to the program: it knows
+  from `by` which agent asks, and decides what that one may see and what waits for the person.
+- People don't get these commands. They have the page.
+
 ## Locked-away jobs
 
 For work that is not to be trusted, such as a script from elsewhere. `jobs: 2` gives each person two
@@ -157,8 +177,14 @@ const answer = await dashboard.ask({ do: "add", id: "n1" });  // or throws Refus
 dashboard.events(({ type, data }) => {});   // also "again" and "lost"
 dashboard.opened((what) => {});             // a tile's link was used
 dashboard.save("notes.txt", blob);           // a download. Later than a click, the person is asked first
+dashboard.download({ get: "file", id: "n1" }); // of any size, straight to disk. A name after it: from that server
 dashboard.notify("Saved");                  // needs the permission notify
 ```
+
+For `dashboard.download(request)`, the program answers that request with
+`{"ok": true, "download": "ID", "name": "notes.zip", "size": 1234}`. The size has to be exact. The dashboard then asks for
+`{"get": "download", "id": "ID", "at": 0}`, and the program answers with `{"ok": true, "data": "…"}`, the next piece in base64,
+as often as it takes. A refusal breaks the download off, so that half a file never looks like a whole one.
 
 `/style.css` brings the colours of the person's theme, in light and dark, and the look of buttons and
 inputs. `h()` builds elements and keeps text as text. The rules in `AGENTS.md` hold here too. The page
@@ -221,6 +247,7 @@ let events = link.events("nas", since)?;       // then events.next(time), until 
 | --- | --- |
 | `tiles` | Fill its own tiles on people's dashboards |
 | `notify` | Show short notes in the corner of the page |
+| `commands` | Answer agents that have a key of yours, with its own commands. See [Commands for agents](#commands-for-agents) |
 | `link` | Ask the same plugin on linked servers, also by itself. See [Without a page](#without-a-page) |
 
 More will follow when the dashboard has them to give, such as asking for an action. Until then a
