@@ -246,7 +246,13 @@ impl Boxes {
 
     pub fn all(&self) -> Value {
         let state = self.state();
-        let projects: Vec<_> = state.projects.iter().map(|p| summary(&state, p)).collect();
+        let projects = state.projects.iter().map(|project| {
+            let mut all = summary(&state, project);
+            // The event `cleared` says when these change
+            all["past"] = json!(project.past);
+            all
+        });
+        let projects: Vec<_> = projects.collect();
         json!({ "projects": projects, "server": self.server(&state) })
     }
 
@@ -1680,6 +1686,8 @@ fn summary(state: &State, project: &Project) -> Value {
         "name": project.name(),
         "path": project.path,
         "state": status,
+        "title": project.title(),
+        "asks": project.asks(),
         "last": project.last_words(),
         "used": project.used,
         "goes_on": project.session.is_some(),

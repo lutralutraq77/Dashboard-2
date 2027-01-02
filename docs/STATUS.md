@@ -69,12 +69,13 @@ Changing files that belong to the system or to others is not part of it. They ca
 
 ## Pieces of "one page for all agents"
 
-0 of 8 done. Finished means that everything the mock-up of the combined page can do works with real agents, on the
+1 of 8 done. Finished means that everything the mock-up of the combined page can do works with real agents, on the
 server and in a closed box, and that the page AI Box is no longer needed. Until the last piece, both old pages keep working.
 
-1. In progress, waiting to be merged: one program for agents on the server and in a box. Projects and chats of AI Box
+1. Done: one program for agents on the server and in a box. Projects and chats of AI Box
    stay where they are.
-2. Not started: the page, with one list, one form for a new agent, and the chat.
+2. In progress, waiting to be merged: the page, with one list, one form for a new agent, and the chat. It is under
+   More, "Try the new page", on the page Agents.
 3. Not started: files and folders, what changed, commits, and pointing at a file with `@`.
 4. Not started: the settings in one place.
 5. Not started: a local model in a box. It needs a change in the program `ai-box` first.

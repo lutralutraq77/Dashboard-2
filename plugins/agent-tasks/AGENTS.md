@@ -35,6 +35,7 @@ told the real size, or a long chat would fail instead of being shortened.
 | `src/record.rs` | What is known about an agent, and the rules for plan, queue and permissions |
 | `src/office.rs` | All agents of a person: start, stop, queue, merge, chats |
 | `src/boxes.rs` | Agents in a closed box: passing requests on, and their news back |
+| `web/together.js` | One list for agents on a server and in a box, for the new page (tested) |
 | `src/tries.rs` | One task tried several ways: starting, sharing the money, keeping one |
 | `src/attach.rs` | Files in messages: uploading, giving them to the agent, and which reads need no question |
 | `src/shell.rs` | A command from an answer that the person runs |
@@ -60,6 +61,7 @@ told the real size, or a long chat would fail instead of being shortened.
 | `src/files.rs` | Saving and reading |
 | `src/whole_tests.rs`, `whole_tests/` | Whole runs with a stand-in for Claude's program |
 | `web/app.js` | The page. Its first lines list the other files |
+| `web/one/` | The new page, for agents on servers and in boxes, until it takes the place of the old one. The first lines of its `app.js` list the other files, and it uses many of `web/` |
 
 ## Rules
 
@@ -105,6 +107,10 @@ told the real size, or a long chat would fail instead of being shortened.
   `here()` has the models, roles and buttons of the agent on screen, and `home` those of this server.
 - **A server that goes away takes nothing else with it.** `settle()` in `web/store.js` chooses what is on
   screen then, and `safely()` in `web/app.js` hides a server whose agents cannot be drawn.
+- **On the new page, an id that begins with `box:` is a chat in a box.** `current()` in `web/one/screen.js` gives an
+  `agent` for a server, or a `project` for a box. Opening the page takes the boxes from the AI Box page, see `door.rs` there.
+- **On the new page nothing sets a listener on what is drawn**, because `patch()` keeps the elements that are there. A
+  button has `data-do`, a field `data-set` and its value in `data-value`, a form `data-form`.
 - **No sample data.** What an agent did not report is left out.
 
 ## Recipes

@@ -305,6 +305,7 @@ const ACTIONS = {
   buttons: () => lists.buttons(),
   note: lists.note,
   commands: windows.commands,
+  "new-page": () => (location.href = "one/index.html"),
 };
 
 addEventListener("click", (event) => {

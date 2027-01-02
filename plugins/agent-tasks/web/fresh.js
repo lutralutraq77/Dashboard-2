@@ -69,7 +69,7 @@ const roleOf = (name) => here().roles.find((role) => role.name === name);
 const roleOptions = () => optionsOf([["", "No role"], ...here().roles.map((role) => [role.name, role.name])]);
 
 /** What the new agent may do without asking, as it would be now. */
-function rightsNow(form) {
+export function rightsNow(form) {
   const many = form.ways > 1;
   const copy = many || (Boolean(form.about?.branch) && form.own_copy);
   return rightsOf({ chosen: form.rights, role: many ? null : roleOf(form.role)?.rights, copy, far: here() !== home });
@@ -206,6 +206,12 @@ export async function look() {
   form.problem = about?.problem ?? "";
   form.offers = offers.folders;
   draw();
+}
+
+/** Waits until it is known what the folder is, for somebody who starts right after typing it. */
+export async function looked() {
+  const form = state.fresh;
+  while (form.folder.trim() && !form.about && !form.problem) await look();
 }
 
 /** After drawing: what a person set themselves is not an attribute, so it goes in here. */

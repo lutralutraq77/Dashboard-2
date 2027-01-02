@@ -52,7 +52,7 @@ function work(list, now) {
   const tools = list.filter((part) => part.kind === "tool");
   const newest = list[list.length - 1];
   const words = now ? (newest.kind === "tool" ? newest.text : "Thinking") : tools.length ? count(tools.length, "action") : "Thought about it";
-  return h("details", { class: "work" }, h("summary", {}, words), list.map((part) => h("p", { class: part.kind }, part.text)));
+  return h("details", { class: "work" }, h("summary", {}, words), list.map((part) => h("p", { class: part.kind === "thinking" ? "thinking" : null }, part.text)));
 }
 
 export function chat() {

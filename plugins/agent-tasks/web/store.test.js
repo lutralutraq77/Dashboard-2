@@ -67,6 +67,25 @@ test("a server that goes away takes its agents along, and brings back what was o
   assert.deepEqual([state.selected, state.view], ["nas/b1", "chat"]);
 });
 
+test("a page that only has the chat also gets back the agent whose server was away", async () => {
+  store.select("nas/b1");
+  store.useChat();
+  link({}, true);
+  store.useChat();
+  assert.deepEqual([state.selected, state.view], ["a1", "chat"]);
+  link();
+  await settled();
+  assert.equal(state.selected, "nas/b1");
+});
+
+test("choosing a server leaves a chat in a box on screen", () => {
+  store.select("nas/b1");
+  state.box = "box:site";
+  link({ show: "" });
+  assert.equal(state.box, "box:site");
+  state.box = "";
+});
+
 test("nobody is taken away from what they chose or type meanwhile", async () => {
   store.select("nas/b1");
   link({}, true);
