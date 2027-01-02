@@ -78,7 +78,7 @@ export function trouble({ kind, text }, user, suggested) {
   const again = "Then press Look again.";
   switch (kind) {
     case "missing":
-      return { title: "AI Box is not installed", text: `The plugin uses the program ai-box, which is not on this server yet. In a terminal on this server, get it and install it as ${user}, without sudo. ${again}`, code: "git clone https://github.com/lutralutraq77/claude-box ai-box\ncd ai-box\nbash install.sh" };
+      return { title: "AI Box is not installed", text: `The plugin uses the program ai-box, which is not on this server yet. In a terminal on this server, get it and install it as ${user}, without sudo. ${again}`, code: "git clone https://github.com/lutralutraq77/AI-box ai-box\ncd ai-box\nbash install.sh" };
     case "version":
     case "outdated":
       return { title: "AI Box needs an update", text: `${text} In the folder that ai-box was installed from, type this. ${again}`, code: "git pull\nbash install.sh" };

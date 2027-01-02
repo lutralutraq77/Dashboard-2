@@ -58,12 +58,16 @@ impl Files {
         let home = home
             .canonicalize()
             .map_err(|e| format!("{}: {e}", home.display()))?;
-        let files = Self {
-            state: home.join(".local/state/mainlib/ai-box"),
-            home,
-        };
+        let files = Self::of(home);
         make_folder(&files.state).map_err(|e| format!("{}: {e}", files.state.display()))?;
         Ok(files)
+    }
+
+    pub fn of(home: PathBuf) -> Self {
+        Self {
+            state: home.join(".local/state/mainlib/ai-box"),
+            home,
+        }
     }
 
     pub fn projects(&self) -> PathBuf {
@@ -95,6 +99,11 @@ impl Files {
 
     pub fn models(&self) -> PathBuf {
         self.state.join("models.json")
+    }
+
+    /// Held by the program that has the boxes. Its plugin is in it.
+    pub fn held(&self) -> PathBuf {
+        self.state.join("held")
     }
 
     pub fn socket(&self) -> PathBuf {

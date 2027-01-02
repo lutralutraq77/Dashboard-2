@@ -5,11 +5,12 @@ use std::{
     collections::{BTreeMap, HashMap},
     path::{Path, PathBuf},
     process::Command,
-    sync::{Arc, Condvar, Mutex, MutexGuard, RwLock, atomic::AtomicBool},
+    sync::{Arc, Condvar, Mutex, MutexGuard, Once, RwLock, atomic::AtomicBool},
     thread,
     time::{Duration, Instant},
 };
 
+use mainlib_ai_box::Door;
 use plugin_kit::{Events, Refusal};
 use serde_json::{Value, json};
 
@@ -138,6 +139,9 @@ pub struct Office {
     pub courier: Courier,
     /// Held while a request of another server's agent is taken.
     pub helping: Mutex<()>,
+    /// The agents in a closed box, and whether their news comes here already: see `boxes.rs`.
+    pub door: Door,
+    pub hears_boxes: Once,
 }
 
 /// What a person fills in for a new agent.
@@ -206,6 +210,8 @@ impl Office {
             learning: Mutex::default(),
             till: Mutex::default(),
             courier: Courier::open(&files),
+            door: Door::of(files.home.clone(), mainlib_ai_box::AGENTS),
+            hears_boxes: Once::new(),
             files,
             helping: Mutex::default(),
         })

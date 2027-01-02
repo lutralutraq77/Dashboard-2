@@ -53,19 +53,35 @@ repository to sent commits on the page alone, without giving Claude more than th
 
 ## Pieces of "Files as a plugin"
 
-0 of 7 done, 7 waiting to be merged. Finished means that everything the Files mock-up can do works on a page of the
+7 of 7 done. Finished means that everything the Files mock-up can do works on a page of the
 dashboard, with real files, on one server or two, and that nothing is ever half copied or lost.
 
-1. In progress, waiting to be merged: looking around, searching, and details with a preview.
-2. In progress, waiting to be merged: making, renaming, copying and moving, the Trash for 30 days, and Undo.
-3. In progress, waiting to be merged: uploads and downloads of any size.
-4. In progress, waiting to be merged: editing a text, with earlier versions and a question when someone else changed it.
-5. In progress, waiting to be merged: a second server, also for copies between the two.
-6. In progress, waiting to be merged: adding copies to AI Box, without passwords and keys.
-7. In progress, waiting to be merged: agents, which see only what you open and ask before each change, with rules for all
+1. Done: looking around, searching, and details with a preview.
+2. Done: making, renaming, copying and moving, the Trash for 30 days, and Undo.
+3. Done: uploads and downloads of any size.
+4. Done: editing a text, with earlier versions and a question when someone else changed it.
+5. Done: a second server, also for copies between the two.
+6. Done: adding copies to AI Box, without passwords and keys.
+7. Done: agents, which see only what you open and ask before each change, with rules for all
    or for one of them, and two tiles.
 
 Changing files that belong to the system or to others is not part of it. They can only be looked at.
+
+## Pieces of "one page for all agents"
+
+0 of 8 done. Finished means that everything the mock-up of the combined page can do works with real agents, on the
+server and in a closed box, and that the page AI Box is no longer needed. Until the last piece, both old pages keep working.
+
+1. In progress, waiting to be merged: one program for agents on the server and in a box. Projects and chats of AI Box
+   stay where they are.
+2. Not started: the page, with one list, one form for a new agent, and the chat.
+3. Not started: files and folders, what changed, commits, and pointing at a file with `@`.
+4. Not started: the settings in one place.
+5. Not started: a local model in a box. It needs a change in the program `ai-box` first.
+6. Not started: a cloud model and a local one together, with names or whole tasks hidden from the cloud one, switched on
+   for each agent.
+7. Not started: the rules that the Files page has for folders, also for agents on the server.
+8. Not started: the new page takes the place of the two old ones, and goes into the repository AI as well.
 
 ## Done
 

@@ -3,12 +3,12 @@
 
 use std::{fs, path::Path, sync::Arc, thread};
 
-use plugin_kit::{Answer, Caller, Events, Link, Program};
+use plugin_kit::{Answer, Caller, Event, Events, Link, Program};
 use serde::{Deserialize, Deserializer, de::Error};
 use serde_json::{Value, json};
 
 use crate::{
-    commands, git,
+    boxes, commands, git,
     helpers::{Setup, hello},
     lists::{self, Button, Item, Role},
     local::Local,
@@ -31,6 +31,11 @@ impl Program for Api {
 
     fn events(&self) -> Option<&Events> {
         Some(&self.0.events)
+    }
+
+    /// What happens in a box stays on its server.
+    fn hears(&self, caller: &Caller, event: &Event) -> bool {
+        caller.via.is_none() || event.kind != boxes::NEWS
     }
 
     fn link(&self) -> Option<&Link> {
@@ -155,6 +160,9 @@ impl Office {
     pub fn answer_request(self: &Arc<Self>, caller: &Caller, request: Value) -> Answer {
         if caller.is_program() {
             return self.answer_program(caller, request);
+        }
+        if boxes::is_for(&request) {
+            return self.answer_for_boxes(caller, request);
         }
         if let Some(command) = request["command"].as_str() {
             let request = commands::read(command)?;

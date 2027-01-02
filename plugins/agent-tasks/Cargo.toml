@@ -11,6 +11,7 @@ workspace = true
 
 [dependencies]
 plugin-kit = { path = "../../crates/plugin-kit" }
+mainlib-ai-box = { path = "../ai-box" }
 nix = { version = "0.32", features = ["signal"] }
 serde = { version = "1", features = ["derive"] }
 serde-saphyr = "3.1"

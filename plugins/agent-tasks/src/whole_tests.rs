@@ -21,6 +21,7 @@ use crate::{
 };
 
 mod attach;
+mod boxes;
 mod features;
 mod helpers;
 mod models;

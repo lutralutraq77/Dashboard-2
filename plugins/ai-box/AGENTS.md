@@ -1,7 +1,7 @@
 # AI Box, for whoever changes it
 
 A plugin of the dashboard. Read the `AGENTS.md` of the repository first, and `docs/PLUGINS.md` for what the
-dashboard gives a plugin. It puts [AI Box](https://github.com/lutralutraq77/claude-box) on a page: Claude Code in a
+dashboard gives a plugin. It puts [AI Box](https://github.com/lutralutraq77/AI-box) on a page: Claude Code in a
 closed box that sees one project folder, and reaches only the sites that a person opened.
 
 ## How it works
@@ -18,6 +18,10 @@ What it keeps is in `~/.local/state/mainlib/ai-box/`: the projects, their chats,
 for each project with a place on GitHub a bare repository (`git/`) that commits pass through. The sign-in, the sites and
 Claude's own memory of a project belong to `ai-box`.
 
+The program is a library too, because the Agents plugin shows the same boxes: `mainlib-agents` opens them through
+`Door` (`src/door.rs`). Only one of the two programs has them at a time, from its first request until it ends. The
+other one answers every request with the page where they are open (code `elsewhere`).
+
 All projects live in one space, a part of the disk that `ai-box limits` sets apart. `ai-box program state` says where it
 is (`projects`) and how full (`space`). A folder from elsewhere is copied in with `ai-box program move`, and the old
 one stays. A project that was on the list before there was a space is `outside`: the page offers to move it, and
@@ -29,6 +33,7 @@ comes on the list by itself, unless a person took it off before.
 | File | What is in it |
 | --- | --- |
 | `src/settings.rs` | Limits, times, and what every chat is told. Start here |
+| `src/door.rs` | Opening the boxes for this program or for Agents, never for both |
 | `src/api.rs` | All requests, and which ones only a person may send |
 | `src/boxes.rs` | The projects, their chats, building, signing in, removing |
 | `src/chat.rs` | Claude Code's JSON lines, and tools in plain words |
