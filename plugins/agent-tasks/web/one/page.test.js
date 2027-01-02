@@ -25,7 +25,7 @@ const { boxes, loadBoxes, take } = await import("./boxes.js");
 const { current, keepPlace, pick, screen } = await import("./screen.js");
 const { waiting } = await import("./asks.js");
 const { facts } = await import("./facts.js");
-const { canStop } = await import("./box-words.js");
+const { canStop, isHeld } = await import("./box-words.js");
 const { agentMenu } = await import("./menus.js");
 const form = await import("./form.js");
 const { state } = store;
@@ -60,6 +60,15 @@ beforeEach(async () => {
   await loadBoxes();
   form.cancel();
 });
+
+const copying = async (from = "~/old") => {
+  Object.assign(screen, { form: true });
+  for (const [id, value] of [["task", "Go"], ["project", "/folder"], ["from", from]]) form.set({ id, value, type: "text" });
+  const done = form.start();
+  await settled();
+  news("server", { ...idle(), work: { kind: "move" } });
+  return done;
+};
 
 test("what is typed for one project never ends up with another", async () => {
   const plan = { kind: "plan", text: "1. Look", answer: null, over: false };
@@ -103,6 +112,23 @@ test("nothing opens a box before somebody looked at git's changed settings", asy
   }
 });
 
+test("a folder that comes with changed git settings is looked at first too", async () => {
+  const done = copying();
+  await settled();
+  news("project", project("old", { title: "", git: ["config"] }));
+  news("server", idle());
+  await done;
+  assert.deepEqual(globalThis.said, ["Look at old first"]);
+  assert.deepEqual(doings("start"), []);
+});
+
+test("a chat that runs keeps its box to type in, and its questions stay with it", () => {
+  for (const at of ["working", "asks"]) assert.equal(isHeld(project("site", { outside: true, state: at })), false, at);
+  const entry = { kind: "ask", site: "a.com", why: "", answer: null, over: false };
+  boxes.chats.set("site", { from: 0, entries: [entry] });
+  assert.deepEqual(keys(waiting({ project: project("site", { outside: true, state: "asks" }), n: 0 })), []);
+});
+
 test("an earlier chat that goes on is the one of its project that is there now", async () => {
   projects = [project("busy", { state: "asks" }), project("site", { past: [{ n: 2, title: "Old", used: 0 }] })];
   await loadBoxes();
@@ -126,15 +152,6 @@ test("earlier chats of a project that was taken off are forgotten", async () => 
   assert.equal(boxes.earlier.has("box:site:0"), false);
 });
 
-const copying = async (from = "~/old") => {
-  Object.assign(screen, { form: true });
-  for (const [id, value] of [["task", "Go"], ["project", "/folder"], ["from", from]]) form.set({ id, value, type: "text" });
-  const done = form.start();
-  await settled();
-  news("server", { ...idle(), work: { kind: "move" } });
-  return done;
-};
-
 test("a folder that can't be copied says why, and Start works again", async () => {
   const done = copying();
   await settled();
@@ -156,6 +173,11 @@ test("Cancel while a project is copied means that no agent starts", async () => 
   await settled();
   assert.deepEqual([doings("choose"), doings("start")], [[], []]);
 
+  // The form has the copy that is there now, so a second Start makes no second one
+  await form.start();
+  assert.deepEqual([doings("add").length, doings("start")[0].id], [1, "old"]);
+
+  asked = [];
   const again = copying("~/other");
   await settled();
   news("project", project("other", { title: "" }));

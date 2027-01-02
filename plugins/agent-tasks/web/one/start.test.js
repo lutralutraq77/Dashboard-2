@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { addressOf, arrival, blank, bringIn, leaves, modelsOf, readers, sums, triesOf, wrongWith } from "./start.js";
+import { addressOf, arrival, arrived, blank, bringIn, leaves, modelsOf, readers, sums, triesOf, wrongWith } from "./start.js";
 
 const form = (more = {}) => ({ ...blank(), task: "Fix it", ...more });
 const fresh = (more = {}) => ({ with: { model: "opus" }, folder: "~/app", problem: "", about: { branch: "main" }, ways: 1, limit: "", minutes: "", ...more });
@@ -83,12 +83,19 @@ test("every try and the helper count for who reads the files", () => {
 });
 
 test("beside an agent it never says too little about what leaves", () => {
-  const agent = (more) => ({ with: { model: "local:qwen" }, helper: null, spent: 0, cost: 0, ...more });
+  const agent = (more) => ({ with: { model: "local:qwen" }, helper: null, spent: 0, cost: 0, queue: [], ...more });
   assert.equal(leaves(agent())[0], "nothing");
   assert.equal(leaves(agent({ with: { model: "opus" } }))[0], "what it reads");
   assert.match(leaves(agent({ helper: { server: "nas", with: { model: "opus" } } }))[1], /its helper on nas reads goes/);
   assert.equal(leaves(agent({ helper: { server: "nas", with: { model: "local:qwen" } } }))[0], "nothing");
   assert.match(leaves(agent({ spent: 0.2 }))[1], /read before went to Anthropic/);
+  // The local one was chosen while the other still works, or has messages waiting
+  const cloud = { with: { model: "opus" } };
+  const own = { with: { model: "local:qwen" } };
+  assert.equal(leaves(agent(), { live: cloud, messages: [] })[0], "what it reads");
+  assert.equal(leaves(agent({ queue: [cloud] }))[0], "what it reads");
+  assert.equal(leaves(agent(), { live: null, messages: [cloud, own] })[0], "nothing more");
+  assert.equal(leaves(agent({ queue: [own] }), { live: own, messages: [{ with: null }, own] })[0], "nothing");
 });
 
 test("a copied project is here, still on its way, or failed", () => {
@@ -103,7 +110,20 @@ test("a copied project is here, still on its way, or failed", () => {
   assert.equal(its({}), "wait");
   // What went wrong before says nothing about this one
   const before = { kind: "move", text: "Old" };
-  assert.equal(its({ failed: before }, { before }), "wait");
+  assert.equal(its({ failed: { ...before } }, { before }), "wait");
+  // Nor does other work, such as an update of the box
+  assert.equal(its({ work: { kind: "update" } }), "wait");
+  assert.equal(its({ failed: { kind: "update", text: "No internet." } }), "wait");
   // It stopped without a word, for example because somebody called it off
   assert.equal(its({}, { began: true }), "failed");
+});
+
+test("the project that came is found by its name, also with a number behind it", () => {
+  const all = ["old", "other", "site-2"].map((name) => ({ id: name, name }));
+  const known = new Set(["old"]);
+  assert.equal(arrived(all, known, { path: "~/work/site/" }).id, "site-2");
+  assert.equal(arrived(all, known, { name: "other" }).id, "other");
+  assert.equal(arrived(all, known, { name: "pages" }), undefined);
+  assert.equal(arrived(all.slice(0, 2), known, { name: "pages" }).id, "other");
+  assert.equal(arrived(all, new Set(all.map((one) => one.id)), { name: "site" }), undefined);
 });

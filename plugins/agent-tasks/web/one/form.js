@@ -15,7 +15,7 @@ import { isHeld, isQuiet, levelOf, modelOf } from "./box-words.js";
 import { button, field, input, segments, select, tick } from "./parts.js";
 import { pick, screen } from "./screen.js";
 import { boxTrouble } from "./setup.js";
-import { MAY, arrival, blank, bringIn, modelsOf, readers, sums, triesOf, wrongWith } from "./start.js";
+import { MAY, arrival, arrived, blank, bringIn, isCopying, modelsOf, readers, sums, triesOf, wrongWith } from "./start.js";
 
 /** After the last key, before folders are offered. */
 const PAUSE = 300;
@@ -269,6 +269,8 @@ export function cancel() {
 export async function start() {
   if (busy) return;
   const mine = ++turn;
+  // Somebody may go to an agent on another server meanwhile, and that one has other models
+  const planned = state.fresh.ways > 1 ? tries(state.fresh) : [];
   if (!isBox() && form.task.trim()) {
     busy = "Looking at the folder";
     draw();
@@ -280,7 +282,7 @@ export async function start() {
   wrong = bad?.[0] ?? "";
   draw();
   if (bad) return document.getElementById(bad[1])?.focus();
-  const id = isBox() ? await startInBox(mine) : await startOnServer();
+  const id = isBox() ? await startInBox(mine) : await startOnServer(planned);
   if (mine !== turn) return;
   busy = "";
   if (id) {
@@ -294,11 +296,19 @@ export async function start() {
 
 const says = (words) => (wrong = words);
 
-async function startOnServer() {
+/** No chat starts in a project that waits for a look. Gives true when this one does. */
+async function isWaiting(project) {
+  if (!isHeld(project)) return false;
+  const open = await question(`Look at ${project.name} first`, project.outside ? "It has to move into AI Box before an agent can start there." : "Something changed there that can start programs outside the box.", [["Cancel", null], ["Show me", true, "main"]]);
+  if (open) pick(boxId(project.id));
+  return true;
+}
+
+async function startOnServer(planned) {
   const { fresh } = state;
   busy = fresh.ways > 1 ? "Starting them" : "Starting it";
   draw();
-  fresh.tries = fresh.ways > 1 ? tries(fresh) : [];
+  fresh.tries = planned;
   const ids = await server.begin(form.task.trim(), []);
   for (const id of ids ?? []) await fetchAgent(id);
   return ids;
@@ -312,11 +322,7 @@ async function startInBox(mine) {
     if (open) pick(boxId(project.id));
     return null;
   }
-  if (project && isHeld(project)) {
-    const open = await question(`Look at ${project.name} first`, project.outside ? "It has to move into AI Box before an agent can start there." : "Something changed there that can start programs outside the box.", [["Cancel", null], ["Show me", true, "main"]]);
-    if (open) pick(boxId(project.id));
-    return null;
-  }
+  if (project && (await isWaiting(project))) return null;
   busy = project ? "Opening the box" : its.project === "" ? "Making the project" : "Copying the project. The agent starts when it is there, so keep this page open";
   draw();
   if (!project) {
@@ -327,6 +333,7 @@ async function startInBox(mine) {
     if (!project) return null;
     // A second Start must not make it again
     Object.assign(form, { project: project.id });
+    if (await isWaiting(project)) return null;
     busy = "Opening the box";
     draw();
   }
@@ -340,17 +347,19 @@ async function startInBox(mine) {
 async function make(its, mine) {
   const known = new Set(boxes.projects.map((one) => one.id));
   const before = boxes.server.failed;
-  const made = await tell(bringIn(its), (words) => mine === turn && says(words));
+  const request = bringIn(its);
+  const made = await tell(request, (words) => mine === turn && says(words));
   if (!made) return null;
-  const arrived = () => (made.id ? projectOf(made.id) : boxes.projects.find((one) => !known.has(one.id)));
   return new Promise((done) => {
     let stop = () => {};
     let began = false;
     const see = () => {
-      const project = arrived();
+      const project = made.id ? projectOf(made.id) : arrived(boxes.projects, known, request);
       const now = boxes.problem ? "failed" : arrival(boxes.server, { before, began, project });
-      began ||= Boolean(boxes.server?.work.kind);
-      if (now === "wait" && mine === turn) return false;
+      began ||= isCopying(boxes.server?.work ?? {});
+      if (now === "wait") return false;
+      // Called off, and the form still asks for the same copy: there is one now
+      if (now === "here" && mine !== turn && form.project === its.project && form.from === its.from) Object.assign(form, { project: project.id, from: "" });
       if (now === "failed" && mine === turn) says(boxes.problem?.message ?? boxes.server.failed?.text ?? "The project was not copied.");
       stop();
       done(now === "here" ? project : null);

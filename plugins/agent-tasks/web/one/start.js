@@ -65,12 +65,15 @@ export function readers(models, nameOf) {
   return [...names, ...(names.length < models.length ? ["your local AI"] : [])].join(", ");
 }
 
-/** What goes to Anthropic from an agent on a server: [in a few words, in a sentence]. */
-export function leaves(agent) {
+/** What goes to Anthropic from an agent on a server: [in a few words, in a sentence]. `chat` is its
+ * chat, if that is here. Another model only counts from the next message on, so what works and waits
+ * is looked at too. */
+export function leaves(agent, chat) {
   const { helper } = agent;
-  if (!isLocal(agent.with.model)) return ["what it reads", "Every file it reads goes to Anthropic."];
-  if (helper && !isLocal(helper.with.model)) return ["what its helper reads", `Every file that its helper on ${helper.server} reads goes to Anthropic.`];
-  if (spentBy(agent) > 0) return ["nothing more", "Nothing leaves your network now. What it read before went to Anthropic."];
+  const isCloud = (one) => Boolean(one?.with?.model && !isLocal(one.with.model));
+  if ([agent, chat?.live, ...agent.queue].some(isCloud)) return ["what it reads", "Every file it reads goes to Anthropic."];
+  if (isCloud(helper)) return ["what its helper reads", `Every file that its helper on ${helper.server} reads goes to Anthropic.`];
+  if (spentBy(agent) > 0 || chat?.messages.some(isCloud)) return ["nothing more", "Nothing leaves your network now. What it read before went to Anthropic."];
   return ["nothing", "Nothing leaves your network."];
 }
 
@@ -87,9 +90,18 @@ export function bringIn(form) {
  * wrong already, and `began` whether the copying was seen.
  */
 export function arrival({ work, failed }, { before, began, project }) {
-  if (["copy", "move"].includes(work.kind)) return "wait";
+  if (isCopying(work)) return "wait";
   if (project) return "here";
-  return began || (failed && failed !== before) ? "failed" : "wait";
+  const isNew = failed && isCopying(failed) && (failed.kind !== before?.kind || failed.text !== before.text);
+  return began || isNew ? "failed" : "wait";
+}
+export const isCopying = ({ kind }) => ["copy", "move"].includes(kind);
+
+/** The project that came from a request, out of the ones that are new. The program may put a number behind its name. */
+export function arrived(projects, known, request) {
+  const name = request.name ?? request.path.replace(/\/+$/, "").split("/").pop();
+  const fresh = projects.filter((one) => !known.has(one.id));
+  return fresh.find((one) => one.name === name) ?? fresh.find((one) => one.name.startsWith(name)) ?? (fresh.length === 1 ? fresh[0] : undefined);
 }
 
 /** The tries of one task: each with another model, the chosen one first. */

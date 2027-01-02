@@ -43,7 +43,7 @@ function ofBox({ project, n }, again) {
   const all = async () => (await sure(`Delete all chats of ${name}?`, "All of them, the earlier ones too, and what the AI remembers of this project. The folder stays. Anthropic's copy follows your privacy settings.", "Delete")) && tell({ do: "forget", id });
   const off = async () => (await sure(`Take ${name} off the list?`, "Its chats and its open sites go away. The folder stays.", "Take off")) && tell({ do: "off", id });
   return [
-    !isHeld(project) && { name: "Look inside the box", icon: "terminal", run: () => inside(project) },
+    !project.outside && !isHeld(project) && { name: "Look inside the box", icon: "terminal", run: () => inside(project) },
     again,
     !quiet && n === null && { name: "End the chat", about: "Closes the box. You can go on later", icon: "stop", disabled: project.state === "ending", run: () => tell({ do: "end", id }) },
     null,

@@ -99,7 +99,7 @@ function where(agent) {
 }
 
 function sees(agent) {
-  const [words, more] = leaves(agent);
+  const [words, more] = leaves(agent, state.chat);
   return fact("sees", "What the cloud AI sees", words, () => h("p", {}, more));
 }
 
