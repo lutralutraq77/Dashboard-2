@@ -7,6 +7,8 @@ import { dashboard } from "/kit.js";
 export const state = {
   loaded: false,
   lost: false,
+  /** Why nothing is here: the page of Agents has the boxes. { message, hint } */
+  elsewhere: null,
   /** Who is signed in to the dashboard. */
   user: "",
   /** Whether ai-box works here, what it is busy with, and what went wrong. */
@@ -79,10 +81,13 @@ export async function loadAll() {
     const all = await dashboard.ask({ get: "all" });
     state.projects = all.projects;
     state.server = all.server;
-  } catch {
+  } catch (error) {
+    state.elsewhere = error.answer?.code === "elsewhere" ? error : null;
+    draw();
     return false;
   }
   state.loaded = true;
+  state.elsewhere = null;
   state.lost = false;
   state.chats.clear();
   // The end of a command may have been missed

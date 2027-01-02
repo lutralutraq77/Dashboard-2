@@ -113,7 +113,8 @@ is one request, one line of JSON, and gets one line back.
 
 **Events.** `{"events": {"since": 0}}` keeps the connection open and gets one line for each event:
 `{"seq": 7, "type": "note", "data": {…}}`. The type `again` means: load everything again. The kit
-does this; call `events.push("note", data)`.
+does this; call `events.push("note", data)`. Everyone who may use the program gets all of them, unless its `hears` says
+no for an event, such as one that is not meant for another server.
 
 **Tiles.** `{"tile": "last", "settings": {"folder": "work"}}` is answered with what to show. Every
 field may be left out:

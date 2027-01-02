@@ -730,6 +730,7 @@ dependencies = [
 name = "mainlib-agents"
 version = "0.1.0"
 dependencies = [
+ "mainlib-ai-box",
  "nix",
  "plugin-kit",
  "serde",

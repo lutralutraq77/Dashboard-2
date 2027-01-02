@@ -18,6 +18,10 @@ agents use the plan although there is a key. `leaving/` and `arriving/` hold age
 `answered.json` what was answered to requests that may come twice. In `~/.config/mainlib/` are the lists that a person may also edit by hand: local
 models in `agents.yaml`, roles in `agent-roles.yaml` and own buttons in `agent-buttons.yaml`.
 
+Agents in a closed box are those of the AI Box plugin, which is used here as a library (`boxes.rs`). A request with
+`in: "box"` goes to its `api.rs`, and its news comes back in an event called `box`. They open with the first such
+request. Nothing of them reaches another server.
+
 How much a model remembers decides everything about its setup: which tools an agent gets, how long
 an answer may be, and when older messages are shortened. `memory.rs` works all of that out from
 the one size. Claude's program thinks that a model it does not know has a million tokens, so it is
@@ -30,6 +34,7 @@ told the real size, or a long chat would fail instead of being shortened.
 | `src/settings.rs` | The first models, limits, waiting times, and what agents are told about the page. Start here |
 | `src/record.rs` | What is known about an agent, and the rules for plan, queue and permissions |
 | `src/office.rs` | All agents of a person: start, stop, queue, merge, chats |
+| `src/boxes.rs` | Agents in a closed box: passing requests on, and their news back |
 | `src/tries.rs` | One task tried several ways: starting, sharing the money, keeping one |
 | `src/attach.rs` | Files in messages: uploading, giving them to the agent, and which reads need no question |
 | `src/shell.rs` | A command from an answer that the person runs |

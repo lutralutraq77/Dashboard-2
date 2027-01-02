@@ -156,6 +156,11 @@ pub trait Program: Send + Sync + 'static {
         None
     }
 
+    /// Whether the one who listens gets this event. Without a word about it, they all do.
+    fn hears(&self, _caller: &Caller, _event: &Event) -> bool {
+        true
+    }
+
     /// Whether people may use this program from the dashboard of another server. A program that
     /// says so decides in `answer` what they may do, see `Via`.
     fn is_open_to_other_servers(&self) -> bool {
@@ -239,10 +244,15 @@ fn talk(stream: &UnixStream, program: &impl Program) -> io::Result<()> {
             None => Ok(()),
         };
     }
-    if let (Ok(message), Some(events)) = (&message, program.events())
+    if let Ok(message) = &message
         && let Some(since) = message.request.pointer("/events/since")
     {
-        return stream_events(stream, events, since.as_u64().unwrap_or(0));
+        // Without an event, closing says: nothing now, try again. A page takes every line for one
+        let Some(events) = program.events() else {
+            return Ok(());
+        };
+        let hears = |event: &Event| program.hears(&message.caller, event);
+        return stream_events(stream, events, since.as_u64().unwrap_or(0), hears);
     }
     let answer = message.and_then(|message| {
         // A crash becomes an error, so the next request still works.
@@ -271,7 +281,12 @@ fn write_line(mut stream: &UnixStream, value: &impl Serialize) -> io::Result<()>
     stream.write_all(&link::to_line(value)?)
 }
 
-fn stream_events(mut stream: &UnixStream, events: &Events, since: u64) -> io::Result<()> {
+fn stream_events(
+    mut stream: &UnixStream,
+    events: &Events,
+    since: u64,
+    hears: impl Fn(&Event) -> bool,
+) -> io::Result<()> {
     let mut last = since;
     loop {
         let new = events.wait(last, STILL_HERE);
@@ -280,7 +295,11 @@ fn stream_events(mut stream: &UnixStream, events: &Events, since: u64) -> io::Re
         }
         for event in new {
             last = event.seq;
-            write_line(stream, &event)?;
+            match hears(&event) {
+                true => write_line(stream, &event)?,
+                // It only shows that this program is still there
+                false => stream.write_all(b"\n")?,
+            }
         }
     }
 }
@@ -303,6 +322,10 @@ mod tests {
 
         fn events(&self) -> Option<&Events> {
             Some(&self.0)
+        }
+
+        fn hears(&self, caller: &Caller, event: &Event) -> bool {
+            caller.via.is_none() || event.kind != "private"
         }
 
         fn is_open_to_other_servers(&self) -> bool {
@@ -487,6 +510,46 @@ mod tests {
         let event = next();
         assert_eq!(event["type"], "agent");
         assert_eq!(event["data"]["id"], "a");
+    }
+
+    #[test]
+    fn who_listens_gets_only_what_is_meant_for_them() {
+        let (path, program) = start_for("hears", true);
+        let mut there: Value =
+            serde_json::from_str(&from_alex(json!({ "events": { "since": 0 } }))).unwrap();
+        let here = there.to_string();
+        there["via"] = json!({ "server": "main" });
+        let listen = |line: &str| {
+            let mut lines = send(&path, line).lines().map(Result::unwrap);
+            assert!(lines.next().unwrap().contains("again"));
+            lines
+        };
+        let (mut here, mut there) = (listen(&here), listen(&there.to_string()));
+        for kind in ["private", "agent"] {
+            program.0.push(kind, Value::Null);
+        }
+        assert!(here.next().unwrap().contains("private"));
+        assert!(here.next().unwrap().contains("agent"));
+        assert_eq!(there.next().unwrap(), "");
+        assert!(there.next().unwrap().contains("agent"));
+        // A program that says nothing about it tells everyone
+        let event = Event {
+            seq: 1,
+            kind: "private".into(),
+            data: Value::Null,
+        };
+        assert!(Linked::default().hears(&Caller::person("alex"), &event));
+    }
+
+    #[test]
+    fn a_program_without_events_says_nothing_to_who_listens() {
+        let (mut here, there) = UnixStream::pair().unwrap();
+        writeln!(here, "{}", from_alex(json!({ "events": { "since": 0 } }))).unwrap();
+        talk(&there, &Linked::default()).unwrap();
+        drop(there);
+        let mut said = String::new();
+        here.read_to_string(&mut said).unwrap();
+        assert_eq!(said, "");
     }
 
     #[derive(Default)]

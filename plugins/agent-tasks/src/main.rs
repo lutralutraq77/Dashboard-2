@@ -4,6 +4,7 @@
 mod api;
 mod attach;
 mod auto;
+mod boxes;
 mod claude;
 mod commands;
 mod files;
