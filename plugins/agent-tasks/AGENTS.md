@@ -35,6 +35,7 @@ told the real size, or a long chat would fail instead of being shortened.
 | `src/record.rs` | What is known about an agent, and the rules for plan, queue and permissions |
 | `src/office.rs` | All agents of a person: start, stop, queue, merge, chats |
 | `src/boxes.rs` | Agents in a closed box: passing requests on, and their news back |
+| `web/together.js` | One list for agents on a server and in a box, for the new page (tested) |
 | `src/tries.rs` | One task tried several ways: starting, sharing the money, keeping one |
 | `src/attach.rs` | Files in messages: uploading, giving them to the agent, and which reads need no question |
 | `src/shell.rs` | A command from an answer that the person runs |

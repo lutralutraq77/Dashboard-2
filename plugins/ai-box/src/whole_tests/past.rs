@@ -154,3 +154,16 @@ fn agents_read_earlier_chats_but_do_not_bring_them_back() {
         .unwrap_err();
     assert_eq!(refused.code.as_deref(), Some("only_people"));
 }
+
+#[test]
+fn the_list_names_each_chat_of_a_project() {
+    let server = Server::start();
+    let site = server.site();
+    assert_eq!((&site["title"], &site["past"]), (&json!(""), &json!([])));
+    server.one_chat("hello first");
+    server.one_chat("hello second");
+    let site = server.site();
+    assert_eq!(site["title"], "hello second");
+    assert_eq!(site["past"][0]["title"], "hello first");
+    assert_eq!(site["past"], server.past());
+}
