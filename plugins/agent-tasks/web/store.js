@@ -25,6 +25,8 @@ export const state = {
   loaded: false,
   lost: false,
   selected: "",
+  /** The agent in a box that is on screen instead, by its id in together.js, or "". Only on the page in one/. */
+  box: "",
   /** What was on screen when its server went away: { id, view, instead }. It comes back with it. */
   away: null,
   /** The question about moving an agent, and the move itself, or about working on both. See move.js. */
@@ -221,11 +223,12 @@ export function settle() {
   if (state.show !== null && state.view !== "new" && !fresh.folder && !fresh.far && looked !== undefined && looked !== fresh.server) Object.assign(fresh, { server: looked, about: null, with: null, role: "", ways: 1, tries: [] });
   if (state.move && !state.move.running && !isUp(sides.get(state.move.to) ?? blank(""))) state.move = null;
   if (away && state.agents.some((agent) => agent.id === away.id)) {
-    const untouched = state.selected === away.instead && state.view === away.after && !isTyping();
+    const untouched = !state.box && state.selected === away.instead && state.view === away.after && !isTyping();
     state.away = null;
     if (untouched) return show(away.id, away.view);
   }
   if (chosen()) return;
+  if (state.box) return void (state.selected = "");
   const gone = state.selected;
   // A move that was called off takes away the new copy, and the old one is the same agent
   if (state.move?.now === gone && state.agents.some((agent) => agent.id === state.move.id)) return show(state.move.id, state.view);
@@ -272,7 +275,7 @@ export function openAgent(id) {
 
 function show(id, view = "now") {
   if (id !== state.selected) Object.assign(state, { chat: null, writing: null, log: null });
-  Object.assign(state, { selected: id, view, file: null, sure: false });
+  Object.assign(state, { selected: id, box: "", view, file: null, sure: false });
   Object.assign(state.compare, { path: "", sure: "" });
   state.ticked.clear();
   if (chosen().news) seen(id);
@@ -362,7 +365,7 @@ function takeAgent({ agents, name }, agent) {
   const before = agents[at];
   if (at < 0) agents.unshift(agent);
   else agents[at] = agent;
-  const watched = agent.id === state.selected && innerWidth > 0;
+  const watched = agent.id === state.selected && !state.box && innerWidth > 0;
   if (before && before.status !== agent.status && !watched) {
     const words = { blocked: "needs you", done: "is done", failed: "stopped with an error" }[agent.status];
     if (words) dashboard.notify(`${agent.title}${agent.server ? ` on ${name}` : ""} ${words}.`);

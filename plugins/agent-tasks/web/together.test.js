@@ -17,8 +17,10 @@ test("an agent on a server says where it is, or that it waits for an answer", ()
   const done = onServer(agent());
   assert.deepEqual([done.mark, done.live, done.says, done.end], ["done", false, "app on the server", ""]);
   assert.equal(onServer(agent({ folder: "/" }), "nas").says, "/ on nas");
-  const asks = onServer(agent({ status: "blocked", live: true, asks: [{}] }));
-  assert.deepEqual([asks.live, asks.asks, asks.says], [true, true, "Waiting for your answer"]);
+  const asks = onServer(agent({ status: "blocked", live: true, asks: [{ need: { permission: { title: "Run a command" } } }] }));
+  assert.deepEqual([asks.live, asks.asks, asks.says], [true, true, "Run a command?"]);
+  assert.equal(onServer(agent({ status: "blocked", asks: [{ need: { questions: [{ answer: null }] } }] })).says, "Has a question");
+  assert.equal(onServer(agent({ attempt: { letter: "B", title: "Fix the login" } })).title, "B: Fix the login");
   assert.equal(onServer(agent({ status: "paused" })).end, "stopped");
   assert.equal(onServer(agent({ status: "failed" })).end, "broke off");
   // Its own run is over, but its helper on the other server still works for it
@@ -38,6 +40,8 @@ test("a chat in a box works, waits for the person, or is done", () => {
   assert.deepEqual(of({ state: "behind" }), ["running", true, false]);
   assert.deepEqual(of({ state: "asks" }), ["blocked", true, true]);
   assert.deepEqual(of({ state: "open" }), ["done", false, false]);
+  const says = (asks) => inProject(project({ state: "asks", asks }))[0].says;
+  assert.deepEqual([says({ kind: "ask", site: "esm.sh" }), says({ kind: "plan" }), says({ kind: "questions" }), says()], ["Open esm.sh?", "Is the plan right?", "Has a question", "Waiting for your answer"]);
   assert.deepEqual(of({ git: ["core.hooksPath"] }), ["blocked", true, true]);
   assert.deepEqual(of({ state: "something new" }), ["done", false, false]);
 });

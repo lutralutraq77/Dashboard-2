@@ -69,7 +69,7 @@ const roleOf = (name) => here().roles.find((role) => role.name === name);
 const roleOptions = () => optionsOf([["", "No role"], ...here().roles.map((role) => [role.name, role.name])]);
 
 /** What the new agent may do without asking, as it would be now. */
-function rightsNow(form) {
+export function rightsNow(form) {
   const many = form.ways > 1;
   const copy = many || (Boolean(form.about?.branch) && form.own_copy);
   return rightsOf({ chosen: form.rights, role: many ? null : roleOf(form.role)?.rights, copy, far: here() !== home });

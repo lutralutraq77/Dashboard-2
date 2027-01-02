@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 
 use crate::{
     options::{Skill, With},
@@ -211,6 +212,30 @@ impl Project {
         }
     }
 
+    /// What waits for the person, for the list: its kind, and the site if it is one. Null for nothing.
+    pub fn asks(&self) -> Value {
+        let waits = self.chat.iter().find_map(|entry| match entry {
+            Entry::Ask {
+                site,
+                answer: None,
+                over: false,
+                ..
+            } => Some(json!({ "kind": "ask", "site": site })),
+            Entry::Plan {
+                answer: None,
+                over: false,
+                ..
+            } => Some(json!({ "kind": "plan" })),
+            Entry::Questions {
+                answers: None,
+                over: false,
+                ..
+            } => Some(json!({ "kind": "questions" })),
+            _ => None,
+        });
+        waits.unwrap_or_default()
+    }
+
     /// The last words of the chat, for the list.
     pub fn last_words(&self) -> String {
         let last = self.chat.iter().rev().find_map(|entry| match entry {
@@ -278,6 +303,36 @@ mod tests {
             with: With::default(),
             skills: Vec::new(),
         }
+    }
+
+    #[test]
+    fn the_list_hears_what_waits_for_the_person() {
+        let ask = |answer, over| Entry::Ask {
+            site: "esm.sh".into(),
+            why: String::new(),
+            answer,
+            over,
+        };
+        let mut project = project();
+        // One that was answered, and one that nobody can answer any more
+        project.chat = vec![claude("Hi"), ask(Some(Choice::No), false), ask(None, true)];
+        assert_eq!(project.asks(), Value::Null);
+        project.chat.push(Entry::Plan {
+            text: "1. Look".into(),
+            answer: None,
+            words: String::new(),
+            over: false,
+        });
+        assert_eq!(project.asks(), json!({ "kind": "plan" }));
+        // The oldest comes first, as on the page
+        project.chat.insert(0, ask(None, false));
+        assert_eq!(project.asks(), json!({ "kind": "ask", "site": "esm.sh" }));
+        project.chat = vec![Entry::Questions {
+            questions: Vec::new(),
+            answers: None,
+            over: false,
+        }];
+        assert_eq!(project.asks(), json!({ "kind": "questions" }));
     }
 
     fn claude(text: &str) -> Entry {

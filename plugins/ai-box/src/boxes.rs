@@ -1687,6 +1687,7 @@ fn summary(state: &State, project: &Project) -> Value {
         "path": project.path,
         "state": status,
         "title": project.title(),
+        "asks": project.asks(),
         "last": project.last_words(),
         "used": project.used,
         "goes_on": project.session.is_some(),

@@ -196,6 +196,7 @@ export function foot(now) {
         home.claude && item("Claude Code", "program", programSays(home.program, now).line),
         item("Local models", "models", home.locals.length ? count(home.locals.length, "model") : "None yet"),
         item("Commands", "commands", "Work with short text commands"),
+        item("Try the new page", "new-page", "With your agents in closed boxes"),
       ),
   ];
 }

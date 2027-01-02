@@ -10,14 +10,15 @@ import { outputSays, ranSays } from "./words.js";
 /** Whether commands can be run where the agent is. */
 export const mayRun = (side) => side.allow;
 
-/** Opens the window with a command to run. Without one it shows the last that ran. */
-export function runCommand(command = "") {
+/** Opens the window with a command to run. Without one it shows the last that ran, or with `own` an
+ * empty field for one that the person types. */
+export function runCommand(command = "", own = false) {
   const agent = chosen();
   const { id } = agent;
   const side = sideOf(agent);
   const its = () => state.runs.get(id);
   // A command that still runs is shown first, because there is one at a time
-  let shows = !command || its()?.state === "running";
+  let shows = (!command && !own) || its()?.state === "running";
   const text = h("textarea", { id: "to-run", class: "input mono", rows: String(Math.min(12, command.split("\n").length + 1)), spellcheck: "false", autocomplete: "off", "aria-label": "Command" });
   text.value = command;
   const says = h("p", { class: "bad", role: "status" });
@@ -74,14 +75,14 @@ export function runCommand(command = "") {
       if (now && follow) now.scrollTop = now.scrollHeight;
       footer(running ? "running" : "ended", running ? [stop] : [again, pass]);
     } else {
-      patch(out, h("p", { "data-key": "about" }, "This runs on ", h("b", {}, side.name), ", as you, with everything you may do there. Look at it first: it was written by the agent."), h("p", { class: "muted small", "data-key": "where" }, `In ${(!agent.branch?.merged && agent.branch?.tree) || agent.folder}. It gets no answers, so a command that asks something ends.`), text);
+      patch(out, h("p", { "data-key": "about" }, "This runs on ", h("b", {}, side.name), `, as you, with everything you may do there.${own ? "" : " Look at it first: it was written by the agent."}`), h("p", { class: "muted small", "data-key": "where" }, `In ${(!agent.branch?.merged && agent.branch?.tree) || agent.folder}. It gets no answers, so a command that asks something ends.`), text);
       footer("first", [press("Cancel", () => dialog.close()), go]);
     }
   };
   const { dialog } = openDialog("Run a command", () => [out, says, foot], { wide: true });
   dialog.classList.add("run");
   keep(dialog, redraw);
-  if (!shows) go.focus();
+  if (!shows) (own ? text : go).focus();
   askRun(id).then(() => {
     if (its()?.state === "running") shows = true;
     else if (shows && !its()) dialog.close();
