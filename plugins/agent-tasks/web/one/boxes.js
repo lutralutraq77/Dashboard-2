@@ -5,7 +5,7 @@
 import { toast } from "/dom.js";
 import { dashboard } from "/kit.js";
 import { draw, state } from "../store.js";
-import { takeBox } from "../together.js";
+import { boxId, takeBox } from "../together.js";
 
 /** Before the boxes are asked for again when another program has them. */
 const AGAIN = 10_000;
@@ -54,7 +54,12 @@ export const projectOf = (id) => boxes.projects.find((project) => project.id ===
 /** What runs at each change, such as a form that waits for a copied project. */
 const after = new Set();
 export const onBoxes = (f) => (after.add(f), () => after.delete(f));
-const changed = () => (after.forEach((f) => f()), draw());
+/** An earlier chat can go on, or be deleted with its project, and its number can come again. */
+function forgetEarlier() {
+  const there = new Set(boxes.projects.flatMap(({ id, past }) => past.map(({ n }) => boxId(id, n))));
+  for (const id of boxes.earlier.keys()) if (!there.has(id)) boxes.earlier.delete(id);
+}
+const changed = () => (forgetEarlier(), after.forEach((f) => f()), draw());
 
 let timer;
 export async function loadBoxes() {

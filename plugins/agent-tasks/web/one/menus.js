@@ -11,7 +11,7 @@ import { act, draw, home } from "../store.js";
 import * as windows from "../windows.js";
 import { accountSays, count, isResting, programSays } from "../words.js";
 import { boxes, isReady, tell } from "./boxes.js";
-import { isQuiet } from "./box-words.js";
+import { isHeld, isQuiet } from "./box-words.js";
 import * as form from "./form.js";
 import { current, showForm } from "./screen.js";
 import { boxTrouble, setup } from "./setup.js";
@@ -43,7 +43,7 @@ function ofBox({ project, n }, again) {
   const all = async () => (await sure(`Delete all chats of ${name}?`, "All of them, the earlier ones too, and what the AI remembers of this project. The folder stays. Anthropic's copy follows your privacy settings.", "Delete")) && tell({ do: "forget", id });
   const off = async () => (await sure(`Take ${name} off the list?`, "Its chats and its open sites go away. The folder stays.", "Take off")) && tell({ do: "off", id });
   return [
-    !project.outside && { name: "Look inside the box", icon: "terminal", run: () => inside(project) },
+    !isHeld(project) && { name: "Look inside the box", icon: "terminal", run: () => inside(project) },
     again,
     !quiet && n === null && { name: "End the chat", about: "Closes the box. You can go on later", icon: "stop", disabled: project.state === "ending", run: () => tell({ do: "end", id }) },
     null,

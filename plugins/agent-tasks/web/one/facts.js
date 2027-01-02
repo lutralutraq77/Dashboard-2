@@ -9,7 +9,7 @@ import { boxes } from "./boxes.js";
 import { isOpen, markOfStep, namesOf, reachSays, stepsSay, tried } from "./box-words.js";
 import { button, field, flip, select, tick } from "./parts.js";
 import { screen } from "./screen.js";
-import { MAY } from "./start.js";
+import { MAY, leaves } from "./start.js";
 
 function fact(id, title, says, inside, warns = false) {
   const open = screen.open.has(id);
@@ -29,7 +29,7 @@ export function facts(now) {
 function onServer(agent) {
   const all = planOf(agent).length;
   return [
-    fact("steps", "Steps", all ? `${doneSteps(agent).length} of ${all} done` : "none yet", () => [agent.steps.map((step) => stepLine(agent, step)), agent.status !== "done" && h("form", { class: "row", "data-form": "step-add", "data-key": "step-add" }, h("input", { class: "input", name: "text", maxlength: "90", autocomplete: "off", placeholder: "Add a step", "aria-label": "Add a step" }), h("button", { class: "button small" }, "Add"))]),
+    fact("steps", "Steps", all ? `${doneSteps(agent).length} of ${all} done` : "none yet", () => [agent.steps.map((step) => stepLine(agent, step)), agent.status !== "done" && h("form", { class: "row", "data-form": "step-add", "data-key": `${agent.id} step-add` }, h("input", { class: "input", name: "text", maxlength: "90", autocomplete: "off", placeholder: "Add a step", "aria-label": "Add a step" }), h("button", { class: "button small" }, "Add"))]),
     where(agent),
     sees(agent),
     cost(agent),
@@ -99,8 +99,8 @@ function where(agent) {
 }
 
 function sees(agent) {
-  const local = isLocal(agent.with.model);
-  return fact("sees", "What the cloud AI sees", local ? "nothing" : "what it reads", () => h("p", {}, local ? "Nothing leaves your network." : "Every file it reads goes to Anthropic."));
+  const [words, more] = leaves(agent);
+  return fact("sees", "What the cloud AI sees", words, () => h("p", {}, more));
 }
 
 function cost(agent) {
@@ -140,7 +140,7 @@ function walls(project) {
   if (!look) return [fact("where", "Where it works", "closed box", () => h("p", { class: blind ? "bad" : "" }, blind ?? "Looking at the box"))];
   const seen = look.files - look.hidden.length;
   return [
-    fact("where", "Where it works", `closed box, ${reachSays(look.reach)}`, () => sites(look), look.reach.every),
+    fact("where", "Where it works", `closed box, ${reachSays(look.reach)}`, () => sites(project.id, look), look.reach.every),
     fact("sees", "What the cloud AI sees", `${count(seen, "file")}${look.hidden.length ? `, ${look.hidden.length} hidden` : ""}`, () => [
       h("p", {}, look.hidden.length ? "Hidden:" : "Nothing in this project is hidden."),
       look.hidden.length > 0 && h("div", { class: "names" }, look.hidden.map((name) => h("code", {}, name))),
@@ -149,7 +149,7 @@ function walls(project) {
   ];
 }
 
-function sites(look) {
+function sites(id, look) {
   const { groups, others, every } = look.reach;
   const { blocked } = tried(look.log);
   const closed = blocked.filter((one) => !isOpen(one.site, look.sites, look.always));
@@ -163,7 +163,7 @@ function sites(look) {
       closed.map((one) => (one.closed ? h("div", { class: "site", "data-key": one.site }, h("span", {}, one.site, h("small", {}, one.closed))) : flip(one.site, every, "site-blocked", { "data-site": one.site, disabled: every }, "Blocked"))),
       flip("Every site", every, "site-every", {}, "It won't ask any more"),
     ),
-    !every && h("form", { class: "row", "data-form": "site", "data-key": "add" }, h("input", { class: "input", name: "site", maxlength: "260", autocomplete: "off", autocapitalize: "off", spellcheck: "false", placeholder: "Another site", "aria-label": "Another site" }), h("button", { class: "button small" }, "Open")),
+    !every && h("form", { class: "row", "data-form": "site", "data-key": `${id} add` }, h("input", { class: "input", name: "site", maxlength: "260", autocomplete: "off", autocapitalize: "off", spellcheck: "false", placeholder: "Another site", "aria-label": "Another site" }), h("button", { class: "button small" }, "Open")),
     h("p", { "data-key": "warns" }, "Open sites could receive this project's files. Your home network always stays closed."),
   ];
 }

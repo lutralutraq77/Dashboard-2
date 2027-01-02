@@ -2,7 +2,7 @@
 
 import { boxes, loadChat, loadEarlier, look, projectOf } from "./boxes.js";
 import { chosen, draw, listed, loadChat as loadServerChat, reachable, select, sideOf, state } from "../store.js";
-import { inBox, inOrder, inProject, onServer } from "../together.js";
+import { boxId, inBox, inOrder, inProject, onServer } from "../together.js";
 
 export const screen = {
   /** The form for a new agent is on screen. */
@@ -58,13 +58,21 @@ export function keepPlace() {
   if (screen.form) return void (state.view = "new");
   if (state.view === "new") state.view = "chat";
   if (current()) return;
+  // An earlier chat that goes on is the one of its project that is there now
+  const its = state.box && inBox(state.box);
+  if (its && projectOf(its.project)) return stay(() => pick(boxId(its.project)));
   const { now, earlier } = all();
   const next = now[0] ?? earlier[0];
-  const { right } = screen;
   state.box = "";
-  if (next) pick(next.id);
-  // On a phone the list stays in front, unless the agent that was there has gone
-  screen.right = right && Boolean(next);
+  if (next) stay(() => pick(next.id));
+  else screen.right = false;
+}
+
+/** On a phone the list stays in front when something else comes in place of what has gone. */
+function stay(change) {
+  const { right } = screen;
+  change();
+  screen.right = right;
 }
 
 export function showForm(on = true) {

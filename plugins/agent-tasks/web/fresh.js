@@ -208,6 +208,12 @@ export async function look() {
   draw();
 }
 
+/** Waits until it is known what the folder is, for somebody who starts right after typing it. */
+export async function looked() {
+  const form = state.fresh;
+  while (form.folder.trim() && !form.about && !form.problem) await look();
+}
+
 /** After drawing: what a person set themselves is not an attribute, so it goes in here. */
 export function fill() {
   const copy = document.getElementById("own-copy");

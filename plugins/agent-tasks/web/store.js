@@ -241,13 +241,20 @@ export function settle() {
   if (gone && view !== "new" && side && !isUp(side)) state.away = { id: gone, view, instead: state.selected, after: state.view };
 }
 
+/** For a page where the chat is all there is to see of an agent. That is not a choice of the person,
+ * so an agent whose server went away still comes back. */
+export function useChat() {
+  if (state.view === "now") state.view = "chat";
+  if (state.away?.after === "now") state.away.after = "chat";
+}
+
 /** Takes in what the dashboard says about the linked servers, at the start and after a change. */
 export function takeServers(news) {
   const load = link(sides, news);
   const changed = state.show !== news.show;
   state.show = news.show;
   const names = shown(sides, state.show).map((side) => side.id);
-  const first = changed && chosen() && !names.includes(chosen().server) && firstOf(state.agents.filter((agent) => names.includes(agent.server)));
+  const first = changed && !state.box && chosen() && !names.includes(chosen().server) && firstOf(state.agents.filter((agent) => names.includes(agent.server)));
   if (first) {
     leave(state.selected);
     show(first.id, state.view === "new" ? "new" : "now");

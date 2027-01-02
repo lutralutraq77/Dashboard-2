@@ -14,6 +14,9 @@ export function smaller({ width, height }, bytes) {
 
 export const isPicture = (file) => /^image\/(png|jpeg|gif|webp)$/.test(file.type);
 
+/** The files as they go to the agent. One on a server may use a picture itself, so it gets the original. */
+export const readyFor = (isInBox, files) => (isInBox ? Promise.all(files.map(lighter)) : files);
+
 export async function lighter(file) {
   if (!isPicture(file) || file.type === "image/gif") return file;
   try {

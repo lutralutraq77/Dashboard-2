@@ -2,7 +2,7 @@
 // asked. No page elements here, so `node --test` can check it.
 
 import { nameFrom } from "./box-words.js";
-import { count, isLocal } from "../words.js";
+import { count, isLocal, spentBy } from "../words.js";
 
 /** What an agent on a server may do, in a few words. The names are in RIGHTS in ../words.js. */
 export const MAY = { read: "Can't change files or run programs.", ask: "Also before a program or the internet.", edit: "Asks before a program or the internet." };
@@ -42,14 +42,36 @@ export function wrongWith(form, { trouble, names, fresh }) {
   return wrong ? ["The limits are numbers above 0.", wrong] : null;
 }
 
-/** One line that says who gets what. `look` is what Claude can see in the chosen project, if that is known. */
-export function sums(form, { look, name, fresh, server }) {
-  if (form.place === "server") return isLocal(fresh.with?.model ?? "local:") ? "Nothing leaves your network." : `Anthropic gets the files it reads in ${fresh.folder.trim() || "your folder"} on ${server}.`;
+/** One line that says who gets what. `models`: all that work on a server, see modelsOf. `look` is what Claude can see in the chosen project, if that is known. */
+export function sums(form, { look, name, fresh, server, models }) {
+  if (form.place === "server") return models.every(isLocal) ? "Nothing leaves your network." : `Anthropic gets the files it reads in ${fresh.folder.trim() || "your folder"} on ${server}.`;
   if (!name) return form.project === "" ? "Anthropic gets only the new project." : "Anthropic gets only the copy, without passwords and keys.";
   if (!look) return `Anthropic gets the files of ${name}, and nothing else on this server.`;
   const { hidden, files } = look;
   const some = hidden.length > 3 ? [...hidden.slice(0, 3), `${hidden.length - 3} more`] : hidden;
   return `Anthropic gets ${count(files - hidden.length, "file")} of ${name}${some.length ? `, not ${some.join(", ")}` : ""}.`;
+}
+
+/** Each model that will read the folder: of all the tries, and of the helper on another server. */
+export function modelsOf({ ways, with: its, far }, tries) {
+  const all = ways > 1 ? tries.map((one) => one.model) : [its?.model, far && (far.model || its?.model)];
+  return [...new Set(all.filter(Boolean))];
+}
+
+/** Who reads the files, by name. */
+export function readers(models, nameOf) {
+  const names = models.filter((one) => !isLocal(one)).map(nameOf);
+  if (!names.length) return models.length ? "your local AI only" : "";
+  return [...names, ...(names.length < models.length ? ["your local AI"] : [])].join(", ");
+}
+
+/** What goes to Anthropic from an agent on a server: [in a few words, in a sentence]. */
+export function leaves(agent) {
+  const { helper } = agent;
+  if (!isLocal(agent.with.model)) return ["what it reads", "Every file it reads goes to Anthropic."];
+  if (helper && !isLocal(helper.with.model)) return ["what its helper reads", `Every file that its helper on ${helper.server} reads goes to Anthropic.`];
+  if (spentBy(agent) > 0) return ["nothing more", "Nothing leaves your network now. What it read before went to Anthropic."];
+  return ["nothing", "Nothing leaves your network."];
 }
 
 /** How a project gets into the box: what the program is asked. Nothing for one that is there. */
@@ -58,6 +80,16 @@ export function bringIn(form) {
   if (form.project === "/folder") return { do: "add", path: form.from.trim() };
   if (form.project === "/git") return { do: "new", name: nameFrom(addressOf(form.from)), address: addressOf(form.from) };
   return null;
+}
+
+/**
+ * How far a project is that the program copies: "wait", "here" or "failed". `before` is what had gone
+ * wrong already, and `began` whether the copying was seen.
+ */
+export function arrival({ work, failed }, { before, began, project }) {
+  if (["copy", "move"].includes(work.kind)) return "wait";
+  if (project) return "here";
+  return began || (failed && failed !== before) ? "failed" : "wait";
 }
 
 /** The tries of one task: each with another model, the chosen one first. */

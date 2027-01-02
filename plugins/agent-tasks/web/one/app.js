@@ -5,6 +5,7 @@
 //   screen.js     what is on screen; boxes.js what the page knows about the boxes, ../store.js the rest
 //   list.js       the list of agents; facts.js what is beside the agent: steps, place, AI, cost
 //   chat.js       the conversation; asks.js what waits for the person; bar.js the box to type in
+//   drawn.js      draws each entry of a chat once (tested)
 //   form.js       a new agent, with its words in start.js (tested)
 //   menus.js      the menu of an agent, the settings, a shell in a box; setup.js getting the box ready
 //   box-words.js  what is said about a box (tested); pictures.js large pictures (tested); parts.js
@@ -23,12 +24,12 @@ import { models } from "../models.js";
 import * as move from "../move.js";
 import { patch } from "../patch.js";
 import { runCommand } from "../run.js";
-import { act, draw, here, home, loadAll, onDraw, openAgent, reachable, settle as settleAgents, state, take, takeServers, tell as tellServer } from "../store.js";
+import { act, draw, here, home, loadAll, onDraw, openAgent, reachable, settle as settleAgents, state, take, takeServers, tell as tellServer, useChat } from "../store.js";
 import * as windows from "../windows.js";
 import { firstNeed, isLocal, isResting, localName } from "../words.js";
 import * as asks from "./asks.js";
 import { makeBar } from "./bar.js";
-import { answersOf } from "./box-words.js";
+import { answersOf, canStop, isHeld } from "./box-words.js";
 import * as boxes from "./boxes.js";
 import { chat, isLoading } from "./chat.js";
 import { facts, forgetFolder, onFacts } from "./facts.js";
@@ -62,7 +63,7 @@ function top(now) {
   if (screen.form) return [back(), h("h2", { "data-key": "title" }, "New agent")];
   if (!now) return [back(), h("h2", { "data-key": "title" }, "Agents")];
   const { item, agent, project, n } = now;
-  const stops = agent ? agent.live && !agent.stopping : n === null && ["working", "asks"].includes(project.state);
+  const stops = agent ? agent.live && !agent.stopping : n === null && canStop(project);
   const words = agent?.stopping ? "Stopping" : agent?.status === "paused" ? "Stopped" : { running: "Working", blocked: "Needs you", failed: "Broke off", done: "Done" }[item.mark] ?? "Waiting";
   const ai = agent && isLocal(agent.with.model) ? localName(agent.with.model) : "Claude Code";
   const place = agent ? `${folderOf(agent)} on ${reachable().length > 1 ? here().name : "the server"}` : `${project.name}, in a box`;
@@ -102,7 +103,7 @@ function paint() {
   const now = current();
   // The last try that is left is an agent of its own
   if (state.view === "compare" && !now?.agent?.attempt) state.view = "chat";
-  if (state.view === "now") state.view = "chat";
+  useChat();
   const kind = screen.form ? "form" : !now ? "empty" : state.view;
   page.classList.toggle("show-right", screen.right);
   patch(parts.head, head());
@@ -120,7 +121,8 @@ function paint() {
   patch(view, { form: form.view, empty, compare, chat: () => chat(now) }[kind]());
   patch(parts.waiting, kind === "form" ? form.foot() : kind === "chat" ? asks.waiting(now) : []);
   parts.waiting.dataset.kind = kind;
-  bar.el.hidden = kind !== "chat";
+  // Typing would open the box, and that waits until somebody has looked
+  bar.el.hidden = kind !== "chat" || Boolean(now.project && isHeld(now.project));
   settle(page);
   move.fill();
   if (kind === "chat") bar.update();
@@ -172,7 +174,7 @@ const allow = (how) => act("allow", { ask: need().ask.id, how });
 
 const ACTIONS = {
   form: () => showForm(),
-  "form-cancel": () => showForm(false),
+  "form-cancel": () => (form.cancel(), showForm(false)),
   pick: ({ id }) => pick(id),
   earlier: () => ((screen.earlier = !screen.earlier), draw()),
   back: () => ((screen.right = false), draw()),

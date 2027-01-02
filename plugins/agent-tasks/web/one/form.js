@@ -2,7 +2,7 @@
 // with it, who gets what and what the program is asked is in start.js. An agent on a server uses
 // the fields in `state.fresh`, as on the other page (../fresh.js).
 
-import { ask as question, h } from "/dom.js";
+import { ask as question, h, toast } from "/dom.js";
 import { farOf, bothWith } from "../both.js";
 import * as server from "../fresh.js";
 import { farFields } from "../helper.js";
@@ -11,11 +11,11 @@ import { draw, fetchAgent, here, home, reachable, send, state } from "../store.j
 import { LEVELS, RIGHTS, dollarsSay, isLocal, localId, localName, modelChoices, usable } from "../words.js";
 import { boxId } from "../together.js";
 import { boxes, look, onBoxes, projectOf, tell } from "./boxes.js";
-import { isQuiet, levelOf, modelOf } from "./box-words.js";
+import { isHeld, isQuiet, levelOf, modelOf } from "./box-words.js";
 import { button, field, input, segments, select, tick } from "./parts.js";
 import { pick, screen } from "./screen.js";
 import { boxTrouble } from "./setup.js";
-import { MAY, blank, bringIn, sums, triesOf, wrongWith } from "./start.js";
+import { MAY, arrival, blank, bringIn, modelsOf, readers, sums, triesOf, wrongWith } from "./start.js";
 
 /** After the last key, before folders are offered. */
 const PAUSE = 300;
@@ -26,6 +26,9 @@ let form = blank();
 let wrong = "";
 /** What goes on while it starts, such as copying a project. */
 let busy = "";
+/** The start that goes on. Cancel ends it while a project is copied. */
+let turn = 0;
+let copying = false;
 let offers = [];
 
 const isBox = () => form.place === "box";
@@ -66,17 +69,16 @@ export function view() {
 const card = (value, title, about) => h("label", { "data-key": value }, h("input", { type: "radio", name: "place", id: `place-${value}`, value, "data-set": "place", "data-on": form.place === value ? "yes" : "" }), h("b", {}, title), h("small", {}, about));
 
 function readBy(box, fresh) {
-  if (!box && isLocal(fresh.with.model)) return "Read by: your local AI only";
-  const name = box ? (modelOf(modelsOf(), form.model)?.name ?? "Claude") : modelName(fresh.with.model);
+  const name = box ? (modelOf(boxModels(), form.model)?.name ?? "Claude") : readers(modelsOf(fresh, tries(fresh)), modelName);
   return name && `Read by: ${name}`;
 }
-const modelName = (id) => here().models.find((one) => one.id === id)?.name ?? id;
-const modelsOf = () => boxes.server?.models ?? { usual: "", list: [] };
+const modelName = (id) => reachable().flatMap((side) => side.models).find((one) => one.id === id)?.name ?? id;
+const boxModels = () => boxes.server?.models ?? { usual: "", list: [] };
 
 // Which AI
 
 function boxAi() {
-  const models = modelsOf();
+  const models = boxModels();
   const usual = models.list.find((one) => one.id === models.usual);
   const list = [["", usual ? `${usual.name} (default)` : "Claude Code's default"], ...models.list.filter((one) => one !== usual).map((one) => [one.id, one.name])];
   const efforts = modelOf(models, form.model)?.efforts ?? ["low", "medium", "high", "xhigh", "max"];
@@ -178,8 +180,8 @@ export function foot() {
   const project = isBox() && projectOf(form.project);
   const name = fresh.far ? `${home.name} and ${fresh.far.to}` : fresh.server || (reachable().length > 1 ? home.name : "this server");
   return [
-    h("div", { class: "sums", "data-key": "sums" }, h("p", { id: "sums", role: "status" }, busy || sums(form, { look: project && boxes.looks.get(project.id), name: project?.name ?? "", fresh, server: name })), h("p", { class: "bad", role: "alert" }, wrong)),
-    h("div", { class: "last", "data-key": "last" }, button("Cancel", "form-cancel", { class: "button" }), button(!isBox() && fresh.ways > 1 ? "Start them" : "Start", "start", { class: "button main", disabled: Boolean(busy) })),
+    h("div", { class: "sums", "data-key": "sums" }, h("p", { id: "sums", role: "status" }, busy || sums(form, { look: project && boxes.looks.get(project.id), name: project?.name ?? "", fresh, server: name, models: modelsOf(fresh, tries(fresh)) })), h("p", { class: "bad", role: "alert" }, wrong)),
+    h("div", { class: "last", "data-key": "last" }, button("Cancel", "form-cancel", { class: "button", disabled: Boolean(busy) && !copying }), button(!isBox() && fresh.ways > 1 ? "Start them" : "Start", "start", { class: "button main", disabled: Boolean(busy) })),
   ];
 }
 
@@ -200,7 +202,7 @@ const SETS = {
   place: (value) => (form.place = value),
   "box-model": (value) => {
     form.model = value;
-    const efforts = modelOf(modelsOf(), value)?.efforts;
+    const efforts = modelOf(boxModels(), value)?.efforts;
     if (efforts && !efforts.includes(form.effort)) form.effort = "";
   },
   "box-effort": (value) => (form.effort = value),
@@ -255,14 +257,31 @@ export function again({ agent, project, entries }) {
 
 // Starting
 
+/** Called off while a project is copied. The copy comes, and no agent starts in it. */
+export function cancel() {
+  if (!copying) return;
+  turn++;
+  busy = "";
+  copying = false;
+  toast("No agent starts. The project is still copied, and you can use it later.");
+}
+
 export async function start() {
   if (busy) return;
+  const mine = ++turn;
+  if (!isBox() && form.task.trim()) {
+    busy = "Looking at the folder";
+    draw();
+    await server.looked();
+    busy = "";
+  }
   const names = boxes.projects.map((one) => one.name);
   const bad = wrongWith(form, { trouble: boxTrouble(), names, fresh: state.fresh });
   wrong = bad?.[0] ?? "";
   draw();
   if (bad) return document.getElementById(bad[1])?.focus();
-  const id = isBox() ? await startInBox() : await startOnServer();
+  const id = isBox() ? await startInBox(mine) : await startOnServer();
+  if (mine !== turn) return;
   busy = "";
   if (id) {
     form = { ...blank(), place: form.place };
@@ -285,7 +304,7 @@ async function startOnServer() {
   return ids;
 }
 
-async function startInBox() {
+async function startInBox(mine) {
   const its = { ...form };
   let project = projectOf(its.project);
   if (project && !isQuiet(project) && project.state !== "open") {
@@ -293,10 +312,18 @@ async function startInBox() {
     if (open) pick(boxId(project.id));
     return null;
   }
+  if (project && isHeld(project)) {
+    const open = await question(`Look at ${project.name} first`, project.outside ? "It has to move into AI Box before an agent can start there." : "Something changed there that can start programs outside the box.", [["Cancel", null], ["Show me", true, "main"]]);
+    if (open) pick(boxId(project.id));
+    return null;
+  }
   busy = project ? "Opening the box" : its.project === "" ? "Making the project" : "Copying the project. The agent starts when it is there, so keep this page open";
   draw();
   if (!project) {
-    project = await make(its);
+    copying = its.project !== "";
+    project = await make(its, mine);
+    if (mine !== turn) return null;
+    copying = false;
     if (!project) return null;
     // A second Start must not make it again
     Object.assign(form, { project: project.id });
@@ -310,21 +337,23 @@ async function startInBox() {
 }
 
 /** Makes or copies a project. What is copied is there when the program is no longer busy with it. */
-async function make(its) {
+async function make(its, mine) {
   const known = new Set(boxes.projects.map((one) => one.id));
   const before = boxes.server.failed;
-  const made = await tell(bringIn(its), says);
+  const made = await tell(bringIn(its), (words) => mine === turn && says(words));
   if (!made) return null;
   const arrived = () => (made.id ? projectOf(made.id) : boxes.projects.find((one) => !known.has(one.id)));
   return new Promise((done) => {
     let stop = () => {};
+    let began = false;
     const see = () => {
-      const { work, failed } = boxes.server ?? { work: {} };
       const project = arrived();
-      if (boxes.problem || (!work.kind && failed !== before && failed?.kind === "copy" && !project)) says(failed?.text ?? boxes.problem.message);
-      else if (work.kind === "copy" || !project) return false;
+      const now = boxes.problem ? "failed" : arrival(boxes.server, { before, began, project });
+      began ||= Boolean(boxes.server?.work.kind);
+      if (now === "wait" && mine === turn) return false;
+      if (now === "failed" && mine === turn) says(boxes.problem?.message ?? boxes.server.failed?.text ?? "The project was not copied.");
       stop();
-      done(boxes.problem ? null : (project ?? null));
+      done(now === "here" ? project : null);
       return true;
     };
     if (!see()) stop = onBoxes(see);

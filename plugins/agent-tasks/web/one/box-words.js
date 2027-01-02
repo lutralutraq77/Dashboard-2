@@ -6,6 +6,10 @@ import { count } from "../words.js";
 export const isQuiet = (project) => project.state === "quiet";
 /** Whether git's settings changed in a chat that is over, and nobody has looked at them. */
 export const needsLook = (project) => isQuiet(project) && project.git.length > 0;
+/** No chat may start in it yet: somebody has to look first, or the project has to move. */
+export const isHeld = (project) => needsLook(project) || project.outside;
+/** Whether there is something to stop, the helpers of the agent too. */
+export const canStop = (project) => ["working", "asks", "behind"].includes(project.state);
 
 const site = (name) => name.replace(/^\w+:\/\//, "").replace(/\/.*$/, "").replace(/:443$/, "");
 const isNumbers = (name) => /^[\d.]+(:\d+)?$/.test(name) || name.startsWith("[");

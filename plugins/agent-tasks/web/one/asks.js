@@ -7,7 +7,7 @@ import { here, home, state } from "../store.js";
 import { format } from "../text.js";
 import { count, firstNeed, sentWith } from "../words.js";
 import { boxes } from "./boxes.js";
-import { needsLook } from "./box-words.js";
+import { isHeld, needsLook } from "./box-words.js";
 import { button, small } from "./parts.js";
 
 const card = (key, ...inside) => h("section", { class: "asks", "data-key": key, "aria-label": "The agent asks you" }, inside);
@@ -16,7 +16,7 @@ const main = { class: "button small main" };
 
 export function waiting(now) {
   if (now.agent) return [runningLine(), onServer(now.agent), now.agent.queue.length > 0 && queue(now.agent)];
-  return now.n === null ? inBox(now.project) : [];
+  return now.n === null || isHeld(now.project) ? inBox(now.project) : [];
 }
 
 /** An answer in the person's own words. Each card has its own field, so nothing typed moves to another one. */
@@ -27,14 +27,14 @@ const own = (key, form) => h("form", { class: "row", "data-form": form, "data-ke
 function onServer(agent) {
   const need = firstNeed(agent);
   if (!need) return null;
-  return need.permission ? permission(need) : question(need);
+  return need.permission ? permission(agent, need) : question(agent, need);
 }
 
-function permission({ ask, permission }) {
+function permission(agent, { ask, permission }) {
   const side = here();
   const mine = side === home;
   return card(
-    ask.id,
+    `${agent.id} ${ask.id}`,
     h("p", {}, h("b", {}, `${permission.title}?`)),
     permission.detail && h("pre", { tabindex: "0" }, permission.detail),
     !mine && h("p", { class: "muted" }, side.allow ? `This runs on ${side.name}.` : `Open the dashboard of ${side.name} to allow or refuse this. It does not let others do that.`),
@@ -43,9 +43,9 @@ function permission({ ask, permission }) {
   );
 }
 
-function question({ ask, question, index }) {
+function question(agent, { ask, question, index }) {
   const all = ask.need.questions;
-  const key = `${ask.id}-${index}`;
+  const key = `${agent.id} ${ask.id}-${index}`;
   const { several } = question;
   const offer = ({ label, about }) => h("button", { type: "button", "data-do": several ? "tick" : "option", "data-text": label, "aria-pressed": several ? String(state.ticked.has(label)) : null }, h("b", {}, label), about && h("small", {}, about));
   return card(
@@ -100,22 +100,25 @@ function inBox(project) {
   return { ask: site, plan, questions }[entry.kind](n, entry, project);
 }
 
+/** With the project in it, so that what is typed for one never ends up with another. */
+const keyOf = ({ id }, n) => `${id} ask-${n}`;
+
 function site(n, { site, why }, project) {
   const answer = (words, choice, more) => button(words, "site-answer", { "data-n": n, "data-choice": choice, ...more });
-  return card(`ask-${n}`, h("p", {}, "May it open this site? ", h("b", {}, site)), why && h("p", { class: "muted" }, why), row(answer("Keep it closed", "no"), answer("Only for this chat", "once"), answer(`Open it for ${project.name}`, "always", main)));
+  return card(keyOf(project, n), h("p", {}, "May it open this site? ", h("b", {}, site)), why && h("p", { class: "muted" }, why), row(answer("Keep it closed", "no"), answer("Only for this chat", "once"), answer(`Open it for ${project.name}`, "always", main)));
 }
 
-const plan = (n, { text }) =>
+const plan = (n, { text }, project) =>
   card(
-    `ask-${n}`,
+    keyOf(project, n),
     h("p", {}, h("b", {}, "The plan")),
     h("div", { class: "theirs its-plan", tabindex: "0", role: "group", "aria-label": "The plan" }, format(text)),
     h("form", { class: "other-plan", "data-form": "plan", "data-n": n }, h("input", { class: "input", name: "words", maxlength: "8000", autocomplete: "off", placeholder: "What you want to change or add", "aria-label": "What you want to change or add" }), row(h("button", { class: "button small", value: "no" }, "Ask for another plan"), h("button", { ...main, value: "yes" }, "Yes, start"))),
   );
 
 /** One question with one answer is a press. More of them are sent together. */
-function questions(n, { questions }) {
-  const key = `ask-${n}`;
+function questions(n, { questions }, project) {
+  const key = keyOf(project, n);
   const [first] = questions;
   if (questions.length === 1 && !first.many) {
     return card(

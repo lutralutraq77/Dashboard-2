@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { addressOf, blank, bringIn, sums, triesOf, wrongWith } from "./start.js";
+import { addressOf, arrival, blank, bringIn, leaves, modelsOf, readers, sums, triesOf, wrongWith } from "./start.js";
 
 const form = (more = {}) => ({ ...blank(), task: "Fix it", ...more });
 const fresh = (more = {}) => ({ with: { model: "opus" }, folder: "~/app", problem: "", about: { branch: "main" }, ways: 1, limit: "", minutes: "", ...more });
@@ -33,9 +33,9 @@ test("a new agent on a server needs a model, a folder and limits that are number
 });
 
 test("one line says who gets what", () => {
-  const says = (its, more = {}) => sums(form(its), { look: null, name: "", fresh: fresh(), server: "this server", ...more });
+  const says = (its, more = {}) => sums(form(its), { look: null, name: "", fresh: fresh(), server: "this server", models: ["opus"], ...more });
   assert.equal(says({ place: "server" }), "Anthropic gets the files it reads in ~/app on this server.");
-  assert.equal(says({ place: "server" }, { fresh: fresh({ with: { model: "local:qwen" } }) }), "Nothing leaves your network.");
+  assert.equal(says({ place: "server" }, { models: ["local:qwen"] }), "Nothing leaves your network.");
   assert.equal(says({}), "Anthropic gets only the new project.");
   assert.match(says({ project: "/git" }), /only the copy/);
   assert.equal(says({ project: "site" }, { name: "site", look: { files: 9, hidden: [] } }), "Anthropic gets 9 files of site.");
@@ -63,4 +63,47 @@ test("each try gets another model, as far as there are", () => {
   assert.deepEqual(its(3, ["sonnet", "opus", "haiku"]), [["opus", "max", "Tester"], ["sonnet", "usual of sonnet", "Tester"], ["haiku", "usual of haiku", "Tester"]]);
   assert.deepEqual(its(3, ["opus", "sonnet"]).map(([model]) => model), ["opus", "sonnet", "sonnet"]);
   assert.deepEqual(its(2, ["opus"]).map(([model]) => model), ["opus", "opus"]);
+});
+
+test("every try and the helper count for who reads the files", () => {
+  const local = { model: "local:qwen" };
+  const two = [local, { model: "opus" }];
+  assert.deepEqual(modelsOf(fresh({ with: local }), two), ["local:qwen"]);
+  assert.deepEqual(modelsOf(fresh({ with: local, ways: 2 }), two), ["local:qwen", "opus"]);
+  assert.deepEqual(modelsOf(fresh({ with: local, far: { model: "opus" } }), []), ["local:qwen", "opus"]);
+  assert.deepEqual(modelsOf(fresh({ with: { model: "opus" }, far: { model: "" } }), []), ["opus"]);
+  assert.deepEqual(modelsOf(fresh({ with: null }), []), []);
+  const says = (models) => sums(form({ place: "server" }), { look: null, name: "", fresh: fresh(), server: "nas", models });
+  assert.match(says(["local:qwen", "opus"]), /^Anthropic gets/);
+  const name = (id) => id.toUpperCase();
+  assert.equal(readers(["local:qwen"], name), "your local AI only");
+  assert.equal(readers(["local:qwen", "opus"], name), "OPUS, your local AI");
+  assert.equal(readers(["opus"], name), "OPUS");
+  assert.equal(readers([], name), "");
+});
+
+test("beside an agent it never says too little about what leaves", () => {
+  const agent = (more) => ({ with: { model: "local:qwen" }, helper: null, spent: 0, cost: 0, ...more });
+  assert.equal(leaves(agent())[0], "nothing");
+  assert.equal(leaves(agent({ with: { model: "opus" } }))[0], "what it reads");
+  assert.match(leaves(agent({ helper: { server: "nas", with: { model: "opus" } } }))[1], /its helper on nas reads goes/);
+  assert.equal(leaves(agent({ helper: { server: "nas", with: { model: "local:qwen" } } }))[0], "nothing");
+  assert.match(leaves(agent({ spent: 0.2 }))[1], /read before went to Anthropic/);
+});
+
+test("a copied project is here, still on its way, or failed", () => {
+  const idle = { work: { kind: "" }, failed: null };
+  const its = (server, more) => arrival({ ...idle, ...server }, { before: null, began: false, project: undefined, ...more });
+  const project = { id: "site" };
+  for (const kind of ["copy", "move"]) {
+    assert.equal(its({ work: { kind } }, { project }), "wait");
+    assert.equal(its({ failed: { kind, text: "The disk is full." } }), "failed", kind);
+  }
+  assert.equal(its({}, { project }), "here");
+  assert.equal(its({}), "wait");
+  // What went wrong before says nothing about this one
+  const before = { kind: "move", text: "Old" };
+  assert.equal(its({ failed: before }, { before }), "wait");
+  // It stopped without a word, for example because somebody called it off
+  assert.equal(its({}, { began: true }), "failed");
 });

@@ -7,12 +7,13 @@ import { format } from "../text.js";
 import { count, planOf } from "../words.js";
 import { boxes } from "./boxes.js";
 import { blocks, stepNow } from "./box-words.js";
+import { onceDrawn } from "./drawn.js";
 import { button } from "./parts.js";
 
 const muted = (words, key) => h("p", { class: "muted", "data-key": key }, words);
 const busy = (words) => h("div", { class: "at-work", role: "status", "data-key": "busy" }, stateMark("running"), h("span", {}, words));
 
-export const chat = ({ agent, project, n, item }) => (agent ? onServer(agent) : inBox(project, n === null ? boxes.chats.get(project.id) : boxes.earlier.get(item.id), n));
+export const chat = ({ agent, project, n, item }) => (agent ? onServer(agent) : inBox(project, n === null ? boxes.chats.get(project.id) : boxes.earlier.get(item.id), n, item.id));
 
 // On a server
 
@@ -35,15 +36,7 @@ function onServer(agent) {
 
 const ANSWERS = { no: "stays closed", once: "opened for this chat", always: "opened for this project" };
 
-/** A finished entry does not change, so each one is built once. */
-const built = new WeakMap();
-function draw(entry, key) {
-  const before = built.get(entry);
-  if (before?.dataset.key === key) return before;
-  const el = make(entry, { "data-key": key });
-  if (el) built.set(entry, el);
-  return el;
-}
+const draw = onceDrawn((entry, key) => make(entry, { "data-key": key }));
 
 const files = (names) => h("small", { class: "files muted" }, names.map((name) => h("span", {}, icon("file"), name)));
 
@@ -65,20 +58,20 @@ function planSays({ answer, words }) {
   return [answer ? "You said yes." : "You wanted another plan.", words].filter(Boolean).join(" ");
 }
 
-function work({ n, tools }, now) {
+function work(id, { n, tools }, now) {
   const newest = tools[tools.length - 1];
   const one = (tool) => [h("p", {}, tool.done ? tool.then : tool.text, tool.failed && h("span", { class: "bad" }, " did not work")), tool.out && h("pre", {}, tool.out)];
-  return h("details", { class: "work", "data-key": `work-${n}` }, h("summary", {}, now && !newest.done ? newest.text : count(tools.length, "action")), tools.map(one));
+  return h("details", { class: "work", "data-key": `${id} work-${n}` }, h("summary", {}, now && !newest.done ? newest.text : count(tools.length, "action")), tools.map(one));
 }
 
-function inBox(project, its, n) {
+function inBox(project, its, n, id) {
   if (!its) return [muted("Loading the chat", "loading")];
   const working = n === null && project.state === "working";
   const all = blocks(its.entries, its.from ?? 0);
   const last = all[all.length - 1];
   const look = boxes.looks.get(project.id);
   return [
-    all.map((block) => (block.tools ? work(block, working && block === last) : draw(block.entry, `entry-${block.n}`))),
+    all.map((block) => (block.tools ? work(id, block, working && block === last) : draw(id, `${id} entry-${block.n}`, block.entry))),
     !all.length && muted("Nothing has been said here yet.", "none"),
     working && busy(stepNow(project.steps) || "Working"),
     n === null && project.state === "starting" && busy("Opening the box"),

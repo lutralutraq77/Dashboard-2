@@ -7,10 +7,10 @@ import { dropAll, join, onlyFiles, uploadAll } from "../files.js";
 import { patch } from "../patch.js";
 import { draw, here, home, onLeave, send as toServer, state, tell as tellServer } from "../store.js";
 import { LEVELS, isLocal, localId, localName, modelChoices, sentWith } from "../words.js";
-import { boxId } from "../together.js";
+import { boxId, inBox } from "../together.js";
 import { ask as toBox, boxes, tell as tellBox } from "./boxes.js";
 import { isQuiet, levelOf, modelOf } from "./box-words.js";
-import { lighter, isPicture } from "./pictures.js";
+import { isPicture, readyFor } from "./pictures.js";
 import { current, pick } from "./screen.js";
 
 /** How high the box may grow. */
@@ -52,7 +52,7 @@ export function makeBar({ edit }) {
     const its = place;
     adding++;
     update();
-    const light = await Promise.all(more.map(lighter));
+    const light = await readyFor(Boolean(inBox(its)), more);
     adding--;
     const { list, says } = join(its === place ? files : (drafts.get(its)?.files ?? []), light);
     if (says) toast(says);
