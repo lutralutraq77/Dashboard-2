@@ -210,7 +210,7 @@ impl Office {
             learning: Mutex::default(),
             till: Mutex::default(),
             courier: Courier::open(&files),
-            door: Door::of(files.home.clone(), mainlib_ai_box::AGENTS),
+            door: Door::new(files.home.clone(), mainlib_ai_box::AGENTS),
             hears_boxes: Once::new(),
             files,
             helping: Mutex::default(),

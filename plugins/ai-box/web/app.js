@@ -52,7 +52,10 @@ const FOLLOWS = ["chat", "inside"];
 
 let drawn = "";
 function paint() {
-  if (!state.loaded) return;
+  if (!state.loaded) {
+    bar.el.hidden = true;
+    return patch(parts.view, state.elsewhere ? elsewhere(state.elsewhere) : []);
+  }
   const project = chosen();
   patch(parts.head, side.head());
   patch(parts.projects, side.projects());
@@ -89,6 +92,8 @@ function paint() {
 const TITLES = { inside: (project) => `Inside a box of ${project.name}`, past: () => state.old?.title || "An earlier chat", files: (project) => `Files of ${project.name}`, changes: (project) => `Changes in ${project.name}` };
 
 const over = (project) => [h("span", { class: `state ${markOf(project)}` }, stateMark(markOf(project))), h("b", { "aria-live": "polite" }, (TITLES[state.view] ?? headline)(project)), h("span", { class: "gap" }), top(project)];
+
+const elsewhere = ({ message, hint }) => h("div", { class: "setup" }, h("h2", {}, message), h("p", {}, hint));
 
 const welcome = () => h("div", { class: "setup" }, h("h2", {}, "Everything is ready"), h("p", {}, "Make a new project, or add a folder that is there already. Claude sees one project at a time, and nothing else."), h("div", { class: "row" }, side.button("New project", "new", { class: "button main" }), side.button("Add a folder", "add", { class: "button" })));
 

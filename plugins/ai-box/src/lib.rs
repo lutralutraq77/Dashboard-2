@@ -78,7 +78,7 @@ pub fn main() -> ExitCode {
 }
 
 fn serve() -> Result<(), String> {
-    let door = Door::new(Files::of_this_person()?, AI_BOX);
+    let door = Door::new(Files::of_this_person()?.home, AI_BOX);
     // Without them it goes on, and each request tries again
     let _ = door.open();
     plugin_kit::run(Arc::new(door))

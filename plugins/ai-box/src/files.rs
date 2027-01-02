@@ -55,19 +55,18 @@ pub fn load<T: DeserializeOwned>(file: &Path) -> Option<T> {
 impl Files {
     pub fn of_this_person() -> Result<Self, String> {
         let home = PathBuf::from(env::var_os("HOME").ok_or("HOME is not set")?);
-        let home = home
-            .canonicalize()
-            .map_err(|e| format!("{}: {e}", home.display()))?;
-        let files = Self::of(home);
+        let files = Self::of(&home).map_err(|e| format!("{}: {e}", home.display()))?;
         make_folder(&files.state).map_err(|e| format!("{}: {e}", files.state.display()))?;
         Ok(files)
     }
 
-    pub fn of(home: PathBuf) -> Self {
-        Self {
+    /// Without links in the way to the home folder, or `folders::too_much` would not know it.
+    pub fn of(home: &Path) -> io::Result<Self> {
+        let home = home.canonicalize()?;
+        Ok(Self {
             state: home.join(".local/state/mainlib/ai-box"),
             home,
-        }
+        })
     }
 
     pub fn projects(&self) -> PathBuf {

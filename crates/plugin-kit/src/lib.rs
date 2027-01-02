@@ -244,9 +244,13 @@ fn talk(stream: &UnixStream, program: &impl Program) -> io::Result<()> {
             None => Ok(()),
         };
     }
-    if let (Ok(message), Some(events)) = (&message, program.events())
+    if let Ok(message) = &message
         && let Some(since) = message.request.pointer("/events/since")
     {
+        // Without an event, closing says: nothing now, try again. A page takes every line for one
+        let Some(events) = program.events() else {
+            return Ok(());
+        };
         let hears = |event: &Event| program.hears(&message.caller, event);
         return stream_events(stream, events, since.as_u64().unwrap_or(0), hears);
     }
@@ -528,6 +532,17 @@ mod tests {
         assert!(here.next().unwrap().contains("agent"));
         assert_eq!(there.next().unwrap(), "");
         assert!(there.next().unwrap().contains("agent"));
+    }
+
+    #[test]
+    fn a_program_without_events_says_nothing_to_who_listens() {
+        let (mut here, there) = UnixStream::pair().unwrap();
+        writeln!(here, "{}", from_alex(json!({ "events": { "since": 0 } }))).unwrap();
+        talk(&there, &Linked::default()).unwrap();
+        drop(there);
+        let mut said = String::new();
+        here.read_to_string(&mut said).unwrap();
+        assert_eq!(said, "");
     }
 
     #[derive(Default)]
