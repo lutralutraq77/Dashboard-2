@@ -532,6 +532,13 @@ mod tests {
         assert!(here.next().unwrap().contains("agent"));
         assert_eq!(there.next().unwrap(), "");
         assert!(there.next().unwrap().contains("agent"));
+        // A program that says nothing about it tells everyone
+        let event = Event {
+            seq: 1,
+            kind: "private".into(),
+            data: Value::Null,
+        };
+        assert!(Linked::default().hears(&Caller::person("alex"), &event));
     }
 
     #[test]
